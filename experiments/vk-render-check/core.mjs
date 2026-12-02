@@ -3,13 +3,14 @@ import {allowedVkPhotoUploadDestination,createVkConnector,validateVkCommunity,sa
 import {inspectUploadReply} from './upload-diagnostic.mjs';
 import {describeReadback,describeReadbackError,describeExistingReadback,classifyCreatedPostWithUnverifiedMedia} from './readback-diagnostic.mjs';
 
+export const PNG06_OPERATION='vk-render-png-20261202-06';
 export const DIAG05_OPERATION='vk-render-diagnostic-20261118-05';
 export const OPERATION='vk-render-photo-20261116-01';
 export const JPEG_OPERATION='vk-render-jpeg-20261116-02';
 export const PNG04_OPERATION='vk-render-png-20261116-04';
 export const JPEG03_OPERATION='vk-render-jpeg-20261116-03';
 export function getOperationSpec(operation=OPERATION){
- if([OPERATION,PNG04_OPERATION,DIAG05_OPERATION].includes(operation))return Object.freeze({operation,mimeType:'image/png',fileName:'vk-api-test.png',fixture:'fixture.png'});
+ if([OPERATION,PNG04_OPERATION,DIAG05_OPERATION,PNG06_OPERATION].includes(operation))return Object.freeze({operation,mimeType:'image/png',fileName:'vk-api-test.png',fixture:'fixture.png'});
  if([JPEG_OPERATION,JPEG03_OPERATION].includes(operation))return Object.freeze({operation,mimeType:'image/jpeg',fileName:'vk-api-test.jpg',fixture:'fixture.jpg'});
  throw new Error('OPERATION_CONFIG');
 }
