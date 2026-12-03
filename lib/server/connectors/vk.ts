@@ -27,7 +27,7 @@ function apiFailure(code: unknown, mutation: boolean, unknownOutcome: () => Fail
 function createApi(options: Transport) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const apiVersion = options.apiVersion ?? '5.199';
-  return async (method: 'wall.post' | 'photos.getWallUploadServer' | 'photos.saveWallPhoto' | 'groups.getById', params: Record<string, string>, mutation = false): Promise<ApiResult> => {
+  return async (method: 'wall.post' | 'photos.getWallUploadServer' | 'photos.saveWallPhoto' | 'groups.getById' | 'groups.get', params: Record<string, string>, mutation = false): Promise<ApiResult> => {
     const unknownOutcome = method === 'photos.saveWallPhoto' ? ambiguousPhotoSave : ambiguous;
     if (!validToken(options.token)) return failure('AUTH', 'VK_RECONNECT_REQUIRED', 'Reconnect the VK account before publishing.');
     if (!/^5\.\d{1,3}$/.test(apiVersion)) return failure('PERMANENT', 'VK_API_VERSION', 'VK API version is not configured correctly on the server.');
