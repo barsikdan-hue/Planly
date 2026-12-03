@@ -78,9 +78,9 @@ test('VK ordered private PNG and JPEG bytes upload as photo then save before tex
       assert.equal((body as URLSearchParams).get('server'), '17');
       assert.equal((body as URLSearchParams).get('photo'), `opaque-photo-${saves}`);
       assert.equal((body as URLSearchParams).get('hash'), `safe-hash-${saves}`);
-      return api([{ id: saves + 9, owner_id: -123, album_id: -14, date: 1234 }]);
+      return api([{ id: saves + 9, owner_id: saves === 1 ? 88 : -123, access_key: "optional-photo-key", album_id: -14, date: 1234 }]);
     }
-    assert.equal((body as URLSearchParams).get('attachments'), 'photo-123_10,photo-123_11');
+    assert.equal((body as URLSearchParams).get('attachments'), 'photo88_10,photo-123_11');
     assert.equal((body as URLSearchParams).get('message'), input.text);
     return api({ post_id: 42 });
   });
