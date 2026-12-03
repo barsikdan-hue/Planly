@@ -261,3 +261,23 @@ test('VK validation errors and malformed provider response expose only stable sa
     });
   }
 });
+
+test('VK confirms omitted role fields only with matching editor membership', async () => {
+  const { is_admin, admin_level, ...withoutRoles } = community;
+  assert.equal(is_admin, 1);
+  assert.equal(admin_level, 3);
+  for (const id of [123, 999]) {
+    const { fetchImpl, requests } = fixture(({url}) =>
+      url.pathname.endsWith('/groups.getById')
+        ? api({ groups: [withoutRoles] })
+        : api({ count: 1, items: [id] }),
+    );
+    const result = validateVkCommunity({ token, communityId: '123', fetchImpl });
+    if (id === 123) assert.equal((await result).destinationId, '-123');
+    else await assert.rejects(result);
+    assert.deepEqual(requests.map(request => request.url.pathname), ['/method/groups.getById', '/method/groups.get']);
+    const body = requests[1].body as URLSearchParams;
+    assert.equal(body.get('filter'), 'editor');
+    assert.equal(body.has('user_id'), false);
+  }
+});
