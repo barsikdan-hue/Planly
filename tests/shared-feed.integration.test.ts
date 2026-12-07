@@ -136,3 +136,26 @@ test('HTTP actor precondition permits matching context but rejects a switched co
  const [archived]=await db.select().from(schema.libraryItems).where(eq(schema.libraryItems.id,receipt.personalItemId));assert.equal(archived.userId,other);assert.equal(archived.status,'ARCHIVED');
  assert.equal(puts.length,1);assert.deepEqual(await counts(),{posts:0,receipts:1,publications:0,copies:1});assert.deepEqual(mirrors,[]);
 });
+
+test('cancelling a scheduled catalog post returns the private source to available drafts', async () => {
+  const { updatePost } = await import('../lib/server/posts.ts');
+  const { receipt } = await decide();
+  const postId = receipt.postId!;
+  const sourceId = receipt.personalItemId!;
+  const [post] = await db.select().from(schema.posts).where(eq(schema.posts.id, postId));
+  const media = await db.select().from(schema.postMedia).where(eq(schema.postMedia.postId, postId));
+  const input = {
+    title: post.title, baseText: post.baseText, status: 'DRAFT' as const,
+    mediaIds: media.map(row => row.mediaId),
+    targets: (['telegram', 'max'] as const).map(provider => ({ provider, textOverride: null, scheduledAt: null })),
+  };
+  const draft = await updatePost(owner, postId, input, { mirrorQueue: async () => {} });
+  assert.equal(draft.status, 'DRAFT');
+  assert.deepEqual(draft.mediaIds, input.mediaIds);
+  const jobs = await db.select().from(schema.publications).where(eq(schema.publications.postId, postId));
+  assert.equal(jobs.length, 2);
+  assert.ok(jobs.every(job => job.status === 'CANCELLED' && job.attemptCount === 0));
+  const [copy] = await db.select().from(schema.libraryItems).where(eq(schema.libraryItems.id, sourceId));
+  assert.equal(copy.status, 'READY');
+  assert.equal((await api.listSharedFeed(request(owner, 'GET'))).length, 0);
+});

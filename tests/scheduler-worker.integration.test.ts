@@ -161,3 +161,34 @@ test('provider retry_after prevents an early retry while preserving the bounded 
     assert.equal(publishCalls,2);
   } finally {await runtime.close();}
 });
+
+test('worker startup reconstructs a lost Redis queue once from PostgreSQL', async () => {
+  const id = await schedule(1500);
+  assert.ok(await getPublicationQueue().getJob(id));
+
+  await getPublicationQueue().obliterate({ force: true });
+  assert.equal(await getPublicationQueue().getJob(id), undefined);
+  assert.equal((await statusOf(id))?.status, 'SCHEDULED');
+
+  const recovered = await startPublicationWorker(resolver, { reconcileIntervalMs: 0 });
+  try {
+    await waitFor(async () => (await statusOf(id))?.status === 'PUBLISHED', 8000);
+    const delivered = await statusOf(id);
+    assert.equal(delivered?.attemptCount, 1);
+    assert.equal(delivered?.providerRemoteId, 'remote-1');
+    assert.equal(publishCalls, 1);
+  } finally {
+    await recovered.close();
+  }
+
+  await getPublicationQueue().obliterate({ force: true });
+  const restarted = await startPublicationWorker(resolver, { reconcileIntervalMs: 0 });
+  try {
+    await restarted.worker.waitUntilReady();
+    assert.equal(await getPublicationQueue().getJob(id), undefined);
+    assert.equal((await statusOf(id))?.attemptCount, 1);
+    assert.equal(publishCalls, 1);
+  } finally {
+    await restarted.close();
+  }
+});

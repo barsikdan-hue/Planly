@@ -95,3 +95,16 @@ test('Composer creation builders include Library source for draft, schedule and 
  const server=fromServerPost({id:'existing',title:null,baseText:'Prepared',status:'DRAFT',targets:[],mediaIds:[],createdAt:'2030-01-01T00:00:00Z',updatedAt:'2030-01-01T00:00:00Z'});
  assert.equal(server.sourceLibraryItemId,null);
 });
+
+test('returning a scheduled catalog post to drafts retains its title and removes the schedule', async () => {
+  const { blankPost, fromServerPost, toSavePostInput } = await import('../lib/planner.ts');
+  const scheduled = fromServerPost({
+    id: 'existing', title: 'Catalog headline', baseText: 'Body', status: 'READY', mediaIds: ['cover'],
+    targets: [{ provider: 'telegram', textOverride: null, scheduledAt: '2026-12-10T07:00:00Z' }],
+  });
+  const result = toSavePostInput({ ...blankPost(), ...scheduled }, 'draft');
+  assert.equal(result.title, 'Catalog headline');
+  assert.equal(result.status, 'DRAFT');
+  assert.deepEqual(result.mediaIds, ['cover']);
+  assert.equal(result.targets[0].scheduledAt, null);
+});

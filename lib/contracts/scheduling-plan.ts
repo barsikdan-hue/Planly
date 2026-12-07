@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { slotQuerySchema, type SlotQuery } from './swipe-planner.ts';
+import { slotQueryFields, slotQuerySchema, type SlotQuery } from './swipe-planner.ts';
 import type { PostDto, SocialAccountDto, MediaAssetDto } from './planner.ts';
 
-const shape = slotQuerySchema.innerType().shape;
-export const planSettingsSchema = z.object({startDate:shape.startDate,endDate:shape.endDate,weekdays:shape.weekdays,times:shape.times}).strict()
+const { startDate, endDate, weekdays, times } = slotQueryFields;
+export const planSettingsSchema = z.object({startDate, endDate, weekdays, times}).strict()
   .refine(settings => slotQuerySchema.safeParse({...settings,providers:['telegram']}).success, 'Invalid scheduling settings');
 const postId = z.string().min(1).max(200);
 const distinct = (ids: string[]) => new Set(ids).size === ids.length;

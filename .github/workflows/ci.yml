@@ -93,6 +93,11 @@ jobs:
       - name: Real compiled Lentaro editorial upload and shared swipe calendar HTTP smoke
         run: node --experimental-strip-types tests/shared-feed-http-smoke.mjs
 
+      - name: Compiled owner bootstrap leaves due publications untouched
+        env:
+          OWNER_EMAIL: bootstrap-smoke-owner@example.test
+        run: node --experimental-strip-types tests/bootstrap-publication-http-smoke.mjs
+
       - name: Install isolated browser test Chromium
         run: pnpm exec playwright install --with-deps chromium
 

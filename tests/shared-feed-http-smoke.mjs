@@ -64,7 +64,7 @@ export async function runSharedFeedHttpSmoke(){
   const rows=await db.select().from(publications).where(and(eq(publications.userId,ids[1]),eq(publications.postId,receipt.postId)));
   assert.equal(rows.length,2);assert.ok(rows.every(row=>row.status==='CANCELLED'&&row.attemptCount===0&&row.providerRemoteId===null));
   assert.equal((await db.select().from(sharedFeedDecisions).where(inArray(sharedFeedDecisions.userId,ids))).length,2);
-  assert.equal((await db.select().from(libraryItems).where(eq(libraryItems.id,receipt.personalItemId)))[0].status,'USED');
+  assert.equal((await db.select().from(libraryItems).where(eq(libraryItems.id,receipt.personalItemId)))[0].status,'READY');
   console.log('PASS compiled Lentaro: ADMIN upload/create/share, independent A/B feed decisions, exact recovery, private media, calendar and pre-send draft cancellation; provider IO 0');
  }finally{await f.cleanup();}
 }
