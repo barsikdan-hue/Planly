@@ -13,10 +13,10 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
- const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
+ const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
  const unexpected:string[]=[],errors:string[]=[],consoleErrors:{url:string;text:string}[]=[],expectedResources=new Set<string>();
  const watch=(p:Page)=>{p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(m.type()==='error')consoleErrors.push({url:m.location().url,text:m.text()});});};watch(page);context.on('page',watch);
  const ownedResults=()=>[...f.results.entries()].filter(([key])=>key.startsWith(f.owner+':')).map(([,result])=>result);
@@ -38,7 +38,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
    if(path==='/api/bootstrap')return reply({profile:profile(),posts:[...(f.posts.get(f.owner)??[]),...(f.pollSentinel?[sentinel()]:[])],media:f.privateMedia.get(f.owner)??[],socialAccounts:accounts(),libraryItems:f.privateItems.get(f.owner)??[]});
    if(path==='/api/profile')return reply(profile());
    if(path==='/api/access')return reply({expiresAt:null,canPublish:true});
-   if(path==='/api/library-items')return reply(f.privateItems.get(f.owner)??[]);
+   if(path==='/api/library-items'){f.libraryReads++;return reply(f.privateItems.get(f.owner)??[]);}
    if(path==='/api/media')return reply(f.privateMedia.get(f.owner)??[]);
    if(path==='/api/shared-feed'){f.feedReads++;return reply({items:ownItems()});}
    if(path==='/api/library/batch-consent/preview')return reply({eligible:false});
@@ -79,6 +79,22 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
    await f.hold;
    if(f.loss){f.loss=false;expectedResources.add(`${request.url()}|ERR_CONNECTION_FAILED`);return route.abort('connectionfailed');}
    return reply(result,201);
+  }
+  if (request.method() === 'PATCH' && path.startsWith('/api/posts/') && url.search === '') {
+   const post = f.posts.get(f.owner)?.find(item => path === '/api/posts/' + encodeURIComponent(item.id));
+   expect(post?.status).toBe('READY');
+   const body = request.postDataJSON();
+   expect(body).toEqual({title:post!.title,baseText:post!.baseText,status:'DRAFT',mediaIds:post!.mediaIds,
+    targets:post!.targets.map(target=>({provider:target.provider,textOverride:target.textOverride,scheduledAt:null}))});
+   post!.status = 'DRAFT';
+   for (const target of post!.targets) {
+    target.scheduledAt = null;
+    target.publication = {status:'CANCELLED',remoteId:null,remoteUrl:null,error:null};
+   }
+   const source = f.privateItems.get(f.owner)?.find(item => item.sourcePostId === post!.id);
+   expect(source?.status).toBe('USED');
+   source!.status = 'READY';
+   return reply(post);
   }
   unexpected.push(`${request.method()} ${url.pathname}${url.search}`);return route.abort('blockedbyclient');
  });
@@ -206,4 +222,26 @@ test('horizontal gesture approves once and late response after owner switch cann
  await expect.poll(()=>feed.requests.length).toBe(1);expect(feed.requests[0].input).toMatchObject({decision:'LIKE',approval:{inputMethod:'gesture'}});
  feed.owner='feed-b';await page.clock.fastForward(5000);await expect(page.locator('.profile-button')).toContainText('Агент Б');release();
  await expect(page.getByText('Выбор подтверждён. Публикация в личном календаре.',{exact:true})).toHaveCount(0);expect((await journal(page))[0].state).toBe('pending');expect(await journal(page,'feed-b')).toEqual([]);expect(feed.requests).toHaveLength(1);expect(feed.posts.get('feed-b')).toHaveLength(0);
+});
+
+test('scheduled catalog post can be returned from the calendar to available drafts', async ({page,feed}) => {
+ await openFeed(page);
+ await begin(page);
+ await page.getByRole('button',{name:'В календарь',exact:true}).click();
+ await expect(page.getByText('Выбор подтверждён. Публикация в личном календаре.',{exact:true})).toBeVisible();
+
+ await page.evaluate(()=>{window.location.hash='calendar';});
+ await page.getByRole('tab',{name:'Месяц',exact:true}).click();
+ await page.locator('.calendar-event').click();
+ await page.getByRole('button',{name:'Редактировать / перенести',exact:true}).click();
+
+ const libraryReads = feed.libraryReads;
+ await page.getByRole('button',{name:'Снять с расписания и сохранить черновик',exact:true}).click();
+ await expect(page.getByText('Черновик сохранён',{exact:true})).toBeVisible();
+ await expect.poll(()=>feed.libraryReads).toBeGreaterThan(libraryReads);
+ expect(feed.privateItems.get('feed-a')?.[0]?.status).toBe('READY');
+
+ await page.evaluate(()=>{window.location.hash='calendar';});
+ await expect(page.getByRole('heading',{name:'Календарь',exact:true})).toBeVisible();
+ await expect(page.locator('.calendar-event')).toHaveCount(0);
 });
