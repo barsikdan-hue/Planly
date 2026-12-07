@@ -1,8 +1,12 @@
 // Real compiled Next/auth/storage/queue, disposable users only, no running worker.
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {eq,and,inArray} from 'drizzle-orm';
 import {startLibraryBatchRuntime} from './helpers/library-batch-http.mjs';
+import {runCatalogImport} from '../scripts/import-catalog.mjs';
 import {libraryItems,posts,publications,sharedFeedDecisions} from '../db/schema.ts';
 
 export async function runSharedFeedHttpSmoke(){
@@ -47,6 +51,40 @@ export async function runSharedFeedHttpSmoke(){
   assert.equal(archived.userId,ids[2]);assert.equal(archived.status,'ARCHIVED');assert.equal(archived.bodyText,text);
   assert.deepEqual((await read(await decide(b,reject),201)).receipt,rejected.receipt);
   assert.equal((await db.select().from(posts).where(eq(posts.userId,ids[2]))).length,postCount);assert.ok(!(await feed(b)).some(row=>row.id===item.id));
+  const releaseDir=await mkdtemp(join(tmpdir(),'lentaro-editorial-smoke-'));
+  try{
+   const session=admin.match(/(?:^|;\s*)planly_session=([^;]+)/)?.[1];
+   assert.ok(session);
+   const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+   await writeFile(join(releaseDir,'cover.png'),f.media[1].bytes);
+   const titles=['January editorial release','February editorial release'];
+   for(const [index,title] of titles.entries()){
+    const period=`2030-0${index+1}`, manifestPath=join(releaseDir,`${period}.json`);
+    const textPath=`${period}.txt`;
+    await writeFile(join(releaseDir,textPath),title);
+    await writeFile(manifestPath,JSON.stringify({period,items:[{id:'L01',title,text:{path:textPath,sha256:sha256(title)},media:[{path:'cover.png',sha256:sha256(f.media[1].bytes)}]}]}));
+    const writes=[];
+    const options={manifestPath,journalPath:join(releaseDir,`${period}.journal.json`),apply:true,baseUrl:f.backend,session,fetchImpl:(url,init)=>{
+     if(init.method==='POST')writes.push(url.pathname);
+     return fetch(url,init);
+    }};
+    assert.equal((await runCatalogImport(options)).complete,1);
+    assert.equal((await runCatalogImport(options)).complete,1);
+    assert.equal(writes.length,3);
+    for(const cookie of [a,b]){
+     const visible=await feed(cookie);
+     for(const expected of titles.slice(0,index+1)){
+      const entries=visible.filter(entry=>entry.title===expected);
+      assert.equal(entries.length,1);
+      assert.equal(entries[0].text,expected);
+      assert.equal(entries[0].media.length,1);
+     }
+     assert.ok(!visible.some(entry=>entry.id===item.id));
+    }
+   }
+   const [preserved]=await db.select().from(libraryItems).where(eq(libraryItems.id,archived.id));
+   assert.deepEqual(preserved,archived);
+  }finally{await rm(releaseDir,{recursive:true,force:true});}
   const own=await post(a,receipt.postId);assert.equal(own.baseText,text);assert.equal(own.mediaIds.length,1);assert.notEqual(own.mediaIds[0],uploaded.id);
   const bootstrap=await read(await api('/api/bootstrap',a),200);assert.ok(bootstrap.posts.some(post=>post.id===receipt.postId));
   const privateAsset=bootstrap.media.find(asset=>asset.id===own.mediaIds[0]);assert.ok(privateAsset);assert.deepEqual(Buffer.from(await (await fetch(privateAsset.previewUrl)).arrayBuffer()),f.media[1].bytes);
