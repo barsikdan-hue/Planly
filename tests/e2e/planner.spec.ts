@@ -1,5 +1,24 @@
 import { test, expect } from './fixtures';
 
+test('tablet opens the navigation and shows a paused connected channel accurately', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  await page.route('**/api/bootstrap', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const telegram = data.socialAccounts.find((account: { provider: string }) => account.provider === 'telegram');
+    await route.fulfill({ json: { ...data, socialAccounts: [{ ...telegram, enabled: false }] } });
+  });
+  await page.goto('/');
+  await expect(page.getByText('Telegram · публикация выключена', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Подключить канал', exact: true })).toHaveCount(0);
+  const sidebar = page.locator('[data-slot="sidebar"][data-state]');
+  await expect(sidebar).toHaveAttribute('data-state', 'collapsed');
+  await page.getByRole('button', { name: 'Toggle Sidebar', exact: true }).filter({ visible: true }).click();
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+  await page.getByRole('button', { name: 'Соцсети', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Социальные сети', exact: true })).toBeVisible();
+});
+
 test('calendar navigation and day/week/month controls render real UI', async ({ page }, testInfo) => {
   const writes: string[] = [];
   page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/api/') && req.method() !== 'GET') writes.push(req.method()); });

@@ -1,5 +1,6 @@
 'use client';
-import { networkNames, type Media, type Network, type Post } from '@/lib/planner';
+import { networkNames, type Media, type Post } from '@/lib/planner';
+import { isSocialAccountConnected, isSocialAccountUsable, type SocialAccountDto } from '@/lib/contracts/planner';
 import { orderedPostMedia } from '@/lib/post-media';
 
 const statusLabels = { draft: 'Черновик', scheduled: 'Запланировано', published: 'Опубликовано', failed: 'Ошибка' };
@@ -8,14 +9,14 @@ const formatDate = (date: Date) => date.toLocaleDateString('ru-RU', { day: 'nume
 export function Dashboard({ posts, media, accounts, navigate, openPost, createPost }: {
     posts: Post[];
     media: Media[];
-    accounts: Record<Network, boolean>;
+    accounts: SocialAccountDto[];
     navigate: (view: string) => void;
     openPost: (post: Post) => void;
     createPost: () => void;
 }) {
     const upcoming = posts.filter(post => post.status === 'scheduled')
         .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)).slice(0, 3);
-    const connected = (Object.keys(networkNames) as Network[]).filter(network => accounts[network]);
+    const connected = accounts.filter(isSocialAccountConnected);
 
     return <div className="lentaro-dashboard">
         <header className="dashboard-title">
@@ -59,7 +60,12 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
             <div>
                 <h2 id="dashboard-channels-title">Подключённые каналы</h2>
                 {connected.length
-                    ? <ul>{connected.map(network => <li key={network}><span aria-hidden="true"/>{networkNames[network]}</li>)}</ul>
+                    ? <ul>{connected.map(account => {
+                        const active = isSocialAccountUsable(account);
+                        return <li key={account.id}><span className={active ? undefined : 'dashboard-channel-inactive'} aria-hidden="true"/>
+                            {networkNames[account.provider]}{!active && ' · публикация выключена'}
+                        </li>;
+                    })}</ul>
                     : <p>Каналы пока не подключены.</p>}
             </div>
             <button className="dashboard-link" onClick={() => navigate('connections')}>{connected.length ? 'Настроить' : 'Подключить канал'}</button>

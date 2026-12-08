@@ -129,6 +129,12 @@ export type SocialAccountDto = {
   connection?: SocialConnectionMetadata;
 };
 
+export function isSocialAccountConnected(account: SocialAccountDto): boolean {
+  return account.connection
+    ? account.connection.state === 'enabled' || account.connection.state === 'verified-disabled'
+    : account.connectionStatus === 'CONNECTED';
+}
+
 export function isSocialAccountUsable(account: SocialAccountDto): boolean {
   return account.enabled && account.connectionStatus === 'CONNECTED' &&
     (!account.connection || account.connection.state === 'enabled');

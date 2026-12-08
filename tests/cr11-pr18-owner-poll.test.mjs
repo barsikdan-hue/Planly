@@ -8,7 +8,7 @@ async function race() {
   const lookup = deferred(), messages = [];
   for (const kind of Object.keys(originalToast)) toast[kind] = message => messages.push({ kind, message });
   const value = fixture({ scheduled: true, mutation: () => Response.json(asset('old-upload')) });
-  await value.settle(); await value.navigate('dashboard');
+  await value.settle(); await value.navigate('create');
   value.app.composer().setDraft(current => ({ ...current, text: 'old raw work', networks: ['telegram'] }));
   await value.settle();
   const beforeCache = value.cache.getItem('planly:editor:v1:owner');
