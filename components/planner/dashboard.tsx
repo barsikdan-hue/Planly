@@ -1,26 +1,68 @@
 'use client';
-import { CalendarDays, ChevronRight, Plus, Settings2, Clock, CheckCircle2, FileText } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, Poster, SocialIcon, Socials, StatusBadge, dateLabel, Empty } from './common';
-import { day, networkNames, type Post, type Media, type Network } from '@/lib/planner';
-import { Composer, type ComposerProps } from './composer';
-import { DashboardAnalytics } from './analytics-summary';
-import type { AnalyticsOwnerContext } from '../../lib/client/analytics-state';
-export function Dashboard({ ownerContext = null, readyCount = 0, startReview, startLibraryEditor, posts, media, accounts, navigate, openPost, composer, name, createPost }: {
-    ownerContext?: AnalyticsOwnerContext;
-    readyCount?: number;
-    startReview?: () => void;
-    startLibraryEditor?: () => void;
+import { networkNames, type Media, type Network, type Post } from '@/lib/planner';
+import { orderedPostMedia } from '@/lib/post-media';
+
+const statusLabels = { draft: 'Черновик', scheduled: 'Запланировано', published: 'Опубликовано', failed: 'Ошибка' };
+const formatDate = (date: Date) => date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Europe/Moscow' });
+
+export function Dashboard({ posts, media, accounts, navigate, openPost, createPost }: {
     posts: Post[];
     media: Media[];
     accounts: Record<Network, boolean>;
     navigate: (view: string) => void;
     openPost: (post: Post) => void;
-    composer: ComposerProps;
-    name: string;
-    createPost?: () => void;
+    createPost: () => void;
 }) {
-    const today = posts.filter(p => p.date === day() && p.status !== 'draft');
-    const upcoming = posts.filter(p => p.status === 'scheduled').sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)).slice(0, 3);
-    return <><div className="page-heading"><div><div className="eyebrow">ТВОЙ КОНТЕНТ. ТВОЙ РИТМ.</div><h1>Хорошего дня, {name}! <span className="wave">👋</span></h1><p>Всё для твоего контента — в одном месте.</p></div><div className="heading-actions"><span className="today-date"><CalendarDays size={16}/>{new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Europe/Moscow' })}</span><Button className="action" onClick={createPost ?? (() => navigate('create'))}><Plus size={18}/>Новый пост</Button></div></div><div className="planner-card dashboard-review-entry"><div><h2>Разбор заготовок</h2><p>{readyCount ? "Выбери, что превратить в публикацию." : "Пока нет готовых заготовок"}</p></div><Button onClick={startReview}>Разобрать заготовки · {readyCount}</Button>{readyCount === 0 && <Button variant="outline" onClick={startLibraryEditor}>Добавить заготовку</Button>}</div><div className="overview-grid"><Card title="Сегодня" action={<button className="icon-btn" title="Открыть календарь" aria-label="Открыть календарь" onClick={() => navigate('calendar')}><CalendarDays size={18}/></button>} className="today-card"><div className="today-number"><strong>{today.length}</strong><span>публикации<br />сегодня</span><div className="today-emblem"><CalendarDays size={32}/></div></div><div className="today-statuses">{[{ label: 'Запланировано', status: 'scheduled', icon: Clock }, { label: 'Опубликовано', status: 'published', icon: CheckCircle2 }, { label: 'С ошибкой', status: 'failed', icon: FileText }].map(s => <div key={s.status}><s.icon size={15} className={s.status}/><span>{s.label}</span><b>{today.filter(p => p.status === s.status).length}</b></div>)}</div></Card><Card title="Ближайшие публикации" action={<Button variant="ghost" className="text-link" onClick={() => navigate('calendar')}>Все<ChevronRight size={14}/></Button>}><div className="upcoming-list">{upcoming.length ? upcoming.map(p => <button className="upcoming-post" key={p.id} onClick={() => openPost(p)}><Poster compact post={p} media={media}/><div><small>{p.date === day() ? 'Сегодня' : p.date === day(1) ? 'Завтра' : dateLabel(p.date)}, {p.time}</small><strong>{p.text.split('\n')[0]}</strong></div><Socials networks={p.networks}/></button>) : <Empty title="В планах пока ничего"/>}</div></Card><Card title="Мои соцсети" action={<button className="icon-btn" aria-label="Настроить соцсети" onClick={() => navigate('settings')}><Settings2 size={17}/></button>}><div className="social-accounts">{(Object.keys(networkNames) as Network[]).map(n => <button onClick={() => navigate('settings')} key={n}><SocialIcon network={n}/><div><strong>{networkNames[n]}</strong><small>Твои подключения</small></div><span className={`connection-dot ${accounts[n] ? '' : 'off'}`} title={accounts[n] ? 'Подключено' : 'Не подключено'}/></button>)}</div><Button className="account-manage" variant="outline" onClick={() => navigate('settings')}>Управление аккаунтами</Button></Card></div><Composer {...composer} quick expand={() => navigate('create')}/><div className="dashboard-bottom"><Card title="Как работает контент" action={<Button variant="ghost" className="text-link" onClick={() => navigate('analytics')}>7 дней<ChevronRight size={14}/></Button>}><DashboardAnalytics ownerContext={ownerContext}/><div className="card-bottom-note">Посты за 7 дней по Москве <span>Накопительные значения за время жизни постов</span></div></Card><Card title="Недавний контент" action={<Button variant="ghost" className="text-link" onClick={() => navigate('content')}>Все<ChevronRight size={14}/></Button>}><div className="recent-grid">{posts.slice(0, 3).map(p => <button className="recent-card" key={p.id} onClick={() => openPost(p)}><Poster post={p} media={media}/><div className="recent-card-body"><StatusBadge status={p.status}/><strong>{p.text.split('\n')[0]}</strong><div><small>{dateLabel(p.date)}</small><Socials networks={p.networks}/></div></div></button>)}</div></Card></div><div className="dashboard-foot"><span>Меньше рутины. Больше хорошего контента.</span><span>Lentaro</span></div></>;
+    const upcoming = posts.filter(post => post.status === 'scheduled')
+        .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)).slice(0, 3);
+    const connected = (Object.keys(networkNames) as Network[]).filter(network => accounts[network]);
+
+    return <div className="lentaro-dashboard">
+        <header className="dashboard-title">
+            <h1>Главная</h1>
+            <p>{formatDate(new Date())}</p>
+        </header>
+        <section className="dashboard-intro" aria-labelledby="dashboard-intro-title">
+            <h2 id="dashboard-intro-title">Что опубликуем?</h2>
+            <p>Выберите готовый материал или напишите свой пост</p>
+            <div className="dashboard-actions">
+                <button className="dashboard-primary" onClick={() => navigate('feed')}>Выбрать готовый пост</button>
+                <button className="dashboard-link" onClick={createPost}>Написать свой пост</button>
+            </div>
+        </section>
+        <section className="dashboard-panel" aria-labelledby="dashboard-upcoming-title">
+            <div className="dashboard-panel-heading">
+                <h2 id="dashboard-upcoming-title">Ближайшие публикации</h2>
+                <button className="dashboard-link" onClick={() => navigate('calendar')}>Открыть календарь</button>
+            </div>
+            {upcoming.length ? <ul className="dashboard-posts">{upcoming.map(post => {
+                const asset = orderedPostMedia(post.mediaIds, media)[0];
+                const title = post.title?.trim() || post.text.split('\n')[0] || 'Без названия';
+                const statuses = new Set(post.targets.map(target => target.status));
+                return <li key={post.id}>
+                    <button className="dashboard-post" onClick={() => openPost(post)}>
+                        <span className="dashboard-thumbnail" aria-hidden="true">
+                            {asset?.type.startsWith('image/') && <img src={asset.url} alt=""/>}
+                            {asset?.type.startsWith('video/') && <video src={asset.url} muted playsInline preload="metadata"/>}
+                        </span>
+                        <span className="dashboard-post-date">{formatDate(new Date(`${post.date}T12:00:00Z`))}<span>{post.time}</span></span>
+                        <strong>{title}</strong>
+                        <span>{post.networks.map(network => networkNames[network]).join(' / ')}</span>
+                        <span>{statuses.size > 1
+                            ? post.targets.map(target => `${networkNames[target.network]}: ${statusLabels[target.status]}`).join(' · ')
+                            : statusLabels[post.targets[0]?.status ?? post.status]}</span>
+                    </button>
+                </li>;
+            })}</ul> : <p className="dashboard-empty">Пока нет запланированных публикаций.</p>}
+        </section>
+        <section className="dashboard-panel dashboard-channels" aria-labelledby="dashboard-channels-title">
+            <div>
+                <h2 id="dashboard-channels-title">Подключённые каналы</h2>
+                {connected.length
+                    ? <ul>{connected.map(network => <li key={network}><span aria-hidden="true"/>{networkNames[network]}</li>)}</ul>
+                    : <p>Каналы пока не подключены.</p>}
+            </div>
+            <button className="dashboard-link" onClick={() => navigate('connections')}>{connected.length ? 'Настроить' : 'Подключить канал'}</button>
+        </section>
+    </div>;
 }

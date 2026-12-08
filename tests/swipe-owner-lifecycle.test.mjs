@@ -36,10 +36,10 @@ test('authoritative B poll replaces busy A Composer and late A save cannot enter
  const fetchOriginal=globalThis.fetch;globalThis.fetch=(url,init)=>url==='/api/bootstrap'?pollGate.promise:fetchOriginal(url,init);await value.poll();
  const composer=value.app.composer();const saving=composer.save(composer.draft,'draft');await value.settle();
  value.snapshot.profile={id:'B',displayName:'B'};pollGate.resolve(Response.json(value.snapshot));await value.settle();
- await value.navigate('dashboard');assert.equal(value.app.find('Dashboard').props.ownerContext.id,'B','verified B session replaces busy A');
+ await value.navigate('dashboard');assert.equal(value.app.find('ManualAccessNotice').key,'B','verified B session replaces busy A');
  saveGate.resolve(saved('private-A-post'));await saving;await value.settle();await value.navigate('dashboard');
- assert.equal(value.app.find('Dashboard').props.ownerContext.id,'B');assert.equal(value.app.find('Dashboard').props.posts.some(p=>p.id==='private-A-post'),false);
- globalThis.fetch=fetchOriginal;await value.poll();assert.equal(value.app.find('Dashboard').props.ownerContext.id,'B');assert.equal(value.app.find('Dashboard').props.posts.some(p=>p.id==='private-A-post'),false);
+ assert.equal(value.app.find('ManualAccessNotice').key,'B');assert.equal(value.app.find('Dashboard').props.posts.some(p=>p.id==='private-A-post'),false);
+ globalThis.fetch=fetchOriginal;await value.poll();assert.equal(value.app.find('ManualAccessNotice').key,'B');assert.equal(value.app.find('Dashboard').props.posts.some(p=>p.id==='private-A-post'),false);
 });
 
 test('A to B to A uses a new owner generation so old rejection cannot release returned A approval',async()=>{

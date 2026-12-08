@@ -1,4 +1,4 @@
-// Actual App -> Dashboard -> Composer callbacks. Deterministic lifecycle proof;
+// Actual App -> Composer callbacks. Deterministic lifecycle proof;
 // this hook harness does not establish browser or deployed acceptance.
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,6 @@ import { blankPost } from '../lib/planner.ts';
 register('./helpers/composer-continuation-loader.mjs', import.meta.url);
 const { default: PlannerApp } = await import('../components/planner/app.tsx');
 const { Composer } = await import('../components/planner/composer.tsx');
-const { Dashboard } = await import('../components/planner/dashboard.tsx');
 const original = { fetch: globalThis.fetch, window: globalThis.window, document: globalThis.document };
 const active = [], originalToast = { success: toast.success, error: toast.error, warning: toast.warning, info: toast.info };
 afterEach(() => { for (const value of active.splice(0)) value.close(); Object.assign(toast, originalToast); Object.assign(globalThis, original); });
@@ -81,15 +80,10 @@ async function fixture({ owner = 'owner', media = [], mediaLookup, posts = [], l
     denyStorage() { storageDenied = true; },
     async settle() {
       await app.settle();
-      const full = app.find('Composer');
-      let descriptor = full;
-      if (!full && app.find('Dashboard')) {
-        const dashboard = createHarness(() => Dashboard(app.find('Dashboard').props)); dashboard.render();
-        descriptor = dashboard.find('Composer'); dashboard.unmount();
-      }
+      const descriptor = app.find('Composer');
       if (!descriptor) { child?.unmount(); child = null; childKey = null; props = null; return; }
       props = descriptor.props;
-      const key = full ? `full:${descriptor.key}` : 'quick';
+      const key = descriptor.key;
       if (key !== childKey) { child?.unmount(); child = createHarness(() => Composer(props)); childKey = key; }
       await child.settle(); child.render();
     },
@@ -101,9 +95,9 @@ async function fixture({ owner = 'owner', media = [], mediaLookup, posts = [], l
     drop(names) { find(child.tree, node => typeof node.props?.onDrop === 'function').props.onDrop({ preventDefault() {}, dataTransfer: { files: names.map(file) } }); },
     async navigate(view) { app.find('Navigation').props.navigate(view); await this.settle(); },
     async newEditor() { await this.navigate('dashboard'); app.find('Dashboard').props.createPost(); await this.settle(); },
-    async expand() {
-      find(child.tree, node => text(node) === 'Открыть редактор' && typeof node.props?.onClick === 'function').props.onClick();
-      await this.settle(); assert.equal(this.props.quick, undefined);
+    async reopenEditor() {
+      await this.navigate('dashboard');
+      await this.navigate('create');
     },
     finish(name = 'late.png', id = 'late', error) {
       const pending = uploads.find(item => item.name === name && !item.finished);
@@ -117,7 +111,7 @@ async function fixture({ owner = 'owner', media = [], mediaLookup, posts = [], l
     get postRequests() { return requests.filter(item => item.url.startsWith('/api/posts')); },
   };
   active.push(value);
-  await value.settle(); value.props.setDraft(current => ({ ...current, text: 'Keep this text', networks: ['telegram'] }));
+  await value.settle(); await value.navigate('create'); value.props.setDraft(current => ({ ...current, text: 'Keep this text', networks: ['telegram'] }));
   await value.settle(); return value;
 }
 function publishAction(value) {
@@ -132,16 +126,16 @@ test('same-mount upload retains raw draft, attaches received asset and persists 
   assert.deepEqual(JSON.parse(value.cache.get('planly:editor:v1:owner')).editor.mediaIds, ['late']);
   assert.equal(value.requests.length, 1);
 });
-test('quick to full keeps publish disabled while its same-editor upload awaits', async () => {
+test('returning to the editor keeps publish disabled while its same-editor upload awaits', async () => {
   const value = await fixture(); value.begin(); await value.settle();
   assert.equal(publishAction(value).props.disabled, true);
-  await value.expand();
+  await value.reopenEditor();
   assert.equal(value.props.draft.text, 'Keep this text');
   assert.equal(value.requests.length, 1);
   assert.equal(publishAction(value).props.disabled, true, 'navigation must not release the originating editor upload lock');
 });
-test('quick to full attaches completed asset to the surviving draft and recovery', async () => {
-  const value = await fixture(); value.begin(); await value.settle(); await value.expand();
+test('returning to the editor attaches completed asset to the surviving draft and recovery', async () => {
+  const value = await fixture(); value.begin(); await value.settle(); await value.reopenEditor();
   value.finish(); await value.settle();
   assert.equal(value.props.draft.text, 'Keep this text');
   assert.ok(value.props.media.some(item => item.id === 'late'), 'asset reaches owner Media through actual App upload');
@@ -149,8 +143,8 @@ test('quick to full attaches completed asset to the surviving draft and recovery
   assert.deepEqual(value.props.draft.mediaIds, ['late'], 'same editor survives child replacement and must receive the asset');
   assert.deepEqual(JSON.parse(value.cache.get('planly:editor:v1:owner')).editor.mediaIds, ['late']);
 });
-test('quick to full independently persists received asset in the surviving editor recovery', async () => {
-  const value = await fixture(); value.begin(); await value.settle(); await value.expand();
+test('returning to the editor independently persists received asset in the surviving editor recovery', async () => {
+  const value = await fixture(); value.begin(); await value.settle(); await value.reopenEditor();
   value.finish(); await value.settle();
   assert.ok(value.props.media.some(item => item.id === 'late'), 'actual upload completed into owner Media');
   assert.equal(value.requests.length, 1, 'no Post or publication mutation');
@@ -170,7 +164,7 @@ for (const first of ['A', 'B']) {
   test(`overlapping remounted batches retain lock and append file order with ${first} completing first`, async () => {
     const value = await fixture({ media: [asset('M1'), asset('M2')] });
     value.props.setDraft(current => ({ ...current, mediaIds: ['M1'] })); await value.settle();
-    value.begin(['A1.png', 'A2.png']); await value.settle(); await value.expand();
+    value.begin(['A1.png', 'A2.png']); await value.settle(); await value.reopenEditor();
     value.drop(['B1.png', 'B2.png']); await value.settle();
     value.props.setDraft(current => ({ ...current, text: 'Latest raw text', overrides: { telegram: 'Latest variant' },
       networks: ['telegram', 'max'], date: '2099-11-12', time: '18:42', mediaIds: ['M2', 'M1'] })); await value.settle();
@@ -189,7 +183,7 @@ for (const first of ['A', 'B']) {
 }
 for (const intent of ['draft', 'scheduled', 'now']) {
   test(`captured direct ${intent} callback cannot create a Post or pending request during upload`, async () => {
-    const value = await fixture(); await validSchedule(value); await value.expand();
+    const value = await fixture(); await validSchedule(value); await value.reopenEditor();
     const captured = value.props, pending = value.pending;
     value.begin(); // Parent must reject the call immediately, before a busy render.
     if (intent === 'now') await captured.publishNow(captured.draft); else await captured.save(captured.draft, intent);
@@ -201,7 +195,7 @@ for (const intent of ['draft', 'scheduled', 'now']) {
 for (const intent of ['draft', 'scheduled', 'now']) {
   test(`previously enabled child ${intent} action cannot bypass a pending upload`, async () => {
     const value = await fixture(); await validSchedule(value);
-    if (intent !== 'scheduled') await value.expand();
+    if (intent === 'scheduled') { value.props.onPublishModeChange('scheduled'); await value.settle(); }
     const captured = action(value, intent === 'draft' ? 'Сохранить черновик' : intent === 'now' ? 'Опубликовать сейчас' : 'Запланировать');
     assert.equal(captured.props.disabled, false);
     value.begin(); await value.settle(); captured.props.onClick(); await value.settle();
@@ -307,7 +301,7 @@ test('old-owner media response after replacement App cannot apply global assets 
   assert.deepEqual(next.props.draft.mediaIds, []);
 });
 test('partial upload continues through per-file rejection and appends successful files in input order', async () => {
-  const value = await fixture(); value.begin(['first.png', 'bad.png', 'last.png']); await value.settle(); await value.expand();
+  const value = await fixture(); value.begin(['first.png', 'bad.png', 'last.png']); await value.settle(); await value.reopenEditor();
   value.finish('first.png', 'first'); await value.settle();
   value.finish('bad.png', 'bad', 'Unsupported image'); await value.settle();
   assert.equal(publishAction(value).props.disabled, true);
@@ -317,14 +311,14 @@ test('partial upload continues through per-file rejection and appends successful
   assert.equal(publishAction(value).props.disabled, false);
 });
 test('empty upload leaves pending batch locked and does not alter raw editor or recovery', async () => {
-  const value = await fixture(); value.begin(); await value.settle(); await value.expand();
+  const value = await fixture(); value.begin(); await value.settle(); await value.reopenEditor();
   const recovery = value.cache.get('planly:editor:v1:owner'); value.drop([]); await value.settle();
   assert.equal(publishAction(value).props.disabled, true); assert.equal(value.requests.length, 1);
   assert.equal(value.cache.get('planly:editor:v1:owner'), recovery);
   value.finish(); await value.settle(); assert.deepEqual(value.props.draft.mediaIds, ['late']);
 });
 test('all-rejected same-editor batch releases its lock without creating attachments or pending Post', async () => {
-  const value = await fixture(); value.begin(); await value.settle(); await value.expand();
+  const value = await fixture(); value.begin(); await value.settle(); await value.reopenEditor();
   const recovery = value.cache.get('planly:editor:v1:owner'); value.finish('late.png', 'late', 'Invalid media'); await value.settle();
   assert.deepEqual(value.props.draft.mediaIds, []); assert.equal(value.cache.get('planly:editor:v1:owner'), recovery);
   assert.equal(publishAction(value).props.disabled, false); assert.equal(value.pending, undefined); assert.equal(value.postRequests.length, 0);
@@ -333,12 +327,12 @@ test('all-rejected same-editor batch releases its lock without creating attachme
 test('duplicate acknowledgement IDs retain first occurrence and existing manual order', async () => {
   const value = await fixture({ media: [asset('M1'), asset('shared')] });
   value.props.setDraft(current => ({ ...current, mediaIds: ['M1', 'shared'] })); await value.settle();
-  await value.expand(); value.begin(['one.png', 'two.png']); await value.settle();
+  await value.reopenEditor(); value.begin(['one.png', 'two.png']); await value.settle();
   value.finish('one.png', 'shared'); await value.settle(); value.finish('two.png', 'shared'); await value.settle();
   assert.deepEqual(value.props.draft.mediaIds, ['M1', 'shared']); assert.deepEqual(value.recovery.mediaIds, ['M1', 'shared']);
 });
 test('storage-denied completion retains visible latest attachment and recovery-unavailable warning', async () => {
-  const value = await fixture(); value.begin(); await value.settle(); await value.expand(); value.denyStorage();
+  const value = await fixture(); value.begin(); await value.settle(); await value.reopenEditor(); value.denyStorage();
   value.props.setDraft(current => ({ ...current, text: 'Latest visible work' })); await value.settle();
   value.finish(); await value.settle(); assert.equal(value.props.draft.text, 'Latest visible work');
   assert.deepEqual(value.props.draft.mediaIds, ['late']);

@@ -28,9 +28,10 @@ function MediaPreview({ item }: { item: Media }) {
     return item.type.startsWith('video/') ? <video src={item.url} controls aria-label={item.name}/> : <img src={item.url} alt={item.name}/>;
 }
 
-export function ContentLibrary({ items, media, posts, activeTab, onTabChange, upload, saveItem, deleteItem, createPublication, openPublication, startReview, editorControl, children, ownerId, onSharedCopied, batchControl }: {
+export function ContentLibrary({ items, media, posts, activeTab, onTabChange, upload, saveItem, deleteItem, createPublication, openPublication, startReview, editorControl, children, ownerId, onSharedCopied, batchControl, openMedia }: {
     ownerId?: string;
     batchControl?: ReactNode;
+    openMedia?: () => void;
     onSharedCopied?: (items: LibraryItemDto[]) => Promise<void>;
     items: LibraryItemDto[];
     media: Media[];
@@ -113,6 +114,7 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
     };
     const filtered = items.filter(item => (filter === 'all' || item.status === filter) && [item.title, item.text, ...orderedPostMedia(item.mediaIds, media).map(asset => asset.name)].join(' ').toLowerCase().includes(query.toLowerCase()));
     return <div className="content-library">
+        {openMedia && <button className="dashboard-link" onClick={openMedia}>Медиафайлы</button>}
         <div className="library-tabs" role="tablist" aria-label="Библиотека">
             <Button role="tab" id="prepared-tab" aria-controls="prepared-panel" aria-selected={tab === 'prepared'} variant={tab === 'prepared' ? 'default' : 'outline'} disabled={busy} onClick={() => setTab('prepared')}>Заготовки</Button>
             <Button role="tab" id="publications-tab" aria-controls="publications-panel" aria-selected={tab === 'publications'} variant={tab === 'publications' ? 'default' : 'outline'} disabled={busy} onClick={() => setTab('publications')}>Публикации</Button>

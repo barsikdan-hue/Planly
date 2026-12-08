@@ -1,6 +1,6 @@
 import {test,expect,setupReview} from './swipe-fixture';
 test('explicit setup has no networks and Next default; unavailable slot right swipe springs back without writes',async({page,swipeFixture},info)=>{
- swipeFixture.slot=null;await page.goto('/#dashboard');await page.getByRole('button',{name:'Разобрать заготовки · 4',exact:true}).click();
+ swipeFixture.slot=null;await page.goto('/#content');await page.getByRole('button',{name:'Разобрать заготовки',exact:true}).click();
  await expect(page.locator('.swipe-card')).toHaveCount(0);await expect(page.getByLabel('Режим одобрения')).toHaveValue('next');
  await expect(page.getByRole('button',{name:'Telegram',exact:true})).toHaveAttribute('aria-pressed','false');
  await page.getByRole('button',{name:'Telegram',exact:true}).click();await page.getByRole('button',{name:'Начать разбор',exact:true}).click();

@@ -112,7 +112,7 @@ async function noOverflow(page:Page){expect(await page.evaluate(()=>document.doc
 async function captureEvidence(page:Page,name:string){const directory=process.env.PLANLY_SHARED_FEED_EVIDENCE_DIR;if(!directory)return;await mkdir(directory,{recursive:true});await page.screenshot({path:join(directory,name+'.png'),fullPage:true});}
 
 test('feed deep link opens ready shared content after profile hydration',async({page,feed})=>{
- await page.goto('/#feed');await expect(page.locator('.profile-button')).toContainText('Агент А');await expect(page.getByRole('heading',{name:'Готовый контент',exact:true})).toBeVisible();await begin(page);await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');expect(feed.requests).toHaveLength(0);
+ await page.goto('/');await expect(page.locator('.profile-button')).toContainText('Агент А');await page.getByRole('button',{name:'Выбрать готовый пост',exact:true}).click();await expect(page.getByRole('heading',{name:'Готовый контент',exact:true})).toBeVisible();await begin(page);await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');expect(feed.requests).toHaveLength(0);
 });
 
 test('direct shared LIKE waits for acknowledgement and creates exactly one personal calendar post without copy POST',async({page,feed})=>{

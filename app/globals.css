@@ -211,3 +211,99 @@
 .shared-feed > button { margin-bottom: 16px; }
 .shared-feed .notice { overflow-wrap: anywhere; flex-wrap: wrap; }
 @media(max-width: 700px) { .lentaro-start ol { grid-template-columns: 1fr; gap: 12px; } }
+
+/* Lentaro home */
+.lentaro-sidebar [data-sidebar="sidebar"]{background:#f8fafc}
+.lentaro-sidebar .brand-header{border:0;height:72px}
+.lentaro-sidebar .brand>svg{color:#064bfa;flex-shrink:0}
+.lentaro-sidebar .brand-name{font-size:28px;color:#0c1323}
+.lentaro-sidebar .lentaro-navigation{padding:22px 14px!important}
+.lentaro-sidebar .nav-item{color:#101827;font-size:16px;margin-bottom:3px}
+.lentaro-sidebar .nav-item[data-active="true"]{background:#dce9fc!important;color:#064bfa}
+.lentaro-nav-secondary{margin-top:auto!important;border-top:1px solid #dfe5ed;padding-top:20px!important}
+.dashboard-topbar{position:absolute!important;inset:0 18px auto auto;z-index:5;height:68px!important;border:0!important;background:transparent!important;width:auto!important;padding:0!important}
+.dashboard-topbar .global-search,.dashboard-topbar .demo-pill,.dashboard-topbar .notifications,.dashboard-topbar .topbar-divider{display:none}
+.dashboard-topbar .profile-button{color:#0c1323}
+.workspace.view-dashboard{background:#fff;max-width:none;padding:14px 20px 24px;min-height:100dvh}
+.lentaro-dashboard{display:grid;gap:20px;color:#0b1222}
+.dashboard-title{padding-left:14px;padding-right:160px}
+.dashboard-title h1{font-size:clamp(30px,3vw,44px);line-height:1.04;font-weight:800;letter-spacing:-.04em}
+.dashboard-title p,.dashboard-intro p,.dashboard-empty,.dashboard-channels p{color:#46546a;font-size:17px}
+.dashboard-title p{margin-top:5px}
+.dashboard-intro,.dashboard-panel{border-radius:13px;padding:17px 22px}
+.dashboard-intro{background:#dceafd;padding:16px 30px 21px}
+.dashboard-intro h2,.dashboard-panel h2{color:#0b1222;letter-spacing:-.035em;font-weight:780;font-size:clamp(21px,2.25vw,32px);line-height:1.18}
+.dashboard-intro h2{font-size:clamp(25px,2.6vw,36px)}
+.dashboard-intro p{margin:5px 0 16px}
+.dashboard-actions,.dashboard-panel-heading,.dashboard-channels{display:flex;align-items:center;gap:20px}
+.dashboard-panel-heading,.dashboard-channels{justify-content:space-between}
+.dashboard-primary,.dashboard-link{font:inherit;font-weight:550;cursor:pointer}
+.dashboard-primary{background:#0748f7;color:#fff;padding:11px 26px;border-radius:8px;font-size:18px}
+.dashboard-primary:hover{background:#003bd4}
+.dashboard-link{background:none;color:#064bfa;padding:5px 0;font-size:16px;text-align:left}
+.dashboard-link:hover{text-decoration:underline}
+.dashboard-panel{border:1px solid #dbe3ee;background:#fff}
+.dashboard-posts{list-style:none;padding:0;margin:13px 0 0}
+.dashboard-posts li+li{border-top:1px solid #dce3ed}
+.dashboard-post{display:grid;width:100%;grid-template-columns:16% minmax(78px, .7fr) minmax(0,2.3fr) minmax(75px,1.05fr) minmax(90px,1fr);align-items:center;text-align:left;gap:0;min-height:82px;padding:6px 0;color:#46546a;font-size:14px}
+.dashboard-post:hover{background:#f7faff}
+.dashboard-post>*:not(:first-child){padding:0 14px;min-width:0;overflow-wrap:anywhere}
+.dashboard-post>*:nth-child(n+3){border-inline-start:1px solid #dce3ed}
+.dashboard-post strong{color:#0b1222;font-size:17px;line-height:1.25}
+.dashboard-post-date{color:#111a2b}
+.dashboard-post-date span{display:block;color:#46546a}
+.dashboard-thumbnail{display:block;aspect-ratio:2.4;border-radius:7px;overflow:hidden;background:#edf3fa}
+.dashboard-thumbnail img,.dashboard-thumbnail video{width:100%;height:100%;object-fit:cover}
+.dashboard-empty{margin-top:12px}
+.dashboard-channels ul{display:flex;flex-wrap:wrap;gap:16px;list-style:none;padding:0;margin:8px 0 0}
+.dashboard-channels li{display:flex;align-items:center;gap:8px;font-size:16px}
+.dashboard-channels li span{width:10px;height:10px;border-radius:50%;background:#07933d}
+@media(max-width:767px){
+ .dashboard-topbar{position:relative!important;inset:auto;width:auto!important;padding:0 14px!important;height:52px!important}
+ .workspace.view-dashboard{padding:6px 13px 20px;min-height:calc(100dvh - 52px)}
+ .lentaro-dashboard{gap:14px}
+ .dashboard-title{padding:0 3px}
+ .dashboard-intro,.dashboard-panel{padding:14px}
+ .dashboard-actions,.dashboard-panel-heading{align-items:flex-start;flex-wrap:wrap;gap:8px 12px}
+ .dashboard-primary{padding:9px 14px;font-size:15px}
+ .dashboard-link{font-size:14px}
+ .dashboard-intro p,.dashboard-title p,.dashboard-empty,.dashboard-channels p{font-size:14px}
+ .dashboard-post{grid-template-columns:56px minmax(0,1fr) auto;gap:4px 8px;min-height:68px}
+ .dashboard-post>*:not(:first-child){padding:0;border:0}
+ .dashboard-post .dashboard-thumbnail{grid-row:span 2;aspect-ratio:1.2}
+ .dashboard-post strong{grid-row:1;grid-column:2;font-size:14px}
+ .dashboard-post-date{grid-column:3;grid-row:1;text-align:right;font-size:12px}
+ .dashboard-post>span:last-child{font-size:11px;text-align:right}
+}
+
+@media(min-width:1200px){
+ .lentaro-sidebar .brand-header{height:96px;padding-inline:34px}
+ .lentaro-sidebar .brand-name{font-size:36px}
+ .lentaro-sidebar .brand>svg{width:42px;height:42px}
+ .lentaro-sidebar .lentaro-navigation{padding:32px 17px 80px!important}
+ .lentaro-sidebar .nav-item{height:53px!important;font-size:clamp(16px,1.34vw,23px);padding-inline:19px!important;gap:22px!important;margin-bottom:8px}
+ .lentaro-sidebar .nav-item>svg{width:25px!important;height:25px!important}
+ .lentaro-nav-secondary{padding-top:27px!important;margin-inline:14px;width:auto!important}
+ .dashboard-topbar{right:25px;height:88px!important}
+ .dashboard-topbar .profile-button{font-size:20px}
+ .dashboard-topbar .user-avatar{width:44px;height:44px;font-size:18px}
+ .workspace.view-dashboard{padding:18px 24px 24px 32px}
+ .lentaro-dashboard{gap:26px}
+ .dashboard-title{padding-left:18px;min-height:84px}
+ .dashboard-title h1{font-size:48px}
+ .dashboard-title p,.dashboard-intro p{font-size:clamp(18px,1.35vw,23px)}
+ .dashboard-intro{padding:20px 38px 26px}
+ .dashboard-intro h2{font-size:clamp(30px,2.4vw,40px)}
+ .dashboard-intro p{margin-bottom:20px}
+ .dashboard-actions{gap:38px}
+ .dashboard-primary{font-size:clamp(18px,1.4vw,24px);padding:10px 36px}
+ .dashboard-link{font-size:clamp(17px,1.27vw,22px)}
+ .dashboard-panel{padding:17px 28px}
+ .dashboard-panel h2{font-size:clamp(26px,2.1vw,35px)}
+ .dashboard-posts{margin-top:19px}
+ .dashboard-post{grid-template-columns:17% 12.5% minmax(0,35.8%) 18.2% minmax(0,16.5%);padding:8px 0;font-size:clamp(15px,1.17vw,20px)}
+ .dashboard-post>*:not(:first-child){padding-inline:clamp(14px,1.65vw,28px)}
+ .dashboard-post strong{font-size:clamp(17px,1.38vw,23px)}
+ .dashboard-channels li{font-size:clamp(17px,1.36vw,23px)}
+ .dashboard-channels{min-height:120px}
+}
