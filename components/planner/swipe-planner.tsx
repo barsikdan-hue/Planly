@@ -81,8 +81,8 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
     const [initialCount] = useState(() => ready.length);
     const nextCard = ready.find(item => !skipped.includes(item.id) && !finished.includes(item.id));
     const current = working && heldCard ? heldCard : nextCard;
-    const focusNext = useRef(false);
-    useEffect(() => { if (focusNext.current) { focusNext.current = false; cardRef.current?.focus({ preventScroll: true }); } }, [current?.id, started]);
+    const focusNext = useRef(Boolean(presentation));
+    useEffect(() => { if (focusNext.current && cardRef.current) { focusNext.current = false; cardRef.current.focus({ preventScroll: true }); } }, [current?.id, started]);
     const available = providerOptions.filter(provider => socialAccounts.some(account => account.provider === provider && isSocialAccountUsable(account)));
     const chosen = selected;
     const accountsReady = chosen.length > 0 && chosen.every(provider => available.includes(provider));

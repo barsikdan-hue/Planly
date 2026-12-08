@@ -332,7 +332,7 @@
 .shared-swipe-layout .swipe-card .library-media-preview>img,.shared-swipe-layout .swipe-card .library-media-preview>video{display:block;width:100%;max-width:100%;height:auto;max-height:65dvh;min-width:0;object-fit:contain}
 .shared-swipe-layout .swipe-card .swipe-text{color:#35435a}
 @media(max-width:767px){
- .shared-swipe-layout .swipe-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .shared-swipe-layout .swipe-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .shared-swipe-layout .swipe-actions button:last-child{grid-column:1/-1}
 }
 .post-sheet .publication-preview{flex-shrink:0}
