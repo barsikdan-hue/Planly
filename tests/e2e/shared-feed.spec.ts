@@ -245,3 +245,14 @@ test('scheduled catalog post can be returned from the calendar to available draf
  await expect(page.getByRole('heading',{name:'Календарь',exact:true})).toBeVisible();
  await expect(page.locator('.calendar-event')).toHaveCount(0);
 });
+
+for (const width of [1200,1366,1440,1920]) test(`desktop sidebar shows complete planner labels at ${width}px`, async ({page}) => {
+  await page.setViewportSize({width,height:768});
+  await page.goto('/');
+  await expect(page.locator('.profile-button')).toContainText('Агент А');
+  for (const label of ['Готовые посты','Мои материалы']) {
+    const name=page.locator('.lentaro-navigation .nav-item > span').filter({hasText:label});
+    await expect(name).toBeVisible();
+    expect(await name.evaluate(element => element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
+  }
+});
