@@ -106,7 +106,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
 test.use({trace:'off',screenshot:'off',video:'off'});
 
 async function openFeed(page:Page){await page.goto('/');await expect(page.locator('.profile-button')).toBeVisible();await page.evaluate(()=>{window.location.hash='feed';});await expect(page.getByRole('region',{name:'Готовый контент',exact:true})).toBeVisible();}
-async function begin(page:Page){const feed=page.getByRole('region',{name:'Готовый контент',exact:true}),telegram=feed.getByRole('button',{name:'Telegram',exact:true});await expect(telegram).toBeEnabled();if(await telegram.getAttribute('aria-pressed')!=='true')await telegram.click();const start=feed.getByRole('button',{name:'Начать разбор',exact:true});if(await start.isVisible())await start.click();await expect(feed.locator('.swipe-card')).toBeVisible();}
+async function begin(page:Page){const feed=page.getByRole('region',{name:'Готовый контент',exact:true}),telegram=feed.locator('.network-choices button').filter({hasText:/^Telegram$/});if(await telegram.getAttribute('aria-pressed')!=='true'){const settings=feed.getByRole('button',{name:/^(Изменить расписание|Выбрать соцсети и время)$/});if(await settings.isVisible())await settings.click();await expect(telegram).toBeEnabled();await telegram.click();await feed.getByRole('button',{name:'Скрыть настройки',exact:true}).click();}const start=feed.getByRole('button',{name:'Начать разбор',exact:true});if(await start.isVisible())await start.click();await expect(feed.locator('.swipe-card')).toBeVisible();}
 async function journal(page:Page,owner='feed-a'){return page.evaluate(owner=>Object.keys(localStorage).filter(key=>key.startsWith(`lentaro:shared-decision:v1:${owner}:`)).map(key=>JSON.parse(localStorage.getItem(key)!)),owner);}
 async function noOverflow(page:Page){expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await expect(page.locator('nextjs-portal,vite-error-overlay')).toHaveCount(0);}
 async function captureEvidence(page:Page,name:string){const directory=process.env.PLANLY_SHARED_FEED_EVIDENCE_DIR;if(!directory)return;await mkdir(directory,{recursive:true});await page.screenshot({path:join(directory,name+'.png'),fullPage:true});}
@@ -128,7 +128,7 @@ test('direct shared LIKE waits for acknowledgement and creates exactly one perso
 });
 
 test('DISLIKE archives only for A; B sees the unchanged original and creates an independent result',async({page,feed})=>{
- const original=structuredClone(feed.items);await openFeed(page);await begin(page);await page.getByRole('button',{name:'Не нравится',exact:true}).click();
+ const original=structuredClone(feed.items);await openFeed(page);await begin(page);await page.getByRole('button',{name:'В архив',exact:true}).click();
  await expect(page.getByText('Не нравится · сохранено в архив заготовок.',{exact:true})).toBeVisible();expect(feed.posts.get('feed-a')).toEqual([]);expect(feed.items).toEqual(original);
  const aJournal=await journal(page);expect(aJournal[0].receipt).toMatchObject({decision:'DISLIKE',personalItemId:`archive-feed-a-${shareIds[0]}`,postId:null});
  expect(feed.privateItems.get('feed-a')![0].status).toBe('ARCHIVED');
@@ -182,7 +182,10 @@ test('new personal image is visible immediately in the saved publication without
  await page.getByRole('button',{name:'В календарь',exact:true}).click();await expect(page.getByRole('button',{name:'Открыть публикацию',exact:true})).toBeEnabled();
  expect(feed.privateMedia.get('feed-a')).toHaveLength(1);expect(feed.privateItems.get('feed-a')).toHaveLength(1);expect(feed.posts.get('feed-a')![0].mediaIds).toEqual([feed.privateMedia.get('feed-a')![0].id]);
  await page.getByRole('button',{name:'Открыть публикацию',exact:true}).click();await expect(page.getByRole('heading',{name:'Публикация',exact:true})).toBeVisible();
- const personalImage=page.locator('.post-sheet img');await expect(personalImage).toHaveAttribute('src','/fixture-private-feed-a.png');await expect.poll(()=>personalImage.evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+ await expect(page.getByRole('heading',{name:'Как будет выглядеть пост'})).toBeVisible();
+ const personalImage=page.locator('.publication-preview img');await expect(personalImage).toHaveAttribute('src','/fixture-private-feed-a.png');await expect.poll(()=>personalImage.evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+ await expect.poll(()=>personalImage.evaluate(node=>getComputedStyle(node).objectFit)).toBe('contain');
+ await expect(page.getByRole('group',{name:'Площадка предпросмотра'}).getByRole('button',{name:'Telegram'})).toHaveAttribute('aria-pressed','true');
  expect(feed.privateImageReads).toBeGreaterThan(0);expect(feed.requests).toHaveLength(1);
  if(info.project.name==='mobile')await captureEvidence(page,'shared-feed-private-image-320');
 });
@@ -203,7 +206,7 @@ test('stale source 409 never reports success or creates a post; refreshed revisi
 });
 
 test('missing slot disables approval and skip makes no durable decision',async({page,feed})=>{
- feed.slot=null;await openFeed(page);await begin(page);await expect(page.getByRole('button',{name:'В календарь',exact:true})).toBeDisabled();await page.getByRole('button',{name:'Позже',exact:true}).click();await expect(page.locator('.swipe-card')).toContainText('Общий материал 2');expect(feed.requests).toEqual([]);expect(await journal(page)).toEqual([]);
+ feed.slot=null;await openFeed(page);await begin(page);await expect(page.getByRole('button',{name:'В календарь',exact:true})).toBeDisabled();await page.getByRole('button',{name:'Изменить расписание',exact:true}).click();await expect(page.getByLabel('Режим одобрения')).toBeVisible();await page.getByRole('button',{name:'Скрыть настройки',exact:true}).click();await page.getByRole('button',{name:'Посмотреть позже',exact:true}).click();await expect(page.locator('.swipe-card')).toContainText('Общий материал 2');expect(feed.requests).toEqual([]);expect(await journal(page)).toEqual([]);
  await openFeed(page);await begin(page);await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');
 });
 
