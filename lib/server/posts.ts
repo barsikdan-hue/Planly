@@ -311,7 +311,14 @@ export async function updatePost(
       const source = and(eq(libraryItems.id, owned.sourceLibraryItemId), eq(libraryItems.userId, userId));
       if (current.status === 'READY' && input.status === 'DRAFT' && current.targets.some(target => target.scheduledAt)) {
         const [otherUse] = await tx.select({ id: posts.id }).from(posts)
-          .where(and(eq(posts.userId, userId), eq(posts.sourceLibraryItemId, owned.sourceLibraryItemId), eq(posts.status, 'READY')))
+          .innerJoin(publications, eq(publications.postId, posts.id))
+          .where(and(
+            eq(posts.userId, userId),
+            eq(posts.sourceLibraryItemId, owned.sourceLibraryItemId),
+            eq(posts.status, 'READY'),
+            eq(publications.userId, userId),
+            inArray(publications.status, ['SCHEDULED', 'QUEUED', 'PUBLISHING', 'REQUIRES_RECONNECT']),
+          ))
           .limit(1);
         if (!otherUse) {
           await tx.update(libraryItems).set({ status: 'READY', updatedAt: now })
