@@ -300,7 +300,11 @@ test('dirty Composer guard protects replacement while ARCHIVED cannot convert', 
 });
 test('USED opens the linked existing Post', async () => {
   const { h } = await app(); library(h).openPublication('linked'); await h.settle();
-  const sheet = h.find('Sheet'); assert.equal(sheet.props.open, true); assert.ok(text(sheet).includes('Linked publication'));
+  const sheet = h.find('Sheet'); assert.equal(sheet.props.open, true);
+  const preview = nodes(sheet, node => node.type?.name === 'PublicationPreview')[0];
+  assert.ok(preview);
+  assert.equal(preview.props.post.id, 'linked');
+  assert.match(renderToStaticMarkup(preview), /Linked publication/);
 });
 test('pending uncertain creation blocks Library replacement without sending another Post', async () => {
   const { h, route, requests } = await app({ mutation: async () => { throw Error('Lost response'); } });
