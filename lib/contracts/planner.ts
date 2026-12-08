@@ -6,6 +6,12 @@ export type Provider = z.infer<typeof providerSchema>;
 export const postStatusSchema = z.enum(['DRAFT', 'READY', 'ARCHIVED']);
 export type PostStatus = z.infer<typeof postStatusSchema>;
 
+const scheduledTimestamp = z.string().datetime({ offset: true });
+const scheduledInputTimestamp = scheduledTimestamp.or(z.string().refine(value => {
+  const withSeconds = value.replace(/(T\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})$/, '$1:00$2');
+  return withSeconds !== value && scheduledTimestamp.safeParse(withSeconds).success;
+}, 'Invalid scheduled timestamp'));
+
 export const savePostInputSchema = z.object({
   title: z.string().trim().max(200).nullable().optional(),
   baseText: z.string().trim().max(20_000),
@@ -13,7 +19,7 @@ export const savePostInputSchema = z.object({
   targets: z.array(z.object({
     provider: providerSchema,
     textOverride: z.string().max(20_000).nullable().default(null),
-    scheduledAt: z.string().datetime({ offset: true }).nullable().default(null),
+    scheduledAt: scheduledInputTimestamp.nullable().default(null),
   })).max(3).refine(
     targets => new Set(targets.map(target => target.provider)).size === targets.length,
     'Duplicate provider target',

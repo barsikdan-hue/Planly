@@ -307,6 +307,29 @@ export async function updatePost(
       await tx.insert(postMedia).values(input.mediaIds.map((mediaId, position) => ({ postId, mediaId, position })));
     }
 
+    if (owned.sourceLibraryItemId && current.status !== input.status) {
+      const source = and(eq(libraryItems.id, owned.sourceLibraryItemId), eq(libraryItems.userId, userId));
+      if (current.status === 'READY' && input.status === 'DRAFT' && current.targets.some(target => target.scheduledAt)) {
+        const [otherUse] = await tx.select({ id: posts.id }).from(posts)
+          .innerJoin(publications, eq(publications.postId, posts.id))
+          .where(and(
+            eq(posts.userId, userId),
+            eq(posts.sourceLibraryItemId, owned.sourceLibraryItemId),
+            eq(posts.status, 'READY'),
+            eq(publications.userId, userId),
+            inArray(publications.status, ['SCHEDULED', 'QUEUED', 'PUBLISHING', 'REQUIRES_RECONNECT']),
+          ))
+          .limit(1);
+        if (!otherUse) {
+          await tx.update(libraryItems).set({ status: 'READY', updatedAt: now })
+            .where(and(source, eq(libraryItems.status, 'USED')));
+        }
+      } else if (input.status === 'READY' && input.targets.some(target => target.scheduledAt)) {
+        await tx.update(libraryItems).set({ status: 'USED', updatedAt: now })
+          .where(and(source, eq(libraryItems.status, 'READY')));
+      }
+    }
+
     return { changed: true, changes: await reconcilePostPublicationsInTx(tx, userId, postId) };
   });
 

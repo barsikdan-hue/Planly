@@ -362,3 +362,25 @@ test('Telegram connection verifies channel posting permissions before exposing C
     assert.equal(foreign.status,404); assert.equal(methods.length,6);
   } finally {globalThis.fetch=originalFetch;delete process.env.TELEGRAM_BOT_TOKEN;server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+
+test('owner bootstrap leaves a due publication untouched across repeated reads', async () => {
+  const { createPost } = await import('../lib/server/posts.ts');
+  const { getPublicationQueue } = await import('../lib/server/scheduler/queue.ts');
+  const post = await createPost(ownerId, {
+    baseText: 'Due publication fixture',
+    status: 'READY',
+    mediaIds: [],
+    targets: [{ provider: 'telegram', textOverride: null, scheduledAt: new Date(Date.now() - 60_000).toISOString() }],
+  }, { mirrorQueue: async () => {} });
+  const readPublication = async () => (await getDb().select().from(publications).where(eq(publications.postId, post.id)))[0]!;
+  const before = await readPublication();
+  assert.equal(before.status, 'SCHEDULED');
+  assert.equal(await getPublicationQueue().getJob(before.id), undefined);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal((await bootstrapGET(request('/api/bootstrap'))).status, 200);
+  }
+
+  assert.deepEqual(await readPublication(), before);
+  assert.equal(await getPublicationQueue().getJob(before.id), undefined);
+});

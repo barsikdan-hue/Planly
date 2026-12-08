@@ -27,7 +27,7 @@ function apiFailure(code: unknown, mutation: boolean, unknownOutcome: () => Fail
 function createApi(options: Transport) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const apiVersion = options.apiVersion ?? '5.199';
-  return async (method: 'wall.post' | 'photos.getWallUploadServer' | 'photos.saveWallPhoto' | 'groups.getById', params: Record<string, string>, mutation = false): Promise<ApiResult> => {
+  return async (method: 'wall.post' | 'photos.getWallUploadServer' | 'photos.saveWallPhoto' | 'groups.getById' | 'groups.get', params: Record<string, string>, mutation = false): Promise<ApiResult> => {
     const unknownOutcome = method === 'photos.saveWallPhoto' ? ambiguousPhotoSave : ambiguous;
     if (!validToken(options.token)) return failure('AUTH', 'VK_RECONNECT_REQUIRED', 'Reconnect the VK account before publishing.');
     if (!/^5\.\d{1,3}$/.test(apiVersion)) return failure('PERMANENT', 'VK_API_VERSION', 'VK API version is not configured correctly on the server.');
@@ -68,7 +68,18 @@ export async function validateVkCommunity(options: Transport & { communityId: st
   if (!group || !validPositiveId(group.id) || String(group.id) !== options.communityId || !['group', 'page', 'event'].includes(String(group.type)) || group.deactivated !== undefined) {
     throw new VkCommunityValidationError(failure('VALIDATION', 'VK_COMMUNITY', 'VK did not confirm the selected active community.'));
   }
-  if (group.is_admin !== 1 || (group.admin_level !== 2 && group.admin_level !== 3)) throw new VkCommunityValidationError(failure('AUTH', 'VK_POST_PERMISSION', 'VK requires editor or administrator authority in the selected community.'));
+  if (group.is_admin !== 1 || (group.admin_level !== 2 && group.admin_level !== 3)) {
+    // VK schema 5.199 makes these fields optional. Never reinterpret an explicit
+    // deny, partial role or malformed role as permission. Only their joint absence
+    // permits a different positive proof of the SAME editor/admin requirement.
+    if (Object.hasOwn(group, 'is_admin') || Object.hasOwn(group, 'admin_level')) throw new VkCommunityValidationError(failure('AUTH', 'VK_POST_PERMISSION', 'VK requires editor or administrator authority in the selected community.'));
+    // Official groups.get filter=editor includes editors and administrators.
+    // Omit user_id: proof must concern this token's current user, never a supplied owner.
+    const membership = await createApi(options)('groups.get', { filter: 'editor', extended: '0', count: '1000' });
+    if (!membership.ok) throw new VkCommunityValidationError(membership);
+    const list = record(membership.result), items = list?.items, count = list?.count;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || !Array.isArray(items) || items.length > 1000 || count < items.length || !items.every(validPositiveId) || new Set(items).size !== items.length || !items.includes(Number(options.communityId))) throw new VkCommunityValidationError(failure('AUTH', 'VK_POST_PERMISSION', 'VK did not confirm editor or administrator membership in the selected community.'));
+  }
   // The account title is not a diagnostic, but an echoed token must not enter its public DTO either.
   const displayName = typeof group.name === 'string' && !group.name.includes(options.token) ? group.name.slice(0, 200) : 'VK';
   return { destinationId: `-${options.communityId}`, displayName };
@@ -131,8 +142,16 @@ export function createVkConnector(options: { getAccessToken: (socialAccountId: s
         if (!saved.ok) return saved;
         const items = Array.isArray(saved.result) ? saved.result : [];
         const item = items.length === 1 ? record(items[0]) : null;
-        // Private access-key attachment semantics are outside the approved public community contract.
-        if (!item || !validPositiveId(item.id) || item.owner_id !== Number(input.destinationId) || item.access_key !== undefined) return failure('PERMANENT', 'VK_PHOTO_RECEIPT', 'VK did not confirm the saved community photo.');
+        if (!item || !validPositiveId(item.id) ||
+          (item.owner_id !== Number(input.destinationId) && item.owner_id !== server.user_id)) {
+          return failure('PERMANENT', 'VK_PHOTO_RECEIPT', 'VK did not confirm the saved community photo.');
+        }
+        // The optional key is validated but never sent in the attachment.
+        const accessKey = item.access_key;
+        if (accessKey !== undefined && (typeof accessKey !== 'string' || !accessKey || accessKey.length > 8192 ||
+          /[\x00-\x20\x7f]/.test(accessKey) || accessKey.includes(token))) {
+          return failure('PERMANENT', 'VK_PHOTO_RECEIPT', 'VK returned an invalid saved photo access key.');
+        }
         const attachment = `photo${item.owner_id}_${item.id}`;
         if (attachments.includes(attachment)) return failure('PERMANENT', 'VK_PHOTO_RECEIPT', 'VK did not confirm distinct saved community photos.');
         attachments.push(attachment);

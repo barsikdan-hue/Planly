@@ -78,9 +78,9 @@ test('VK ordered private PNG and JPEG bytes upload as photo then save before tex
       assert.equal((body as URLSearchParams).get('server'), '17');
       assert.equal((body as URLSearchParams).get('photo'), `opaque-photo-${saves}`);
       assert.equal((body as URLSearchParams).get('hash'), `safe-hash-${saves}`);
-      return api([{ id: saves + 9, owner_id: -123, album_id: -14, date: 1234 }]);
+      return api([{ id: saves + 9, owner_id: saves === 1 ? 88 : -123, access_key: "optional-photo-key", album_id: -14, date: 1234 }]);
     }
-    assert.equal((body as URLSearchParams).get('attachments'), 'photo-123_10,photo-123_11');
+    assert.equal((body as URLSearchParams).get('attachments'), 'photo88_10,photo-123_11');
     assert.equal((body as URLSearchParams).get('message'), input.text);
     return api({ post_id: 42 });
   });
@@ -259,5 +259,25 @@ test('VK validation errors and malformed provider response expose only stable sa
       assert.equal(typeof (error as Error & { code: string }).code, 'string');
       return true;
     });
+  }
+});
+
+test('VK confirms omitted role fields only with matching editor membership', async () => {
+  const { is_admin, admin_level, ...withoutRoles } = community;
+  assert.equal(is_admin, 1);
+  assert.equal(admin_level, 3);
+  for (const id of [123, 999]) {
+    const { fetchImpl, requests } = fixture(({url}) =>
+      url.pathname.endsWith('/groups.getById')
+        ? api({ groups: [withoutRoles] })
+        : api({ count: 1, items: [id] }),
+    );
+    const result = validateVkCommunity({ token, communityId: '123', fetchImpl });
+    if (id === 123) assert.equal((await result).destinationId, '-123');
+    else await assert.rejects(result);
+    assert.deepEqual(requests.map(request => request.url.pathname), ['/method/groups.getById', '/method/groups.get']);
+    const body = requests[1].body as URLSearchParams;
+    assert.equal(body.get('filter'), 'editor');
+    assert.equal(body.has('user_id'), false);
   }
 });

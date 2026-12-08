@@ -13,6 +13,7 @@ export type Media = {
 };
 export type Post = {
   id: string;
+  title?: string | null;
   sourceLibraryItemId?: string | null;
   editBlockedReason?: string | null;
   text: string;
@@ -143,6 +144,7 @@ export function fromServerPost(input: PostDto): Post {
   }
   return {
     id: input.id,
+    title: input.title,
     sourceLibraryItemId: null,
     editBlockedReason: input.editBlockedReason ?? null,
     text: input.baseText,
@@ -160,6 +162,7 @@ export function toSavePostInput(post: Post, status: 'draft' | 'scheduled'): Comp
   const scheduledAt = status === 'scheduled' ? moscowDate(post.date, post.time).toISOString() : null;
   return {
     ...(!post.id && post.sourceLibraryItemId ? { sourceLibraryItemId: post.sourceLibraryItemId } : {}),
+    ...(post.title !== undefined ? { title: post.title } : {}),
     baseText: post.text,
     status: status === 'scheduled' ? 'READY' : 'DRAFT',
     targets: post.networks.map(provider => ({

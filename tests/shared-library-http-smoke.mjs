@@ -122,7 +122,7 @@ export async function startSharedLibraryRuntime(options = {}) {
     const originals = await db.select().from(libraryItems).where(inArray(libraryItems.id, sources));
     const originalAssets = await db.select().from(mediaAssets).where(eq(mediaAssets.userId, ids[0]));
     const baseline = await Promise.all([posts, postTargets, publications].map(table => db.select().from(table)));
-    return { api, login, cleanup, db, ids, sources, privateIds, media, admin, a, b, originals, originalAssets, baseline, storage, password, backend, base: backend.replace('127.0.0.1', 'localhost') };
+    return { api, login, cleanup, db, ids, sources, privateIds, media, admin, a, b, originals, originalAssets, baseline, storage, storageConfig: config, password, backend, base: backend.replace('127.0.0.1', 'localhost') };
   } catch (error) { await cleanup(); throw error; }
 }
 

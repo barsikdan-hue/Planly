@@ -146,10 +146,10 @@ test('publish-now POST processes its publication before returning instead of wai
   });
 });
 
-test('authenticated bootstrap catches up an overdue owner publication without external cron', async () => {
+test('authenticated bootstrap leaves an overdue owner publication for the worker', async () => {
   await withoutTelegramToken(async () => {
     const post = await createPost('owner-a', {
-      baseText: 'bootstrap catch-up',
+      baseText: 'bootstrap leaves due publication alone',
       status: 'READY',
       mediaIds: [],
       targets: [{ provider: 'telegram', textOverride: null, scheduledAt: new Date(Date.now() - 1_000).toISOString() }],
@@ -159,9 +159,9 @@ test('authenticated bootstrap catches up an overdue owner publication without ex
     assert.equal(response.status, 200);
     const body = await response.json();
     const refreshed = body.posts.find((candidate: { id: string }) => candidate.id === post.id);
-    assert.equal(refreshed?.targets[0]?.publication?.status, 'FAILED');
+    assert.equal(refreshed?.targets[0]?.publication?.status, 'SCHEDULED');
     const [publication] = await getDb().select().from(publications).where(eq(publications.postId, post.id));
-    assert.equal(publication?.attemptCount, 1);
-    assert.equal(publication?.providerErrorCode, 'PROVIDER_NOT_IMPLEMENTED');
+    assert.equal(publication?.attemptCount, 0);
+    assert.equal(publication?.providerErrorCode, null);
   });
 });

@@ -4,13 +4,21 @@ import { posts, postTargets, publications, socialAccounts } from '../../db/schem
 import { toDbProvider, type Provider } from '../contracts/planner.ts';
 import { slotQuerySchema, type SlotQuery } from '../contracts/swipe-planner.ts';
 import { findNextSlot, slotMinuteKey } from '../planner-slots.ts';
-import { ZodError } from 'zod';
+import type { ZodError } from 'zod';
 import { requireManualWrite } from './auth/manual-access.ts';
 import { users } from '../../db/schema.ts';
 
 export type Transaction = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 // Construct only at a known precommit validation boundary, never from a generic catch.
-export class SwipeApprovalValidationError extends ZodError {}
+export class SwipeApprovalValidationError extends Error {
+  readonly issues: ZodError['issues'];
+
+  constructor(issues: ZodError['issues']) {
+    super('Swipe approval validation failed');
+    this.issues = issues;
+    this.name = 'ZodError';
+  }
+}
 
 export class PlannerSlotConflictError extends Error {
   constructor() { super('Выбранный слот уже занят или прошёл. Обнови слот и подтверди снова.'); this.name = 'PlannerSlotConflictError'; }
