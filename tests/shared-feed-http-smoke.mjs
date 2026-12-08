@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {eq,and,inArray} from 'drizzle-orm';
 import {startLibraryBatchRuntime} from './helpers/library-batch-http.mjs';
 import {runCatalogImport} from '../scripts/import-catalog.mjs';
-import {libraryItems,posts,publications,sharedFeedDecisions} from '../db/schema.ts';
+import {libraryItems,posts,postTargets,publications,sharedFeedDecisions} from '../db/schema.ts';
 
 export async function runSharedFeedHttpSmoke(){
  const f=await startLibraryBatchRuntime(),{api,db,ids,a,b,admin}=f;
@@ -96,6 +96,21 @@ export async function runSharedFeedHttpSmoke(){
   // The special cancel-approval route is AUTH-history-only, not a general
   // scheduled-post cancellation. The normal editor cancels by saving a draft.
   assert.ok(own.targets.every(target=>target.cancelApproval.reason==='UNSUPPORTED_HISTORY'&&!target.cancelApproval.eligible));
+  // A prior successful use of the same personal source is history, not an active reservation.
+  const historicalPostId=randomUUID(),historicalTargetId=randomUUID(),historicalPublicationId=randomUUID();
+  const historicalTime=new Date('2020-01-02T10:00:00Z');
+  await db.insert(posts).values({
+   id:historicalPostId,userId:ids[1],title:'Published historical use',baseText:text,
+   status:'READY',sourceLibraryItemId:receipt.personalItemId,
+  });
+  await db.insert(postTargets).values({
+   id:historicalTargetId,postId:historicalPostId,socialAccountId:f.accounts[1][0],scheduledAt:historicalTime,
+  });
+  await db.insert(publications).values({
+   id:historicalPublicationId,userId:ids[1],postId:historicalPostId,postTargetId:historicalTargetId,
+   provider:'TELEGRAM',status:'PUBLISHED',scheduledAt:historicalTime,publishedAt:historicalTime,
+   providerRemoteId:'1234',attemptCount:1,idempotencyKey:randomUUID(),
+  });
   const draft={title:own.title,baseText:own.baseText,status:'DRAFT',mediaIds:own.mediaIds,targets:own.targets.map(target=>({provider:target.provider,textOverride:target.textOverride,scheduledAt:null}))};
   await read(await api('/api/posts/'+receipt.postId,a,'PATCH',draft),200);
   const after=await post(a,receipt.postId);assert.equal(after.status,'DRAFT');assert.equal(after.baseText,text);assert.deepEqual(after.mediaIds,own.mediaIds);assert.ok(after.targets.every(target=>target.scheduledAt===null&&target.publication.status==='CANCELLED'));
@@ -103,6 +118,8 @@ export async function runSharedFeedHttpSmoke(){
   assert.equal(rows.length,2);assert.ok(rows.every(row=>row.status==='CANCELLED'&&row.attemptCount===0&&row.providerRemoteId===null));
   assert.equal((await db.select().from(sharedFeedDecisions).where(inArray(sharedFeedDecisions.userId,ids))).length,2);
   assert.equal((await db.select().from(libraryItems).where(eq(libraryItems.id,receipt.personalItemId)))[0].status,'READY');
+  const [history]=await db.select().from(publications).where(eq(publications.id,historicalPublicationId));
+  assert.equal(history.status,'PUBLISHED');assert.equal(history.providerRemoteId,'1234');assert.equal(history.attemptCount,1);
   console.log('PASS compiled Lentaro: ADMIN upload/create/share, independent A/B feed decisions, exact recovery, private media, calendar and pre-send draft cancellation; provider IO 0');
  }finally{await f.cleanup();}
 }
