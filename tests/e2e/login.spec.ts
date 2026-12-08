@@ -159,7 +159,7 @@ for (const trigger of ['button', 'Enter'] as const) {
     await expect(submit).toBeDisabled(); await expect(submit).toHaveText('Входим…');
     loginFixture.release();
     await expect(page).toHaveURL(ORIGIN + '/');
-    await expect(page.getByRole('heading', { name: 'Хорошего дня, Harness Owner! 👋', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Главная', exact: true })).toBeVisible();
     expect(loginFixture.requests).toHaveLength(1);
   });
 }

@@ -11,7 +11,7 @@ test('current owner receives completion after controlled Composer upload attache
   const messages = [];
   for (const kind of Object.keys(originalToast)) toast[kind] = message => messages.push({ kind, message });
   const value = fixture({ mutation: () => Response.json(asset('current-upload')) });
-  await value.settle(); await value.navigate('dashboard');
+  await value.settle(); await value.navigate('create');
   value.snapshot.media = [asset('current-upload')];
   await value.app.composer().uploadControl.addFiles([new File(['x'], 'current-upload.png')]);
   await value.settle();

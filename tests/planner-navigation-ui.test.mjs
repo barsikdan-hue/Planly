@@ -20,12 +20,12 @@ before(async () => {
 test('sidebar omits editor shortcut while keeping the content destination', () => {
   const html = renderToStaticMarkup(React.createElement(PlannerApp));
   assert.equal(html.includes('Создать пост'), false);
-  assert.ok(html.includes('Библиотека'));
+  assert.ok(html.includes('Мои материалы'));
 });
 
-test('sidebar omits social accounts destination while keeping Settings', () => {
+test('sidebar includes separate social accounts and settings destinations', () => {
   const html = renderToStaticMarkup(React.createElement(PlannerApp));
-  assert.equal(html.includes('>Соцсети<'), false);
+  assert.ok(html.includes('>Соцсети<'));
   assert.ok(html.includes('Настройки'));
 });
 

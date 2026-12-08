@@ -59,11 +59,10 @@ for(const action of ['onApprove','onReject'])test(`stale ${action} refreshes car
  assert.equal(h.find('SwipePlanner').props.items[0].text,'Updated elsewhere');
 });
 
-test('Dashboard READY count starts review in Dashboard and returns to its origin without writes',async()=>{
- const {h,requests}=await app(); h.find('Navigation').props.navigate('dashboard'); await h.settle();
- const dashboard=h.find('Dashboard'); assert.equal(dashboard.props.readyCount,1);
- dashboard.props.startReview(); await h.settle(); assert.ok(h.find('SwipePlanner')); assert.equal(h.find('Dashboard'),null);
- assert.equal(window.location.hash,'dashboard'); h.find('SwipePlanner').props.onClose(); await h.settle(); assert.ok(h.find('Dashboard'));
+test('Library starts and closes review without writes',async()=>{
+ const {h,requests}=await app();
+ h.find('ContentLibrary').props.startReview(); await h.settle(); assert.ok(h.find('SwipePlanner'));
+ assert.equal(window.location.hash.replace(/^#/, ''),'content'); h.find('SwipePlanner').props.onClose(); await h.settle(); assert.ok(h.find('ContentLibrary'));
  assert.equal(requests.filter(r=>r.init?.method==='POST').length,0);
 });
 test('empty review Add opens existing Library editor without a write',async()=>{

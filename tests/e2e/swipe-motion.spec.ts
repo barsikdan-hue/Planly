@@ -1,22 +1,22 @@
 import {test,expect,setupReview} from './swipe-fixture';
-test('Dashboard review preserves origin and shows live drag before a confirmed decision',async({page,swipeFixture})=>{
- await page.goto('/#dashboard');
- await page.getByRole('button',{name:'Разобрать заготовки · 4',exact:true}).click(); await setupReview(page);
- await expect(page.locator('.workspace')).toHaveClass(/view-dashboard/);
+test('Library review preserves origin and shows live drag before a confirmed decision',async({page,swipeFixture})=>{
+ await page.goto('/#content');
+ await page.getByRole('button',{name:'Разобрать заготовки',exact:true}).click(); await setupReview(page);
+ await expect(page.locator('.workspace')).toHaveClass(/view-content/);
  const card=page.locator('.swipe-card'); await card.scrollIntoViewIfNeeded();
  const box=(await card.boundingBox())!; const x=box.x+30,y=box.y+30;
  await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+60,y,{steps:5});
  await expect(card).toHaveAttribute('data-motion','dragging');
  expect(await card.evaluate(el=>getComputedStyle(el).transform)).not.toBe('none');
  await page.mouse.up(); await expect(card).toHaveAttribute('data-motion','idle'); expect(swipeFixture.decisions).toEqual([]);
- await page.getByRole('button',{name:'Назад на главную',exact:true}).click();
- await expect(page.getByRole('button',{name:'Разобрать заготовки · 4',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Назад в библиотеку',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Разобрать заготовки',exact:true})).toBeVisible();
 });
 
 const deferred=()=>{let resolve!:()=>void;const promise=new Promise<void>(r=>{resolve=r;});return{promise,resolve};};
 test('response confirmation alone advances card, preserves focus, and blocks duplicates',async({page,swipeFixture})=>{
  const gate=deferred(); swipeFixture.beforeDecision=()=>gate.promise;
- await page.goto('/#dashboard'); await page.getByRole('button',{name:'Разобрать заготовки · 4'}).click(); await setupReview(page);
+ await page.goto('/#content'); await page.getByRole('button',{name:'Разобрать заготовки'}).click(); await setupReview(page);
  const card=page.locator('.swipe-card'); await card.focus(); await card.press('ArrowRight');
  await expect(card).toHaveAttribute('data-motion','submitting'); await expect(card).toHaveAttribute('aria-label','Заготовка: Review a');
  await expect(page.getByRole('button',{name:'В календарь',exact:true})).toBeDisabled(); expect(swipeFixture.decisions).toEqual([]);
@@ -30,9 +30,8 @@ test('known API rejection springs back on original card with no false success',a
  await expect(page.getByRole('alert')).toContainText('Fixture source changed'); await expect(card).toHaveAttribute('aria-label','Заготовка: Review a');
  await expect(card).toHaveAttribute('data-motion','idle'); await expect(card).toBeFocused(); expect(swipeFixture.decisions).toEqual([]);
 });
-test('empty Dashboard Add opens Library editor without a server write',async({page,swipeFixture})=>{
- swipeFixture.empty=true; await page.goto('/#dashboard'); await expect(page.getByText('Пока нет готовых заготовок')).toBeVisible();
- await page.getByRole('button',{name:'Разобрать заготовки · 0'}).click(); await page.getByRole('button',{name:'Добавить заготовку'}).click();
+test('empty Library Add opens Library editor without a server write',async({page,swipeFixture})=>{
+ swipeFixture.empty=true; await page.goto('/#content'); await page.getByRole('button',{name:'Новая заготовка',exact:true}).click();
  await expect(page.locator('.library-editor')).toBeVisible(); expect(swipeFixture.decisions).toEqual([]);
 });
 test('reduced motion preserves the confirmation order without card transforms',async({page,swipeFixture})=>{
