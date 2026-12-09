@@ -29,6 +29,13 @@ test('sidebar includes separate social accounts and settings destinations', () =
   assert.ok(html.includes('Настройки'));
 });
 
+test('only an administrator has the admin link in the sidebar', () => {
+  const admin = renderToStaticMarkup(React.createElement(PlannerApp, { showAdmin: true }));
+  const agent = renderToStaticMarkup(React.createElement(PlannerApp));
+  assert.match(admin, /href="\/admin"[^>]*>.*Админ-панель/);
+  assert.doesNotMatch(agent, /href="\/admin"/);
+});
+
 test('Settings includes existing Telegram and MAX connection controls below its page heading', () => {
   const html = renderToStaticMarkup(React.createElement(Settings, {
     name: 'Данил', saveName() {}, accounts, toggle() {}, async connect() {},
@@ -41,4 +48,5 @@ test('Settings includes existing Telegram and MAX connection controls below its 
   assert.equal((html.match(/<h1[ >]/g) ?? []).length, 1);
   assert.ok(html.includes('<h2>Социальные сети</h2>'));
   assert.ok(html.includes('<h3>Telegram</h3>'));
+  assert.doesNotMatch(html, /О Lentaro/);
 });

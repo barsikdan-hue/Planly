@@ -74,7 +74,7 @@ export function UserManagement() {
   }
   return <main className="users-shell"><section className="users-card">
     <Link href="/admin">← Администрирование</Link><h1>Пользователи</h1>
-    <p>Управляй доступом коллег. Их личные посты, медиа и подключения доступны только им.</p>
+    <p>Управляй доступом агентов. Нажми на имя агента, чтобы открыть его календарь и публикации.</p>
     {loading?<p>Загрузка пользователей…</p>:!colleagues.length&&!error?<p>Зарегистрированных коллег пока нет. <Link href="/admin/invitations">Пригласить коллегу</Link></p>:null}
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {colleagues.length>0&&<table role="table" className="users-list"><caption className="users-visually-hidden">Доступ зарегистрированных коллег</caption><thead><tr><th scope="col">Коллега</th><th scope="col">Статус</th><th scope="col">Дата регистрации</th><th scope="col">Действие</th></tr></thead><tbody>{colleagues.map(user=><tr role="row" key={user.id}>
