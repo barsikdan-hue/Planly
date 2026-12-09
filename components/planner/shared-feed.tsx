@@ -44,7 +44,7 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
   if(outcome.status==='terminal'){setNotice('Результат предыдущего выбора удалён. Повторная копия не создана.');setRefresh(value=>value+1);return {status:'terminal'} as const;}
   setItems(values=>values.filter(value=>value.id!==outcome.receipt.shareId));
   if(recovered&&outcome.receipt.decision==='LIKE')setSlotRevision(value=>value+1);
-  setNotice(outcome.receipt.decision==='DISLIKE'?(outcome.receipt.personalItemId?'Не нравится · сохранено в архив заготовок.':'Не нравится · скрыто только для тебя.'):'Выбор подтверждён. Публикация в личном календаре.');
+  setNotice(outcome.receipt.decision==='DISLIKE'?(outcome.receipt.personalItemId?'Не нравится · сохранено в архив заготовок.':'Материал в личном архиве.'):'Выбор подтверждён. Публикация в личном календаре.');
   try{await onSaved();}catch{if(current())setError('Выбор сохранён. Обнови страницу, чтобы перечитать календарь.');}
   if(!current())return {status:'stale'} as const;
   return outcome.receipt.postId?{id:outcome.receipt.postId,scheduledAt:outcome.receipt.scheduledAt,status:'confirmed' as const}:undefined;
@@ -76,6 +76,6 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
   {notice&&<p className="notice" role="status">{notice}</p>}
   {pending.map(entry=><div className="notice" key={entry.input.operationId}><p>Предыдущий выбор пока не подтверждён. Проверка использует сохранённый запрос.</p><Button disabled={working||!!journalError} onClick={()=>{void recover(entry);}}>Проверить результат выбора</Button></div>)}
   <Button variant="outline" disabled={working||loading} onClick={()=>{setError(null);setRefresh(value=>value+1);readJournal();}}>Обновить ленту</Button>
-  {loading?<p role="status">Открываем готовый контент…</p>:<SwipePlanner slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||!!journalError||!!error} pending={pending.length>0} presentation={{heading:'Готовый контент',description:'Материалы редакции для твоих соцсетей. «В календарь» создаст личную публикацию на выбранное время.',rejected:'Не нравится · скрыто только для тебя',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
+  {loading?<p role="status">Открываем готовый контент…</p>:<SwipePlanner slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||!!journalError||!!error} pending={pending.length>0} presentation={{heading:'Готовый контент',description:'Выберите материал. Перед добавлением в календарь проверьте дату и соцсети.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
  </div>;
 }

@@ -66,3 +66,10 @@
 - Never commit Cloudflare credentials, access keys, API tokens, or generated secret values to the repository or expose them to frontend code.
 - When provisioning R2 for Planly, scope credentials to the single media bucket and grant only the permissions required for object read/write.
 - Use current Cloudflare documentation or the Cloudflare docs/MCP server for product-specific details instead of relying on stale assumptions.
+
+## Автономная работа над production Lentaro
+
+- Доводи Lentaro до production-ready SaaS по утверждённому мастер-промпту и дорожной карте. Работай циклом: анализ, реализация, проверка, исправление, следующая задача.
+- Самостоятельно принимай технические решения в утверждённом объёме. Сверяй результат с исходниками, проверками и фактическим состоянием production. Фиксируй подтверждённые результаты в CURRENT_STATE.md.
+- Не останавливайся на промежуточных отчётах или отдельных зелёных тестах. При блокере продолжай независимую работу. Завершай работу после проверки всех утверждённых критериев либо при непреодолимом блокере.
+- Запрашивай участие владельца только там, где необходимы личная авторизация, финансовое решение или разрешение на рискованную production-операцию. Сохраняй действующие правила проекта для секретов, инфраструктуры, выкладки и main.
