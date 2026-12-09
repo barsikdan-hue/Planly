@@ -1,3 +1,4 @@
+import { startAccountMailWorker } from '../lib/server/auth/mail-worker.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AccountMail, AccountSmtpConfig } from '../lib/contracts/account.ts';
@@ -37,4 +38,18 @@ test('SMTP requires the expected receipt and preserves an ambiguous connection o
   assert.equal(await signal(new Error('Connection lost after DATA')).send(mail), 'UNKNOWN');
   const unconfirmed = createSmtpMailTransport(config, () => ({ async sendMail() { return { accepted: ['other@example.test'], rejected: [] }; } }));
   assert.equal(await unconfirmed.send(mail), 'UNKNOWN');
+});
+
+test('mail worker stays off for legacy and rejects incomplete M2 configuration', () => {
+  assert.equal(startAccountMailWorker({}), undefined);
+  assert.throws(() => startAccountMailWorker({
+    LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true',
+  }), /ACCOUNT_MAIL_CONFIG_UNAVAILABLE/);
+  assert.throws(() => startAccountMailWorker({
+    LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true',
+    LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true',
+    ACCOUNT_MAIL_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
+    ACCOUNT_MAIL_KEY_VERSION: '1',
+    ACCOUNT_SMTP_PORT: '25',
+  }), /ACCOUNT_MAIL_CONFIG_UNAVAILABLE/);
 });
