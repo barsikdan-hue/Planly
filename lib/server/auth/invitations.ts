@@ -21,7 +21,7 @@ export class InvitationError extends Error {
   constructor(status:number) { super(status===409?'Этот email уже используется или приглашён.':'Приглашение недействительно.'); this.status=status; }
 }
 function tokenHash(token:string) { return createHash('sha256').update(token).digest('hex'); }
-async function emailLock(tx:Transaction,email:string) { await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${email}, 1))`); }
+export async function lockAccountEmail(tx:Transaction,email:string) { await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${email}, 1))`); }
 async function existingEmail(tx:Transaction,email:string) {
   return (await tx.select({id:users.id}).from(users).where(sql`lower(${users.email}) = ${email}`).limit(1)).length>0;
 }
@@ -29,7 +29,7 @@ export async function createInvitation(request:Request) {
   return withAdmin(request,async(tx,userId)=>{
     const body:unknown=await request.json();
     rejectIdentityPayload(body);const {email}=invitationCreateSchema.parse(body);
-    await emailLock(tx,email);
+    await lockAccountEmail(tx,email);
     if(email===getOwnerEmail() || await existingEmail(tx,email))throw new InvitationError(409);
     const now=new Date();
     await tx.update(userInvitations).set({status:'EXPIRED'}).where(and(eq(userInvitations.email,email),eq(userInvitations.status,'PENDING'),lte(userInvitations.expiresAt,now)));
@@ -66,7 +66,7 @@ export async function acceptInvitation(token:string,password:string) {
   return getDb().transaction(async tx=>{
     // Creation/replacement and acceptance acquire email before invitation.
     // Recheck expiry only after waiting for that admission lock.
-    await emailLock(tx,inspected.email);
+    await lockAccountEmail(tx,inspected.email);
     const [invitation]=await tx.select().from(userInvitations).where(eq(userInvitations.tokenHash,tokenHash(token))).for('update');
     if(!invitation || invitation.status!=='PENDING' || invitation.expiresAt.getTime()<=Date.now())throw new InvitationError(410);
     if(invitation.email.trim().toLowerCase()===getOwnerEmail() || await existingEmail(tx,invitation.email))throw new InvitationError(410);
