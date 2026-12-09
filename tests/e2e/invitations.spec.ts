@@ -60,7 +60,8 @@ test('ADMIN manually shares a single-use invite and USER activates an isolated w
     await page.goto(`${base}/`);
     await page.locator('.profile-button').click();
     await page.getByRole('menuitem', { name: 'Настройки профиля', exact: true }).click();
-    await page.getByRole('link', { name: 'Администрирование коллег', exact: true }).click();
+    if (test.info().project.name === 'mobile') await page.getByRole('button', { name: 'Toggle Sidebar', exact: true }).filter({ visible: true }).click();
+    await page.getByRole('link', { name: 'Админ-панель', exact: true }).click();
     await expect(page).toHaveURL(`${base}/admin`);
     await expect(page.getByRole('heading', { name: 'Администрирование', exact: true })).toBeVisible();
     const mounted = page.waitForResponse(response => {
@@ -119,7 +120,7 @@ test('ADMIN manually shares a single-use invite and USER activates an isolated w
     await page.locator('.profile-button').click();
     await page.getByRole('menuitem', { name: 'Настройки профиля', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Настройки', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Администрирование коллег', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Админ-панель', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Выйти', exact: true }).click();
     await expect(page).toHaveURL(`${base}/login`);
     await page.reload();
