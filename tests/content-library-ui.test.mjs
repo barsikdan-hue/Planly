@@ -63,6 +63,10 @@ function ui(props = {}) {
   return { h: actual, state };
 }
 async function click(h, label, scope) { await button(h, label, scope).props.onClick(); await h.settle(); }
+async function selectItem(h, title) {
+  const row = nodes(h.tree, n => n.type === 'button' && n.props?.['aria-pressed'] !== undefined && nodes(n, child => child.type === 'strong').some(child => text(child) === title))[0];
+  assert.ok(row, 'Missing list item ' + title); row.props.onClick(); await h.settle();
+}
 async function change(h, label, value) { field(h, label).props.onChange({ target: { value } }); await h.settle(); }
 function storage() { const map = new Map(); return { getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value), removeItem: key => map.delete(key) }; }
 async function app({ items = [ready, used, archived], mutation, cache = storage(), hash = '#content', scheduled = false } = {}) {
@@ -125,7 +129,7 @@ for (const fails of [false, true]) test(`linked Post deletion acknowledgement=${
     assert.equal(url, '/api/posts/linked'); assert.equal(init.method, 'DELETE');
     return new Promise(resolve => { release = resolve; });
   } });
-  const content = workspace(h); await click(content, 'Открыть публикацию', card(content, used.title)); await h.settle();
+  const content = workspace(h); await selectItem(content, used.title); await click(content, 'Открыть публикацию', card(content, used.title)); await h.settle();
   assert.equal(h.find('Sheet').props.open, true);
   library(h).children.props.deletePost(library(h).children.props.posts[0]); await h.settle();
   const confirm = h.find('AlertDialogAction'); assert.ok(confirm); confirm.props.onClick(); await h.settle(); content.render();
@@ -136,7 +140,7 @@ for (const fails of [false, true]) test(`linked Post deletion acknowledgement=${
   assert.equal(library(h).children.props.posts.length, fails ? 1 : 0);
   assert.equal(h.find('Sheet').props.open, fails);
   assert.deepEqual(library(h).items.find(item => item.id === 'used'), used, 'Keep the server USED copy and provenance cache; derive link availability from Posts');
-  assert.ok(button(content, 'Создать публикацию', card(content, used.title)));
+  assert.ok(button(content, 'В календарь', card(content, used.title)));
   assert.ok(button(content, 'Редактировать', card(content, used.title))); assert.ok(button(content, 'Удалить', card(content, used.title)));
   library(h).createPublication(used); await h.settle(); assert.equal(window.location.hash, 'create');
   assert.equal(requests.filter(request => request.init?.method === 'DELETE').length, 1);
@@ -156,10 +160,10 @@ test('Publications tab reuses Posts screen with original actions and filters', a
   const instance = await app(); const props = library(instance.h).children.props;
   for (const action of ['openPost', 'editPost', 'deletePost', 'duplicatePost', 'create']) assert.equal(typeof props[action], 'function');
 });
-for (const [filter, titles] of [['Все', ['Осенняя подборка', 'Использованный материал', 'Архивный материал']], ['Готовые', ['Осенняя подборка']], ['Использованные', ['Использованный материал']], ['Архив', ['Архивный материал']]]) {
+for (const [filter, titles] of [['all', ['Осенняя подборка', 'Использованный материал', 'Архивный материал']], ['READY', ['Осенняя подборка']], ['USED', ['Использованный материал']], ['ARCHIVED', ['Архивный материал']]]) {
   test(`Library ${filter} filter selects matching server statuses`, async () => {
-    const { h } = ui(); await click(h, filter);
-    assert.deepEqual(nodes(h.tree, n => n.type === 'article').map(n => nodes(n, e => e.type === 'h2').map(text)[0]), titles);
+    const { h } = ui(); await change(h, 'Статус заготовок', filter);
+    assert.deepEqual(nodes(h.tree, n => n.type === 'li').map(n => text(nodes(n, e => e.type === 'strong')[0])), titles);
   });
 }
 for (const query of ['ОСЕННЯЯ', 'КВАРТИРАХ', 'APARTMENTS.JPG']) {
@@ -169,15 +173,17 @@ for (const query of ['ОСЕННЯЯ', 'КВАРТИРАХ', 'APARTMENTS.JPG']) 
     if (query !== 'APARTMENTS.JPG') assert.equal(text(h.tree).includes('Использованный материал'), false);
   });
 }
-test('READY, USED and ARCHIVED expose lifecycle actions', () => {
+test('READY, USED and ARCHIVED expose lifecycle actions on the selected item', async () => {
   const { h } = ui();
-  assert.ok(button(h, 'Создать публикацию', card(h, ready.title)));
-  assert.ok(button(h, 'Архивировать', card(h, ready.title)));
+  assert.ok(button(h, 'В календарь', card(h, ready.title)));
+  assert.ok(button(h, 'В архив', card(h, ready.title)));
+  await click(h, 'Следующая', card(h, ready.title));
   assert.ok(button(h, 'Открыть публикацию', card(h, used.title)));
-  assert.ok(button(h, 'Создать публикацию', card(h, used.title)));
-  assert.equal(text(card(h, used.title)).includes('Архивировать'), false);
+  assert.ok(button(h, 'В календарь', card(h, used.title)));
+  assert.equal(text(card(h, used.title)).includes('В архив'), false);
+  await selectItem(h, archived.title);
   assert.ok(button(h, 'Вернуть из архива', card(h, archived.title)));
-  assert.equal(text(card(h, archived.title)).includes('Создать публикацию'), false);
+  assert.equal(text(card(h, archived.title)).includes('В календарь'), false);
 });
 test('editor validates empty content and bounds, supports cancel', async () => {
   let writes = 0; const { h } = ui({ saveItem: async () => { writes++; } });
@@ -222,14 +228,16 @@ test('failed editor save keeps entered content and displays the server error', a
 });
 test('USED editor remains reusable while server USED response remains authoritative', async () => {
   let submitted; const { h } = ui({ saveItem: async (input, id) => { submitted = { input, id }; } });
+  await selectItem(h, used.title);
   await click(h, 'Редактировать', card(h, used.title)); await change(h, 'Название заготовки', 'Edited used'); await click(h, 'Сохранить');
   assert.equal(submitted.id, 'used'); assert.equal(submitted.input.status, 'READY');
-  assert.ok(button(h, 'Создать публикацию', card(h, used.title)));
+  assert.ok(button(h, 'В календарь', card(h, used.title)));
 });
 test('archive/restore and confirmed deletion use their item IDs; failures remain visible', async () => {
   const operations = []; const { h } = ui({ saveItem: async (input, id) => { operations.push([id, input.status]); }, deleteItem: async id => { operations.push(['delete', id]); throw Error('Cannot delete'); } });
-  await click(h, 'Архивировать', card(h, ready.title)); await click(h, 'Вернуть из архива', card(h, archived.title));
+  await click(h, 'В архив', card(h, ready.title)); await selectItem(h, archived.title); await click(h, 'Вернуть из архива', card(h, archived.title));
   assert.deepEqual(operations, [['ready', 'ARCHIVED'], ['archived', 'READY']]);
+  await selectItem(h, ready.title);
   await click(h, 'Удалить', card(h, ready.title)); assert.equal(operations.length, 2);
   await click(h, 'Подтвердить удаление'); assert.deepEqual(operations[2], ['delete', 'ready']);
   assert.ok(text(h.tree).includes('Cannot delete')); assert.ok(card(h, ready.title));
@@ -237,7 +245,7 @@ test('archive/restore and confirmed deletion use their item IDs; failures remain
 test('USED without a linked Post still offers reuse', () => {
   const { h } = ui({ items: [{ ...used, sourcePostId: null }] });
   assert.equal(text(h.tree).includes('Открыть публикацию'), false);
-  assert.ok(text(h.tree).includes('Создать публикацию'));
+  assert.ok(text(h.tree).includes('В календарь'));
 });
 test('create updates Planner data only after server acknowledgement', async () => {
   let resolve; const { h } = await app({ mutation: () => new Promise(done => { resolve = done; }) });

@@ -190,6 +190,30 @@ test('new personal image is visible immediately in the saved publication without
  if(info.project.name==='mobile')await captureEvidence(page,'shared-feed-private-image-320');
 });
 
+test('personal library previews the full image and switches drafts without writes', async ({page, feed}, info) => {
+ if (info.project.name === 'mobile') await page.setViewportSize({width:320,height:844});
+ feed.privateMedia.get('feed-a')!.push({
+  id:'cover', originalName:'Обложка.png', mimeType:'image/png', previewUrl:'/fixture-private-feed-a.png',
+  byteSize:100, width:160, height:90, durationMs:null, source:'UPLOAD', createdAt:stamp,
+ });
+ feed.privateItems.set('feed-a', ['Первая заготовка','Вторая заготовка'].map((title,index) => ({
+  id:String(index), title, text:title, mediaIds:index ? [] : ['cover'], status:'READY',
+  sourcePostId:null, createdAt:stamp, updatedAt:stamp,
+ })));
+ await page.goto('/#content');
+ const preview = page.locator('.library-selected');
+ await expect(preview.getByRole('heading', {name:'Первая заготовка'})).toBeVisible();
+ const image = preview.locator('img');
+ await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+ await expect(image).toHaveCSS('object-fit', 'contain');
+ await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+ await captureEvidence(page, 'materials-' + info.project.name);
+ await preview.getByRole('button', {name:'Следующая'}).click();
+ await expect(preview.getByRole('heading', {name:'Вторая заготовка'})).toBeVisible();
+ await expect(page.getByRole('button', {name:/Вторая заготовка/})).toHaveAttribute('aria-pressed','true');
+ expect(feed.posts.get('feed-a')).toHaveLength(0);
+});
+
 test('terminal 410 retains history across reload and allows a separate shared choice without replaying deleted result',async({page,feed})=>{
  feed.loss=true;await openFeed(page);await begin(page);await page.getByRole('button',{name:'В календарь',exact:true}).click();await expect(page.getByRole('button',{name:'Проверить результат выбора',exact:true})).toBeVisible();
  feed.deleted=true;await page.getByRole('button',{name:'Проверить результат выбора',exact:true}).click();await expect(page.getByText('Результат предыдущего выбора удалён. Повторная копия не создана.',{exact:true})).toBeVisible();
