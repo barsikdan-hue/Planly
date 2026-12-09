@@ -35,6 +35,14 @@ test('ADMIN publishes explicitly; USER copies selected ordered media into indepe
     await openPrepared(page, base, 'Shared fixture 0');
     await expect(page.getByRole('button', { name: 'Мои', exact: true })).toBeVisible();
     const card = (title: string) => page.locator('article').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+    const personalItem = (title: string, browserPage = page) =>
+      browserPage.getByRole('list', { name: 'Мои заготовки' }).getByRole('button', { name: new RegExp('^' + title + '(?: |$)') });
+    const verifyPersonalCopies = async () => {
+      for (const title of ['Shared text', 'Shared ordered media']) {
+        await personalItem(title).click();
+        await expect(card(title)).toBeVisible();
+      }
+    };
     await page.locator('.library-item-list button').filter({ hasText: 'Archived hidden' }).click();
     await expect(card('Archived hidden').getByRole('button', { name: 'Добавить в общую библиотеку', exact: true })).toHaveCount(0);
     for (const title of ['Shared text', 'Shared ordered media']) {
@@ -95,9 +103,9 @@ test('ADMIN publishes explicitly; USER copies selected ordered media into indepe
     expect(copyResponse.request().headers()['idempotency-key']).toBe(originalKey);
     await expect(page.getByRole('button', { name: /Добавить выбранные/ })).toBeVisible();
     await page.getByRole('button', { name: 'Мои', exact: true }).click();
-    await expect(card('Shared text')).toBeVisible(); await expect(card('Shared ordered media')).toBeVisible();
+    await verifyPersonalCopies();
     await page.reload();
-    await expect(card('Shared text')).toBeVisible(); await expect(card('Shared ordered media')).toBeVisible();
+    await verifyPersonalCopies();
     const mine = await db.select().from(libraryItems).where(eq(libraryItems.userId, ids[1]));
     expect(mine).toHaveLength(3); expect(mine.filter(row => row.title !== 'Colleague private').every(row => row.status === 'READY')).toBe(true);
     const copiedOrdered = mine.find(row => row.title === 'Shared ordered media')!;
@@ -117,12 +125,15 @@ test('ADMIN publishes explicitly; USER copies selected ordered media into indepe
     try {
       await bPage.goto(`${base}/login`);
       expect(await bPage.evaluate(async credentials => (await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(credentials) })).status, { email: `${ids[2]}@example.test`, password })).toBe(200);
-      await openPrepared(bPage, base, 'Shared fixture 2'); await expect(bPage.getByRole('heading', { name: 'Shared text', exact: true })).toHaveCount(0);
+      await openPrepared(bPage, base, 'Shared fixture 2');
+      await expect(personalItem('Shared text', bPage)).toHaveCount(0);
       await bPage.getByRole('button', { name: 'Общие', exact: true }).click();
       const single = bPage.locator('article').filter({ has: bPage.getByRole('heading', { name: 'Shared text', exact: true }) });
       const response = bPage.waitForResponse(value => new URL(value.url()).pathname === '/api/shared-library/copy' && value.request().method() === 'POST');
       await single.getByRole('button', { name: 'Добавить себе', exact: true }).click(); expect((await response).status()).toBe(201);
-      await bPage.getByRole('button', { name: 'Мои', exact: true }).click(); await expect(bPage.getByRole('heading', { name: 'Shared text', exact: true })).toBeVisible();
+      await bPage.getByRole('button', { name: 'Мои', exact: true }).click();
+      await personalItem('Shared text', bPage).click();
+      await expect(bPage.getByRole('heading', { name: 'Shared text', exact: true })).toBeVisible();
     } finally { await bContext.close(); }
     // ADMIN unshares; A's committed personal copy survives source visibility changes.
     expect((await api(`/api/admin/shared-library/${sources[1]}`, admin, 'POST', { shared: false })).status).toBe(200);
