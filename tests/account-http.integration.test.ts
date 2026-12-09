@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
 import { accountMailOutbox, users } from '../db/schema.ts';
 import { createAccountHandler } from '../lib/server/auth/account-http.ts';
 import { openAccountMail } from '../lib/server/auth/mail-envelope.ts';
+import { POST as completeReset } from '../app/api/auth/reset-password/route.ts';
 import { POST as login } from '../app/api/auth/login/route.ts';
 
 test('M2 endpoints protect origins, hide account existence, and require verified email for login', async () => {
@@ -66,6 +67,27 @@ test('M2 endpoints protect origins, hide account existence, and require verified
     const signedIn = await login(request({ email, password }));
     assert.equal(signedIn.status, 200);
     assert.match(signedIn.headers.get('set-cookie') ?? '', /HttpOnly/i);
+
+    assert.equal((await reset(request({ email }))).status, 202);
+    const [resetMail] = await db.select().from(accountMailOutbox).where(and(
+      eq(accountMailOutbox.userId, user.id), eq(accountMailOutbox.purpose, 'RESET_PASSWORD'),
+    ));
+    assert.ok(resetMail.envelope);
+    const resetContent = openAccountMail(resetMail.envelope, {
+      userId: user.id, tokenId: resetMail.tokenId, purpose: resetMail.purpose,
+      recipientHash: resetMail.recipientHash, expiresAt: resetMail.expiresAt.toISOString(),
+    }, key);
+    const resetLink = new URL(resetContent.text.split('\n')[1]);
+    assert.equal(resetLink.origin, origin);
+    assert.equal(resetLink.pathname, '/reset-password');
+    assert.equal(resetLink.search, '');
+    const resetToken = new URLSearchParams(resetLink.hash.slice(1)).get('token');
+    assert.ok(resetToken);
+    const newPassword = 'm2-synthetic-replacement';
+    assert.equal((await completeReset(request({ token: resetToken, password: newPassword }))).status, 200);
+    assert.equal((await completeReset(request({ token: resetToken, password: newPassword }))).status, 410);
+    assert.equal((await login(request({ email, password }))).status, 401);
+    assert.equal((await login(request({ email, password: newPassword }))).status, 200);
   } finally {
     await db.delete(users).where(eq(users.email, email));
     await closeDb();
