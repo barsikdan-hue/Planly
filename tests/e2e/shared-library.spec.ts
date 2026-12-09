@@ -20,7 +20,7 @@ async function openPrepared(page: Page, base: string, displayName: string) {
   await page.goto(`${base}/`);
   await expect(page.locator('.profile-button')).toContainText(displayName);
   await page.evaluate(() => { window.location.hash = 'content'; });
-  await expect(page.getByRole('heading', { name: 'Библиотека', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Мои материалы', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Заготовки', exact: true }).click();
 }
 
@@ -35,14 +35,19 @@ test('ADMIN publishes explicitly; USER copies selected ordered media into indepe
     await openPrepared(page, base, 'Shared fixture 0');
     await expect(page.getByRole('button', { name: 'Мои', exact: true })).toBeVisible();
     const card = (title: string) => page.locator('article').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+    await page.locator('.library-item-list button').filter({ hasText: 'Archived hidden' }).click();
     await expect(card('Archived hidden').getByRole('button', { name: 'Добавить в общую библиотеку', exact: true })).toHaveCount(0);
     for (const title of ['Shared text', 'Shared ordered media']) {
+      await page.locator('.library-item-list button').filter({ hasText: title }).click();
+      await card(title).locator('summary').click();
       const published = page.waitForResponse(response => new URL(response.url()).pathname.startsWith('/api/admin/shared-library/') && response.request().method() === 'POST');
       await card(title).getByRole('button', { name: 'Добавить в общую библиотеку', exact: true }).click();
       expect((await published).status()).toBe(200);
       await expect(card(title).getByRole('button', { name: 'Убрать из общей библиотеки', exact: true })).toBeVisible();
     }
     await page.reload();
+    await page.locator('.library-item-list button').filter({ hasText: 'Shared text' }).click();
+    await card('Shared text').locator('summary').click();
     await expect(card('Shared text').getByRole('button', { name: 'Убрать из общей библиотеки', exact: true })).toBeVisible();
     await context.clearCookies();
     // Colleague A uses the real password form and reloads the actual app.
@@ -123,7 +128,7 @@ test('ADMIN publishes explicitly; USER copies selected ordered media into indepe
     expect((await api(`/api/admin/shared-library/${sources[1]}`, admin, 'POST', { shared: false })).status).toBe(200);
     await page.getByRole('button', { name: 'Общие', exact: true }).click();
     await expect(card('Shared ordered media')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Мои', exact: true }).click(); await expect(card('Shared ordered media')).toBeVisible();
+    await page.getByRole('button', { name: 'Мои', exact: true }).click(); await page.locator('.library-item-list button').filter({ hasText: 'Shared ordered media' }).click(); await expect(card('Shared ordered media')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
     expect(writes.some(path => /\/api\/(posts|scheduling-plans|publications)/.test(path))).toBe(false);
     expect(await db.select().from(libraryItems).where(inArray(libraryItems.id, sources))).toEqual(originals);

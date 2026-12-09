@@ -21,6 +21,7 @@ export type LibraryEditorControl = {
     cancel: () => void;
 };
 const statuses = { READY: 'Готово', USED: 'Использовано', ARCHIVED: 'В архиве' };
+const titleFor = (item: LibraryItemDto) => item.title || item.text.split('\n')[0] || 'Без названия';
 const itemContent = (item: LibraryItemDto): EditableContent => ({ title: item.title, text: item.text, mediaIds: [...item.mediaIds], status: item.status === 'ARCHIVED' ? 'ARCHIVED' : 'READY' });
 const message = (error: unknown) => error instanceof Error ? error.message : 'Не удалось обновить библиотеку. Попробуй снова.';
 
@@ -28,7 +29,7 @@ function MediaPreview({ item }: { item: Media }) {
     return item.type.startsWith('video/') ? <video src={item.url} controls aria-label={item.name}/> : <img src={item.url} alt={item.name}/>;
 }
 
-export function ContentLibrary({ items, media, posts, activeTab, onTabChange, upload, saveItem, deleteItem, createPublication, openPublication, startReview, editorControl, children, ownerId, onSharedCopied, batchControl, openMedia }: {
+export function ContentLibrary({ items, media, posts, activeTab, onTabChange, upload, saveItem, deleteItem, createPublication, openPublication, startReview, startScheduling, editorControl, children, ownerId, onSharedCopied, batchControl, openMedia }: {
     ownerId?: string;
     batchControl?: ReactNode;
     openMedia?: () => void;
@@ -44,6 +45,7 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
     createPublication: (item: LibraryItemDto) => void;
     openPublication: (id: string) => void;
     startReview?: () => void;
+    startScheduling?: () => void;
     editorControl?: LibraryEditorControl;
     children: ReactNode;
 }) {
@@ -67,6 +69,7 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
             return next && { ...next, status: current?.status ?? 'READY' };
         });
     });
+    const [selectedId, setSelectedId] = useState<string>();
     const [deleting, setDeleting] = useState<LibraryItemDto | null>(null);
     const input = useRef<HTMLInputElement>(null);
     const lock = useRef(false);
@@ -113,16 +116,36 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
         });
     };
     const filtered = items.filter(item => (filter === 'all' || item.status === filter) && [item.title, item.text, ...orderedPostMedia(item.mediaIds, media).map(asset => asset.name)].join(' ').toLowerCase().includes(query.toLowerCase()));
+    const selected = filtered.find(item => item.id === selectedId) ?? filtered[0];
+    const next = selected && filtered[filtered.indexOf(selected) + 1];
     return <div className="content-library">
-        {openMedia && <button className="dashboard-link" onClick={openMedia}>Медиафайлы</button>}
-        <div className="library-tabs" role="tablist" aria-label="Библиотека">
-            <Button role="tab" id="prepared-tab" aria-controls="prepared-panel" aria-selected={tab === 'prepared'} variant={tab === 'prepared' ? 'default' : 'outline'} disabled={busy} onClick={() => setTab('prepared')}>Заготовки</Button>
-            <Button role="tab" id="publications-tab" aria-controls="publications-panel" aria-selected={tab === 'publications'} variant={tab === 'publications' ? 'default' : 'outline'} disabled={busy} onClick={() => setTab('publications')}>Публикации</Button>
+        <div className="page-heading library-heading"><h1>Мои материалы</h1>{tab === 'prepared' && scope === 'mine' && !editor && <Button className="action" disabled={busy} onClick={() => edit()}><Plus size={17}/>Новая заготовка</Button>}</div>
+        <div className="library-navigation">
+            <div className="library-tabs" role="tablist" aria-label="Библиотека">
+                <Button role="tab" id="prepared-tab" aria-controls="prepared-panel" aria-selected={tab === 'prepared'} variant="ghost" disabled={busy} onClick={() => setTab('prepared')}>Заготовки</Button>
+                <Button role="tab" id="publications-tab" aria-controls="publications-panel" aria-selected={tab === 'publications'} variant="ghost" disabled={busy} onClick={() => setTab('publications')}>Публикации</Button>
+            </div>
+            {openMedia && <Button variant="ghost" disabled={busy} onClick={openMedia}>Медиа</Button>}
         </div>
         {tab === 'publications' ? <section role="tabpanel" id="publications-panel" aria-labelledby="publications-tab">{children}</section> : <section role="tabpanel" id="prepared-panel" aria-labelledby="prepared-tab">
-            <div className="page-heading library-heading"><div><div className="eyebrow">ОТ ИДЕИ К ПУБЛИКАЦИИ</div><h1>Библиотека</h1><p>Подготовь текст и медиа для будущих публикаций.</p></div>{scope === 'mine' && !editor && <Button className="action" disabled={busy} onClick={() => edit()}><Plus size={17}/>Новая заготовка</Button>}</div>
-            {!editor && <div className="library-tabs" role="group" aria-label="Источник заготовок"><Button aria-pressed={scope === 'mine'} variant={scope === 'mine' ? 'default' : 'outline'} disabled={busy} onClick={() => setScope('mine')}>Мои</Button><Button aria-pressed={scope === 'shared'} variant={scope === 'shared' ? 'default' : 'outline'} disabled={busy} onClick={() => setScope('shared')}>Общие</Button></div>}
-            {scope === 'mine' && !editor && batchControl}
+            {!editor && <div className="library-browser-toolbar">
+                <div className="library-scope" role="group" aria-label="Источник заготовок">
+                    <Button aria-pressed={scope === 'mine'} variant={scope === 'mine' ? 'secondary' : 'ghost'} disabled={busy} onClick={() => setScope('mine')}>Мои</Button>
+                    <Button aria-pressed={scope === 'shared'} variant={scope === 'shared' ? 'secondary' : 'ghost'} disabled={busy} onClick={() => setScope('shared')}>Общие</Button>
+                </div>
+                {scope === 'mine' && <>
+                    <select className="form-input" aria-label="Статус заготовок" value={filter} onChange={event => setFilter(event.target.value as typeof filter)}>
+                        <option value="all">Все статусы</option><option value="READY">Готовые</option><option value="USED">Использованные</option><option value="ARCHIVED">Архив</option>
+                    </select>
+                    <div className="search-field"><Search size={16}/><input aria-label="Поиск заготовок" placeholder="Найти заготовку" value={query} onChange={event => setQuery(event.target.value)}/></div>
+                </>}
+            </div>}
+            {scope === 'mine' && !editor && (startReview || startScheduling || batchControl) && <details className="library-tools">
+                <summary>Инструменты планирования</summary>
+                {startReview && <Button variant="outline" disabled={busy} onClick={startReview}>Разобрать заготовки</Button>}
+                {startScheduling && <Button variant="outline" disabled={busy} onClick={startScheduling}>Распределить по слотам</Button>}
+                {batchControl}
+            </details>}
             {error && <p className="notice error" role="alert">{error}</p>}
             {editorControl?.notice && <p className="notice" role="status">{editorControl.notice}</p>}
             {editorControl?.blockedReason && <p className="notice error" role="alert">{editorControl.blockedReason}</p>}
@@ -138,23 +161,41 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
                 <p className="mini-note">Выбери файлы из медиатеки в нужном порядке или загрузи новые.</p>
                 {media.length ? <div className="media-picker-grid library-media-picker">{media.map(asset => <button key={asset.id} className={editor.mediaIds.includes(asset.id) ? 'active' : ''} disabled={busy} aria-pressed={editor.mediaIds.includes(asset.id)} onClick={() => selectMedia(asset.id)}>{asset.type.startsWith('video/') ? <video src={asset.url} muted/> : <img src={asset.url} alt=""/>}<span>{asset.name}</span></button>)}</div> : <p className="mini-note">Медиатека пока пуста.</p>}
                 <div className="library-editor-actions"><Button disabled={busy || !!editorControl?.blockedReason} onClick={() => { void submit(); }}>Сохранить</Button><Button disabled={busy} variant="outline" onClick={() => { if (editorControl) editorControl.cancel(); else { setEditor(null); setError(null); } }}>Отмена</Button>{busy && <span role="status">Сохранение / загрузка…</span>}</div>
-            </Card> : <>
-                {startReview && <Button variant="outline" disabled={busy} onClick={startReview}>Разобрать заготовки</Button>}<div className="content-toolbar"><div className="library-status-filters" role="group" aria-label="Статус заготовок">{[['all', 'Все'], ['READY', 'Готовые'], ['USED', 'Использованные'], ['ARCHIVED', 'Архив']].map(([value, label]) => <Button key={value} aria-pressed={filter === value} variant={filter === value ? 'default' : 'outline'} onClick={() => setFilter(value)}>{label}</Button>)}</div><div className="search-field"><Search size={16}/><input aria-label="Поиск заготовок" placeholder="Название, текст или файл…" value={query} onChange={event => setQuery(event.target.value)}/></div></div>
-                {filtered.length ? <div className="content-grid library-grid">{filtered.map(item => <article key={item.id} className="content-card library-card">
-                    {item.mediaIds.length > 0 && <div className="library-media-preview">{orderedPostMedia(item.mediaIds, media).map(asset => <MediaPreview key={asset.id} item={asset}/>)}</div>}
-                    <div className="content-card-body"><span className={`pill library-status-${item.status.toLowerCase()}`}>{statuses[item.status]}</span><h2>{item.title || item.text.split('\n')[0] || 'Без названия'}</h2><p className="library-text-preview">{item.text || 'Заготовка с медиа'}</p><time dateTime={item.updatedAt}>Обновлено {new Date(item.updatedAt).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}</time>
-                    <div className="library-card-actions">
-                        {sharing.admin && (item.status === 'READY' || sharing.sourceIds.includes(item.id)) && <Button variant="outline" disabled={busy || sharing.busy} onClick={() => sharing.toggle(item.id)}>{sharing.sourceIds.includes(item.id) ? 'Убрать из общей библиотеки' : 'Добавить в общую библиотеку'}</Button>}
-                        {(item.status === 'READY' || item.status === 'USED') && <Button disabled={busy} onClick={() => createPublication(item)}>Создать публикацию</Button>}
-                        {item.status === 'USED' && item.sourcePostId && posts.some(post => post.id === item.sourcePostId) && <Button disabled={busy} onClick={() => openPublication(item.sourcePostId!)}>Открыть публикацию</Button>}
-                        <Button variant="outline" disabled={busy} onClick={() => edit(item)}>Редактировать</Button>
-                        {item.status === 'READY' && <Button variant="outline" disabled={busy} onClick={() => { void perform(() => saveItem({ ...itemContent(item), status: 'ARCHIVED' }, item.id)); }}>Архивировать</Button>}
-                        {item.status === 'ARCHIVED' && <Button variant="outline" disabled={busy} onClick={() => { void perform(() => saveItem({ ...itemContent(item), status: 'READY' }, item.id)); }}>Вернуть из архива</Button>}
-                        <Button variant="ghost" disabled={busy} className="delete-button" onClick={() => { setDeleting(item); setError(null); }}>Удалить</Button>
-                    </div></div>
-                </article>)}</div> : <Card><Empty title="Заготовки не найдены" description={query || filter !== 'all' ? 'Измени запрос или статус.' : 'Создай первую заготовку с текстом или медиа.'}/></Card>}
-                <p className="list-count">Показано {filtered.length} из {items.length} заготовок</p>
-            </>}
+            </Card> : selected ? <div className="library-browser">
+                <ul className="library-item-list" aria-label="Мои заготовки">
+                    {filtered.map(item => {
+                        const cover = orderedPostMedia(item.mediaIds, media)[0];
+                        return <li key={item.id}><button type="button" aria-pressed={item.id === selected.id} onClick={() => setSelectedId(item.id)}>
+                            {cover?.type.startsWith('image/') ? <img src={cover.url} alt="" loading="lazy"/> : <span className="library-list-placeholder" aria-hidden="true">{cover ? '▶' : '≡'}</span>}
+                            <span><strong>{titleFor(item)}</strong><small>{statuses[item.status]}</small></span>
+                        </button></li>;
+                    })}
+                </ul>
+                <article key={selected.id} className="content-card library-card library-selected">
+                    {selected.mediaIds.length > 0 && <div className="library-media-preview">{orderedPostMedia(selected.mediaIds, media).map(asset => <MediaPreview key={asset.id} item={asset}/>)}</div>}
+                    <div className="content-card-body">
+                        <span className={`pill library-status-${selected.status.toLowerCase()}`}>{statuses[selected.status]}</span>
+                        <h2>{titleFor(selected)}</h2>
+                        <time dateTime={selected.updatedAt}>Обновлено {new Date(selected.updatedAt).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}</time>
+                        <div className="library-card-actions">
+                            {(selected.status === 'READY' || selected.status === 'USED') && <Button disabled={busy} onClick={() => createPublication(selected)}>В календарь</Button>}
+                            <Button variant="outline" disabled={!next || busy} onClick={() => next && setSelectedId(next.id)}>Следующая</Button>
+                            {selected.status === 'READY' && <Button variant="ghost" disabled={busy} onClick={() => { void perform(() => saveItem({ ...itemContent(selected), status: 'ARCHIVED' }, selected.id)); }}>В архив</Button>}
+                            {selected.status === 'ARCHIVED' && <Button variant="outline" disabled={busy} onClick={() => { void perform(() => saveItem({ ...itemContent(selected), status: 'READY' }, selected.id)); }}>Вернуть из архива</Button>}
+                            <details className="library-item-more">
+                                <summary>Ещё</summary>
+                                <div>
+                                    <Button variant="ghost" disabled={busy} onClick={() => edit(selected)}>Редактировать</Button>
+                                    {selected.status === 'USED' && selected.sourcePostId && posts.some(post => post.id === selected.sourcePostId) && <Button variant="ghost" disabled={busy} onClick={() => openPublication(selected.sourcePostId!)}>Открыть публикацию</Button>}
+                                    {sharing.admin && (selected.status === 'READY' || sharing.sourceIds.includes(selected.id)) && <Button variant="ghost" disabled={busy || sharing.busy} onClick={() => sharing.toggle(selected.id)}>{sharing.sourceIds.includes(selected.id) ? 'Убрать из общей библиотеки' : 'Добавить в общую библиотеку'}</Button>}
+                                    <Button variant="ghost" disabled={busy} className="delete-button" onClick={() => { setDeleting(selected); setError(null); }}>Удалить</Button>
+                                </div>
+                            </details>
+                        </div>
+                        {selected.text && <p className="library-selected-text">{selected.text}</p>}
+                    </div>
+                </article>
+            </div> : <Card><Empty title="Заготовки не найдены" description={query || filter !== 'all' ? 'Измени запрос или статус.' : 'Создай первую заготовку с текстом или медиа.'}/></Card>}
         </section>}
         {deleting && <AlertDialog open onOpenChange={open => { if (!open && !busy) setDeleting(null); }}><AlertDialogContent><AlertDialogTitle>Удалить заготовку?</AlertDialogTitle><AlertDialogDescription>«{deleting.title || 'Без названия'}» будет удалена. Медиа и созданная публикация останутся.</AlertDialogDescription>{error && <p role="alert">{error}</p>}<AlertDialogFooter><AlertDialogCancel disabled={busy}>Отмена</AlertDialogCancel><Button disabled={busy} className="destructive-action" onClick={() => { void perform(async () => { await deleteItem(deleting.id); if (mounted.current) setDeleting(null); }); }}>Подтвердить удаление</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>}
     </div>;

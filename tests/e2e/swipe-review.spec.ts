@@ -1,19 +1,17 @@
+import { openLibraryTools } from './helpers/library-tools';
 import { test, expect, reviewText, reviewTail, setupReview } from './swipe-fixture';
 
-test('complete Swipe text is readable through the last line without changing Library teasers', async ({ page, swipeFixture }, testInfo) => {
+test('complete Swipe and selected draft text are readable while publication teasers stay compact', async ({ page, swipeFixture }, testInfo) => {
   await page.goto('/#content');
-  const libraryPreview = page.locator('.library-text-preview').first();
-  const teaser = await libraryPreview.evaluate(element => ({
-    height: element.clientHeight, overflow: getComputedStyle(element).overflow,
-    clamp: getComputedStyle(element).webkitLineClamp,
-  }));
-  expect(teaser).toEqual({ height: 44, overflow: 'hidden', clamp: '2' });
+  const libraryPreview = page.locator('.library-selected-text');
+  await expect(libraryPreview).toHaveText(reviewText);
+  await expect(libraryPreview).toHaveCSS('-webkit-line-clamp', 'none');
   await page.getByRole('tab', { name: 'Публикации', exact: true }).click();
   const publicationPreview = page.locator('.content-card-body > p').first();
   expect(await publicationPreview.evaluate(element => ({ height: element.clientHeight,
-    overflow: getComputedStyle(element).overflow, clamp: getComputedStyle(element).webkitLineClamp }))).toEqual(teaser);
+    overflow: getComputedStyle(element).overflow, clamp: getComputedStyle(element).webkitLineClamp }))).toEqual({ height: 44, overflow: 'hidden', clamp: '2' });
   await page.getByRole('tab', { name: 'Заготовки', exact: true }).click();
-  await page.getByRole('button', { name: 'Разобрать заготовки', exact: true }).click(); await setupReview(page);
+  await openLibraryTools(page);await page.getByRole('button', { name: 'Разобрать заготовки', exact: true }).click(); await setupReview(page);
   const text = page.locator('.swipe-text');
   await expect(text).toHaveText(reviewText);
   await text.scrollIntoViewIfNeeded();
@@ -54,7 +52,7 @@ test('complete Swipe text is readable through the last line without changing Lib
 
 test('Swipe gestures and decision buttons still work from the review text', async ({ page, swipeFixture }, testInfo) => {
   await page.goto('/#content');
-  await page.getByRole('button', { name: 'Разобрать заготовки', exact: true }).click(); await setupReview(page);
+  await openLibraryTools(page);await page.getByRole('button', { name: 'Разобрать заготовки', exact: true }).click(); await setupReview(page);
   const review = page.locator('.swipe-planner');
   const card = page.locator('.swipe-card');
   const swipe = async (distance: number) => {
