@@ -281,8 +281,9 @@
  .lentaro-sidebar .brand-name{font-size:36px}
  .lentaro-sidebar .brand>svg{width:42px;height:42px}
  .lentaro-sidebar .lentaro-navigation{padding:32px 17px 80px!important}
- .lentaro-sidebar .nav-item{height:53px!important;font-size:clamp(16px,1.34vw,23px);padding-inline:19px!important;gap:22px!important;margin-bottom:8px}
+ .lentaro-sidebar .nav-item{height:53px!important;font-size:clamp(16px,1.2vw,23px);padding-inline:clamp(8px,calc(2vw - 14px),17px)!important;gap:clamp(8px,calc(2vw - 16px),20px)!important;margin-bottom:8px}
  .lentaro-sidebar .nav-item>svg{width:25px!important;height:25px!important}
+ .lentaro-sidebar .nav-item>span:last-child{white-space:normal;line-height:1.1}
  .lentaro-nav-secondary{padding-top:27px!important;margin-inline:14px;width:auto!important}
  .dashboard-topbar{right:25px;height:88px!important}
  .dashboard-topbar .profile-button{font-size:20px}
