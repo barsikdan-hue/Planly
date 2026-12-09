@@ -7,7 +7,7 @@ import type { AccountPurpose } from '../../contracts/account.ts';
 import { getOwnerAuthEnv, getOwnerEmail } from '../env.ts';
 import type { AuthTransaction } from './admin.ts';
 import { readAccountVerification } from './account-verification.ts';
-import { lockAccountEmail } from './invitations.ts';
+import { lockAccountEmail } from './account-email-lock.ts';
 import { sealAccountMail } from './mail-envelope.ts';
 import { hashOwnerPassword, verifyOwnerPassword } from './password.ts';
 

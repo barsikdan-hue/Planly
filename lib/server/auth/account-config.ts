@@ -15,3 +15,20 @@ export function readAccountMailKey(env: AccountEnv = process.env): Buffer {
   if (key.length !== 32 || key.toString('base64') !== raw) throw new Error('ACCOUNT_MAIL_CONFIG_UNAVAILABLE');
   return key;
 }
+
+export function readAccountOrigin(env: AccountEnv = process.env): string {
+  const raw = env.PLANLY_PUBLIC_ORIGIN ?? '';
+  let url: URL;
+  try { url = new URL(raw); }
+  catch { throw new Error('ACCOUNT_MAIL_CONFIG_UNAVAILABLE'); }
+  const loopback = env.NODE_ENV === 'test' && url.protocol === 'http:' &&
+    ['localhost', '127.0.0.1'].includes(url.hostname);
+  if ((!loopback && url.protocol !== 'https:') || url.origin !== raw) throw new Error('ACCOUNT_MAIL_CONFIG_UNAVAILABLE');
+  return raw;
+}
+
+export function readAccountMailConfig(env: AccountEnv = process.env) {
+  const keyVersion = env.ACCOUNT_MAIL_KEY_VERSION ?? '';
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(keyVersion)) throw new Error('ACCOUNT_MAIL_CONFIG_UNAVAILABLE');
+  return { origin: readAccountOrigin(env), key: readAccountMailKey(env), keyVersion };
+}
