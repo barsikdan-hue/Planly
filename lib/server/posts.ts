@@ -249,9 +249,24 @@ export async function updatePost(
       })), mediaIds: existingMedia.map(row => row.mediaId) };
     if (!isOnlyPostCancellation(current, input)) await requireManualWrite(tx, userId);
     if (options.rescheduleOnly) {
+      if (history.some(row => row.status === 'BILLING_HOLD')) {
+        throw new PostEditConflictError('Открой пост в редакторе и проверь публикацию перед переносом.');
+      }
       const { provider, scheduledAt } = options.rescheduleOnly;
       if (current.status !== 'READY' || !current.targets.some(target => target.provider === provider && target.scheduledAt)) throw new Error('Scheduled target not found');
       input = savePostInputSchema.parse({ ...current, targets: current.targets.map(target => target.provider === provider ? { ...target, scheduledAt } : target) });
+    }
+    const reviewedHolds: string[] = [];
+    if (input.status === 'READY' && !options.rescheduleOnly) {
+      for (const held of history.filter(row => row.status === 'BILLING_HOLD')) {
+        const target = input.targets.find(candidate => candidate.provider === fromDbProvider(held.provider));
+        if (!target?.scheduledAt) continue;
+        const schedule = Date.parse(target.scheduledAt);
+        if (schedule <= Date.now() || schedule === held.scheduledAt?.getTime()) {
+          throw new PostEditConflictError('Для публикации на паузе выбери новое время в будущем.');
+        }
+        reviewedHolds.push(held.id);
+      }
     }
     if (samePostInput(input, current)) return { changed: false, changes: [] as PublicationQueueChange[] };
     const blockedReason = postEditBlockedReason(history);
@@ -333,7 +348,14 @@ export async function updatePost(
       }
     }
 
-    return { changed: true, changes: await reconcilePostPublicationsInTx(tx, userId, postId) };
+    const reviewChanges: PublicationQueueChange[] = [];
+    if (reviewedHolds.length) {
+      await tx.update(publications).set({ status: 'CANCELLED', updatedAt: now })
+        .where(and(eq(publications.userId, userId), eq(publications.postId, postId),
+          eq(publications.status, 'BILLING_HOLD'), inArray(publications.id, reviewedHolds)));
+      for (const publicationId of reviewedHolds) reviewChanges.push({ publicationId, action: 'remove' });
+    }
+    return { changed: true, changes: [...reviewChanges, ...await reconcilePostPublicationsInTx(tx, userId, postId)] };
   });
 
   if (result.changed) await mirrorQueueBestEffort(result.changes, options);

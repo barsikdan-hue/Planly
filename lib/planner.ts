@@ -3,7 +3,7 @@ import type { PostDto, SavePostInput } from './contracts/planner.ts';
 export type ComposerPostInput = SavePostInput & { sourceLibraryItemId?: string; sourceLibraryUpdatedAt?: string; requireFreeSlot?: boolean; swipeReview?: import('./contracts/planner.ts').SwipeReview };
 
 export type Network = 'telegram' | 'max' | 'vk';
-export type Status = 'draft' | 'scheduled' | 'published' | 'failed';
+export type Status = 'draft' | 'scheduled' | 'published' | 'failed' | 'held';
 export type Media = {
   id: string;
   name: string;
@@ -45,6 +45,7 @@ export const statusNames: Record<Status, string> = {
   scheduled: 'Запланировано',
   published: 'Опубликовано',
   failed: 'Ошибка',
+  held: 'На паузе',
 };
 
 export function moscowDate(date: string, time: string) {
@@ -129,13 +130,15 @@ export function fromServerPost(input: PostDto): Post {
   const targets = input.targets.map(target => {
     const publication = target.publication;
     const status: Status = publication?.status === 'PUBLISHED' && publication.remoteId ? 'published'
-      : publication?.status === 'FAILED' || publication?.status === 'REQUIRES_RECONNECT' || publication?.status === 'BILLING_HOLD' ? 'failed'
+      : publication?.status === 'BILLING_HOLD' ? 'held'
+      : publication?.status === 'FAILED' || publication?.status === 'REQUIRES_RECONNECT' ? 'failed'
       : publication?.status === 'CANCELLED' ? 'draft'
       : input.status === 'READY' ? 'scheduled' : 'draft';
     return { id:target.id, approvalCancelledAt:target.approvalCancelledAt, cancelApproval:target.cancelApproval,
       network: target.provider, status, remoteUrl: publication?.remoteUrl, error: publication?.error };
   });
-  const status: Status = targets.some(target => target.status === 'failed') ? 'failed'
+  const status: Status = targets.some(target => target.status === 'held') ? 'held'
+    : targets.some(target => target.status === 'failed') ? 'failed'
     : targets.length > 0 && targets.every(target => target.status === 'published') ? 'published'
     : targets.some(target => target.status === 'scheduled') ? 'scheduled' : 'draft';
   const overrides: Partial<Record<Network, string>> = {};

@@ -1,6 +1,6 @@
 'use client';
 import type { ReactNode } from 'react';
-import { Send, Check, Clock, FileText, AlertCircle, ImageIcon } from 'lucide-react';
+import { Send, Check, Clock, FileText, AlertCircle, ImageIcon, Pause } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { Post, Network, Status, Media } from '@/lib/planner';
 import { networkNames, statusNames } from '@/lib/planner';
@@ -15,7 +15,7 @@ export function Socials({ networks }: {
 }) { return <span className="social-stack">{networks.map(n => <SocialIcon key={n} network={n} small/>)}</span>; }
 export function StatusBadge({ status }: {
     status: Status;
-}) { const Icon = { draft: FileText, scheduled: Clock, published: Check, failed: AlertCircle }[status]; return <span className={`status-badge ${status}`}><Icon size={12}/>{statusNames[status]}</span>; }
+}) { const Icon = { draft: FileText, scheduled: Clock, published: Check, failed: AlertCircle, held: Pause }[status]; return <span className={`status-badge ${status}`}><Icon size={12}/>{statusNames[status]}</span>; }
 export function Card({ title, action, children, className = '' }: {
     title?: ReactNode;
     action?: ReactNode;

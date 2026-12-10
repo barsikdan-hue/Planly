@@ -79,6 +79,15 @@ test('post creation and edits require paid access, while cancellation remains av
     assert.equal(deliveries, 0);
     assert.equal((await processPublication(covered, resolveMock)).status, 'PUBLISHED');
     assert.equal(deliveries, 1);
+    const [gapRow] = await db.select().from(publications).where(eq(publications.id, gap));
+    const oldInput: SavePostInput = { ...input, targets: [{ ...input.targets[0], scheduledAt: gapRow.scheduledAt!.toISOString() }] };
+    await assert.rejects(updatePost(userId, gapRow.postId, oldInput, options), /новое время/);
+    await updatePost(userId, gapRow.postId, input, options);
+    await updatePost(userId, gapRow.postId, input, options);
+    const revisions = await db.select().from(publications).where(eq(publications.postId, gapRow.postId));
+    assert.equal(revisions.length, 2);
+    assert.equal(revisions.find(row => row.id === gap)?.status, 'CANCELLED');
+    assert.equal(revisions.find(row => row.id !== gap)?.status, 'SCHEDULED');
 
     await db.update(billingEntitlements).set({ paidThrough: new Date(0) }).where(eq(billingEntitlements.userId, userId));
     const [publication] = await db.select().from(publications).where(eq(publications.postId, post.id));
@@ -90,7 +99,8 @@ test('post creation and edits require paid access, while cancellation remains av
     await db.update(billingEntitlements).set({ paidThrough: new Date(Date.now() + 3_600_000) }).where(eq(billingEntitlements.userId, userId));
     assert.deepEqual(await processPublication(publication.id, unexpectedConnector), { status: 'BILLING_HOLD', skipped: true });
     await db.update(billingEntitlements).set({ paidThrough: new Date(0) }).where(eq(billingEntitlements.userId, userId));
-    await assert.rejects(updatePost(userId, post.id, { ...input, baseText: 'Restricted edit' }, options), BillingWriteDenied);
+    await assert.rejects(updatePost(userId, post.id, { ...input, baseText: 'Restricted edit',
+      targets: [{ ...input.targets[0], scheduledAt: new Date(now + 7_200_000).toISOString() }] }, options), BillingWriteDenied);
     await assert.rejects(updateLibraryItem(userId, item.id, { ...libraryInput, status: 'READY', text: 'Restricted edit' }), BillingWriteDenied);
     assert.equal((await createLibraryItemForIntent(userId, libraryInput, libraryOperation)).id, item.id);
     assert.equal((await listLibraryItems(userId)).length, 1);
