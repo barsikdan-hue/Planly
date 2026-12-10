@@ -48,6 +48,14 @@ try {
   assert.equal(invoice.checkout.fields.IsTest, '1');
   assert.equal(invoice.checkout.fields.OutSum, '1000.00');
   const { invId } = invoice;
+  for (const method of ['GET', 'POST']) {
+    const returned = await request('/api/billing/robokassa/return?status=paid&next=https%3A%2F%2Fexample.test', {
+      method, ...(method === 'POST' ? { body: new URLSearchParams({ InvId: invId, OutSum: '1000.00' }) } : {}),
+    });
+    assert.equal(returned.status, 303);
+    assert.equal(returned.headers.get('location'), '/billing');
+  }
+  assert.equal((await db.select().from(billingPeriods).where(inArray(billingPeriods.userId, ids))).length, 0);
   const amount = '1000.00';
   const signature = createHash('sha256').update([amount, invId, env.ROBOKASSA_TEST_PASSWORD2, 'Shp_mode=TEST'].join(':')).digest('hex');
   const callbackBody = new URLSearchParams({ OutSum: amount, InvId: invId, SignatureValue: signature, Shp_mode: 'TEST' });
