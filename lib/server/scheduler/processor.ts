@@ -7,6 +7,7 @@ import { beginOwnerProviderHandoff, hasOwnerProviderAccess } from '../auth/acces
 import { observePublicationAuthorization, beginVerifiedProviderHandoff, markObservedConnectionError, type PublicationAuthorization } from '../social-connections/publication-authorization.ts';
 import type { ConnectorResolver, PublicationErrorType, PublishInput, PublishResult } from '../connectors/types.ts';
 import { hasCurrentManualAccess } from '../auth/manual-access.ts';
+import { beginVkAgentHandoff, vkAgentConnectionsEnabled } from '../vk/agent-access.ts';
 
 export type ProcessPublicationResult = {
   status: 'SCHEDULED' | 'QUEUED' | 'PUBLISHING' | 'PUBLISHED' | 'FAILED' | 'CANCELLED' | 'REQUIRES_RECONNECT';
@@ -163,8 +164,9 @@ export async function processPublication(
   let observed:PublicationAuthorization|undefined;
   const registered=resolveConnector===resolveRegisteredConnector;
   const ownerAccess=registered && await hasOwnerProviderAccess(initial.publication.userId);
-  if(registered && !ownerAccess)observed=(await observePublicationAuthorization(initial.publication.userId,initial.account.id,initial.publication))??undefined;
-  if(registered && !ownerAccess && !observed) {
+  const personalVk = registered && !ownerAccess && initial.publication.provider === 'VK' && vkAgentConnectionsEnabled();
+  if(registered && !ownerAccess && !personalVk)observed=(await observePublicationAuthorization(initial.publication.userId,initial.account.id,initial.publication))??undefined;
+  if(registered && !ownerAccess && !personalVk && !observed) {
     await getDb().update(publications).set({status:'REQUIRES_RECONNECT',normalizedErrorType:'AUTH',providerErrorCode:'PERSONAL_PROVIDER_SETUP_REQUIRED',providerErrorMessage:'Personal provider setup is required.',nextRetryAt:null,updatedAt:new Date()})
       .where(and(eq(publications.id,publicationId),inArray(publications.status,['SCHEDULED','QUEUED'])));
     const latest=await readPublication(publicationId);
@@ -193,7 +195,7 @@ export async function processPublication(
   const row = await readPublication(publicationId);
   // Keep the actual pre-handoff account snapshot across AUTH persistence and IO.
   // R2 cancellation/release may become possible as soon as AUTH commits.
-  const ownerObserved: OwnerErrorObservation | undefined = ownerAccess
+  const ownerObserved: OwnerErrorObservation | undefined = ownerAccess || personalVk
     ? Object.freeze({id: row.account.id, userId: row.account.userId, provider: row.account.provider,
       connectionGeneration: row.account.connectionGeneration, bindingRevision: row.account.bindingRevision,
       providerAccountId: row.account.providerAccountId})
@@ -253,7 +255,11 @@ export async function processPublication(
     let result:PublishResult;
     if(resolveConnector===resolveRegisteredConnector) {
       const start=()=>{handedOff=true;return connector.publish(input);};
-      const started=observed?await beginVerifiedProviderHandoff(observed,input,start):await beginOwnerProviderHandoff(row.publication.userId,start);
+      const started = personalVk
+        ? await beginVkAgentHandoff(row.publication.userId, input, start)
+        : observed
+          ? await beginVerifiedProviderHandoff(observed, input, start)
+          : await beginOwnerProviderHandoff(row.publication.userId, start);
       if(!started) {
         if (!await hasCurrentManualAccess(row.publication.userId)) return markAccessExpired(publicationId, claimed.attemptCount);
         await getDb().update(publications).set({status:'REQUIRES_RECONNECT',normalizedErrorType:'AUTH',providerErrorCode:'PERSONAL_PROVIDER_SETUP_REQUIRED',providerErrorMessage:'Personal provider setup is required.',nextRetryAt:null,updatedAt:new Date()})

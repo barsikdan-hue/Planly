@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool } from 'pg';
+import { beginVkAgentHandoff } from '../lib/server/vk/agent-access.ts';
 
 type Envelope = { ciphertext: string; iv: string; tag: string; keyVersion: string };
 type Tokens = { accessToken: string; refreshToken: string; deviceId: string; scopes: string[] };
@@ -68,6 +69,30 @@ test('native credential storage contains only authenticated envelopes and fresh 
   const rows = await pool.query('SELECT * FROM vk_credentials WHERE account_id=$1', [accountId]);
   const stored = JSON.stringify(rows.rows);
   for (const value of [tokens.accessToken, tokens.refreshToken, tokens.deviceId]) assert.equal(stored.includes(value), false);
+}));
+
+test('agent VK handoff requires current access, owned credentials and the saved binding', async () => fixture(async (api, pool, key) => {
+  const flag = 'LENTARO_VK_AGENT_CONNECTIONS_ENABLED';
+  const previous = process.env[flag];
+  const input = { publicationId: 'fixture-publication', provider: 'VK' as const, socialAccountId: accountId,
+    destinationId: '-12345', bindingRevision: 0, text: 'Fixture post' };
+  let starts = 0;
+  const start = async () => ++starts;
+  try {
+    process.env[flag] = 'false';
+    await seed(api, pool, key, true);
+    assert.equal(await beginVkAgentHandoff(ownerId, input, start), null);
+    process.env[flag] = 'true';
+    assert.equal(await beginVkAgentHandoff(otherOwner, input, start), null);
+    assert.equal(await beginVkAgentHandoff(ownerId, { ...input, bindingRevision: 1 }, start), null);
+    const admitted = await beginVkAgentHandoff(ownerId, input, start);
+    assert.deepEqual(await admitted?.outcome, { ok: true, value: 1 });
+    await pool.query("UPDATE users SET access_state='BLOCKED' WHERE id=$1", [ownerId]);
+    assert.equal(await beginVkAgentHandoff(ownerId, input, start), null);
+    assert.equal(starts, 1);
+  } finally {
+    if (previous === undefined) delete process.env[flag]; else process.env[flag] = previous;
+  }
 }));
 
 test('native concurrent refresh commits UNCERTAIN before external call and serializes one replacement pair', async t => fixture(async (api, pool, key) => {
