@@ -105,7 +105,8 @@ test('owner POST route returns actionable 422 without durable writes', async () 
 });
 
 for (const execution of ['tick', 'worker'] as const) test(`${execution} leaves provider VALIDATION terminal without an automatic retry`, async () => {
-  const created = await createPost(ownerId, { baseText: 'valid', status: 'READY', mediaIds: [], targets: [target('telegram')] }, options);
+  const created = await createPost(ownerId, { baseText: 'valid', status: 'READY', mediaIds: [],
+    targets: [{ ...target('telegram'), scheduledAt: new Date(Date.now() - 60_000).toISOString() }] }, options);
   const [publication] = await getDb().select().from(publications).where(eq(publications.postId, created.id));
   let deliveries = 0;
   const resolver = () => ({ provider: 'TELEGRAM' as const, async publish() {
@@ -123,4 +124,25 @@ for (const execution of ['tick', 'worker'] as const) test(`${execution} leaves p
   assert.equal(stored.normalizedErrorType, 'VALIDATION');
   assert.equal(stored.attemptCount, 1);
   assert.equal(stored.nextRetryAt, null);
+});
+
+test('worker ignores stale queue deliveries before the database schedule or retry time', async () => {
+  const db = getDb();
+  const future = new Date(Date.now() + 3_600_000);
+  const past = new Date(Date.now() - 60_000);
+  const created = await createPost(ownerId, { baseText: 'future', status: 'READY', mediaIds: [],
+    targets: [{ ...target('telegram'), scheduledAt: future.toISOString() }] }, options);
+  const [publication] = await db.select().from(publications).where(eq(publications.postId, created.id));
+  const job = { data: { publicationId: publication.id }, opts: { attempts: 5 } } as Job<PublicationJob>;
+  const resolver = () => { throw new Error('Early arrival must not resolve a connector'); };
+  await processPublicationJob(job, resolver);
+  let [current] = await db.select().from(publications).where(eq(publications.id, publication.id));
+  assert.equal(current.status, 'SCHEDULED');
+  assert.equal(current.attemptCount, 0);
+
+  await db.update(publications).set({ status: 'QUEUED', scheduledAt: past, nextRetryAt: future }).where(eq(publications.id, publication.id));
+  await processPublicationJob(job, resolver);
+  [current] = await db.select().from(publications).where(eq(publications.id, publication.id));
+  assert.equal(current.status, 'QUEUED');
+  assert.equal(current.attemptCount, 0);
 });

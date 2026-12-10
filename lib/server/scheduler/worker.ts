@@ -23,7 +23,7 @@ export async function processPublicationJob(
   resolveConnector?: ConnectorResolver,
   options: PublicationWorkerOptions = {},
 ): Promise<void> {
-  const result = await processPublication(job.data.publicationId, resolveConnector);
+  const result = await processPublication(job.data.publicationId, resolveConnector, new Date());
   if (result.errorType !== 'TEMPORARY') return;
 
   const attemptLimit = Number(job.opts.attempts ?? PUBLICATION_MAX_ATTEMPTS);
