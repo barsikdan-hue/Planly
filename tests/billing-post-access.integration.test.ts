@@ -8,6 +8,7 @@ import { socialConnectionConfig } from '../lib/server/social-connections/config.
 import type { SavePostInput } from '../lib/contracts/planner.ts';
 import { BillingWriteDenied } from '../lib/server/billing/access.ts';
 import { createPost, updatePost } from '../lib/server/posts.ts';
+import { createLibraryItemForIntent, listLibraryItems, updateLibraryItem } from '../lib/server/library-items.ts';
 
 test('post creation and edits require paid access, while cancellation remains available', async () => {
   const url = new URL(process.env.DATABASE_URL ?? '');
@@ -18,6 +19,8 @@ test('post creation and edits require paid access, while cancellation remains av
     TELEGRAM_MINI_APP_URL: 'https://t.me/LentaroTestBot' };
   const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   const options = { mirrorQueue: async () => undefined };
+  const libraryInput = { title: 'Billing check', text: 'Library fixture', mediaIds: [] };
+  const libraryOperation = randomUUID();
   const input: SavePostInput = { status: 'READY', baseText: 'Billing check', mediaIds: [],
     targets: [{ provider: 'telegram', textOverride: null, scheduledAt: new Date(Date.now() + 3_600_000).toISOString() }] };
   Object.assign(process.env, env);
@@ -32,13 +35,18 @@ test('post creation and edits require paid access, while cancellation remains av
       configRevision: socialConnectionConfig('TELEGRAM').revision });
     await db.insert(accountEmailVerifications).values({ userId, verifiedAt: new Date() });
     await assert.rejects(createPost(userId, input, options), BillingWriteDenied);
+    await assert.rejects(createLibraryItemForIntent(userId, libraryInput, libraryOperation), BillingWriteDenied);
     assert.equal((await db.select().from(posts).where(eq(posts.userId, userId))).length, 0);
     await db.insert(billingEntitlements).values({ userId, mode: 'TEST', paidThrough: new Date(Date.now() + 3_600_000) });
     const post = await createPost(userId, input, options);
+    const item = await createLibraryItemForIntent(userId, libraryInput, libraryOperation);
     assert.equal(post.status, 'READY');
 
     await db.update(billingEntitlements).set({ paidThrough: new Date(0) }).where(eq(billingEntitlements.userId, userId));
     await assert.rejects(updatePost(userId, post.id, { ...input, baseText: 'Restricted edit' }, options), BillingWriteDenied);
+    await assert.rejects(updateLibraryItem(userId, item.id, { ...libraryInput, status: 'READY', text: 'Restricted edit' }), BillingWriteDenied);
+    assert.equal((await createLibraryItemForIntent(userId, libraryInput, libraryOperation)).id, item.id);
+    assert.equal((await listLibraryItems(userId)).length, 1);
     const canceled = await updatePost(userId, post.id, { ...input, status: 'DRAFT',
       targets: input.targets.map(target => ({ ...target, scheduledAt: null })) }, options);
     assert.equal(canceled.status, 'DRAFT');

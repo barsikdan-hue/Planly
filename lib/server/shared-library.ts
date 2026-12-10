@@ -11,6 +11,7 @@ import { getObjectStorage, readMediaObjectBytes } from './storage.ts';
 import { apiError, json } from './http.ts';
 import { hasManualAccess } from '../manual-access.ts';
 import { ManualAccessExpiredError } from './auth/manual-access.ts';
+import { BillingWriteDenied, requireBillingWrite } from './billing/access.ts';
 
 export class SharedLibraryError extends Error {
   readonly status: number;
@@ -114,7 +115,8 @@ export async function copySharedLibrarySources(tx:AuthTransaction,userId:string,
 }
 
 export async function listSharedLibrary(request: Request): Promise<SharedLibraryItemDto[]> {
-  return withActor(request,async tx=>{
+  return withActor(request,async (tx,userId)=>{
+    await requireBillingWrite(tx,userId);
     const initial=await tx.select().from(sharedLibraryItems);
     const sources=await lockSources(tx,initial.map(s=>s.sourceId));
     // Re-read publication membership after the source lock, so a preceding
@@ -165,7 +167,9 @@ export async function copySharedLibrary(request: Request, raw: unknown, operatio
       const shares=await tx.select().from(sharedLibraryItems).where(inArray(sharedLibraryItems.id,input.ids));
       if(shares.length!==input.ids.length || sources.length!==input.ids.length || sources.some(s=>s.status!=='READY'))unavailable();
       const sourceById=new Map(sources.map(s=>[s.id,s])),shareById=new Map(shares.map(s=>[s.id,s]));
+      await requireBillingWrite(tx,userId);
       const items=await copySharedLibrarySources(tx,userId,input.ids.map(id=>sourceById.get(shareById.get(id)!.sourceId)!),destinations,()=>storageDeadline=AbortSignal.timeout(60_000));
+      await requireBillingWrite(tx,userId);
       await tx.insert(sharedLibraryCopyReceipts).values({userId,operationId:key,inputHash,items});
       preparedItems=items;
       return items;
@@ -193,7 +197,7 @@ export async function copySharedLibrary(request: Request, raw: unknown, operatio
     if(cleanup.some(r=>r.status==='rejected'))throw new SharedLibraryError(502,'SHARED_COPY_CLEANUP_FAILED','Copy failed and storage cleanup could not be completed');
     if(replayError)throw replayError;
     if(reconciled)return reconciled;
-    if(error instanceof SharedLibraryError || error instanceof UnauthorizedError)throw error;
+    if(error instanceof SharedLibraryError || error instanceof UnauthorizedError || error instanceof BillingWriteDenied)throw error;
     // All storage/DB failure details remain private; no keys, signed URLs or
     // upstream error messages enter the response or console.
     const {ForbiddenError}=await import('./auth/access.ts');

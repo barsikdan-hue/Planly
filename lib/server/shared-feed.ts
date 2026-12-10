@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import { BillingWriteDenied, requireBillingWrite } from './billing/access.ts';
 import {and,eq} from 'drizzle-orm';
 import {ZodError} from 'zod';
 import {libraryItems,posts,sharedFeedDecisions} from '../../db/schema.ts';
@@ -79,6 +80,7 @@ export async function commitSharedFeedDecision(request:Request,raw:unknown,optio
    const source=await lockSharedLibrarySource(tx,input.shareId);
    if(source.updatedAt.getTime()!==Date.parse(input.sourceRevision))failure(409,'SHARED_FEED_SOURCE_STALE','Shared material changed; review the current revision');
    await recheckSharedLibraryActor(tx,request,userId,false);
+   await requireBillingWrite(tx,userId);
    let personalItemId:string|null=null,postId:string|null=null,scheduledAt:Date|null=null;
    if(input.decision==='LIKE'){
     const approval=input.approval;
@@ -105,6 +107,7 @@ export async function commitSharedFeedDecision(request:Request,raw:unknown,optio
     personalItemId=copy.id;
     await tx.update(libraryItems).set({status:'ARCHIVED'}).where(eq(libraryItems.id,copy.id));
    }
+   await requireBillingWrite(tx,userId);
    const [stored]=await tx.insert(sharedFeedDecisions).values({userId,operationId:input.operationId,inputHash,shareId:input.shareId,sourceRevision:new Date(input.sourceRevision),decision:input.decision,personalItemId,postId,scheduledAt}).returning();
    const saved=await replay(tx,userId,stored);
    await recheckSharedLibraryActor(tx,request,userId);
@@ -136,7 +139,7 @@ export async function commitSharedFeedDecision(request:Request,raw:unknown,optio
   else{
    const cleanup=await Promise.allSettled(destinations.map(key=>getObjectStorage().delete(key,AbortSignal.timeout(30_000))));
    if(cleanup.some(row=>row.status==='rejected'))failure(502,'SHARED_FEED_CLEANUP_FAILED','Decision failed and storage cleanup is incomplete; retry the same operation');
-   if(error instanceof SharedLibraryError || error instanceof UnauthorizedError || error instanceof ForbiddenError || error instanceof ZodError || error instanceof PublicationContentError || error instanceof PlannerAccountUnavailableError || error instanceof PlannerSlotConflictError)throw error;
+   if(error instanceof SharedLibraryError || error instanceof UnauthorizedError || error instanceof ForbiddenError || error instanceof BillingWriteDenied || error instanceof ZodError || error instanceof PublicationContentError || error instanceof PlannerAccountUnavailableError || error instanceof PlannerSlotConflictError)throw error;
    if(deadline?.aborted)failure(504,'SHARED_FEED_TIMEOUT','Storage copy exceeded 60 seconds; retry the same operation');
    failure(502,'SHARED_FEED_FAILED','The decision could not be saved; retry the same operation');
   }

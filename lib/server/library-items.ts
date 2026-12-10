@@ -14,6 +14,7 @@ import {
 } from '../contracts/library.ts';
 import { LibrarySourceStaleError, lockOwnerSchedule } from './planner-slots.ts';
 import { requireManualWrite } from './auth/manual-access.ts';
+import { requireBillingWrite } from './billing/access.ts';
 import { LibrarySourceConflictError } from './library-conversion-error.ts';
 import { LibraryCreationConflictError, LibraryCreationDeletedError, libraryCreationInputHash } from './library-creation.ts';
 import { swipeDislikeSchema, type SwipeDislike } from '../contracts/swipe-feedback.ts';
@@ -63,6 +64,7 @@ export async function createLibraryItem(userId: string, raw: CreateLibraryItemIn
   await getDb().transaction(async tx => {
     await requireManualWrite(tx, userId);
     await validateMedia(tx, userId, input.mediaIds);
+    await requireBillingWrite(tx, userId);
     const now = new Date();
     await tx.insert(libraryItems).values({
       id, userId, title: input.title ?? null, bodyText: input.text, status: 'READY', createdAt: now, updatedAt: now,
@@ -92,6 +94,7 @@ export async function createLibraryItemForIntent(userId: string, raw: CreateLibr
       return readOwnedLibraryItem(userId, item.id, tx);
     }
     await validateMedia(tx, userId, input.mediaIds);
+    await requireBillingWrite(tx, userId);
     const id = randomUUID(), now = new Date();
     await tx.insert(libraryItems).values({ id, userId, title: input.title, bodyText: input.text,
       status: 'READY', createdAt: now, updatedAt: now });
@@ -111,6 +114,7 @@ export async function updateLibraryItem(userId: string, id: string, raw: UpdateL
       .where(and(eq(libraryItems.id, id), eq(libraryItems.userId, userId))).limit(1).for('update');
     if (!owned) throw new Error('Library item not found');
     await validateMedia(tx, userId, input.mediaIds);
+    await requireBillingWrite(tx, userId);
     await tx.update(libraryItems).set({
       title: input.title ?? null,
       bodyText: input.text,
