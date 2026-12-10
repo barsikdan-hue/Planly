@@ -19,13 +19,30 @@ const requiredEnv = [
   'REDIS_URL',
   'NODE_ENV', 'TELEGRAM_BOT_TOKEN', 'MAX_BOT_TOKEN',
   'SCHEDULER_TICK_SECRET',
+  'LENTARO_ACCOUNT_ENROLLMENT_ENABLED',
+  'LENTARO_BILLING_ENFORCEMENT_ENABLED',
+  'ACCOUNT_MAIL_ENCRYPTION_KEY',
+  'ACCOUNT_MAIL_KEY_VERSION',
+  'PLANLY_PUBLIC_ORIGIN',
+  'ACCOUNT_SMTP_HOST',
+  'ACCOUNT_SMTP_PORT',
+  'ACCOUNT_SMTP_USERNAME',
+  'ACCOUNT_SMTP_PASSWORD',
+  'ACCOUNT_SMTP_FROM',
+  'LENTARO_BILLING_MODE',
+  'ROBOKASSA_HASH_ALGORITHM',
+  'ROBOKASSA_TEST_PASSWORD2',
+  'ROBOKASSA_LIVE_PASSWORD2',
+  'ROBOKASSA_MERCHANT_LOGIN',
+  'ROBOKASSA_TEST_PASSWORD1',
+  'ROBOKASSA_LIVE_PASSWORD1',
 ];
 
-test('.env.example lists required server variables with blank values only', async () => {
+test('.env.example has the expected keys, blank credentials and disabled M2 flags', async () => {
   const source = await read('.env.example');
   const lines = source.split(/\r?\n/).filter(Boolean);
-  assert.deepEqual(lines.map(line => line.split('=')[0]), requiredEnv);
-  assert.ok(lines.every(line => line.endsWith('=')), 'env example must not contain sample secret values');
+  const disabled = new Set(['LENTARO_ACCOUNT_ENROLLMENT_ENABLED', 'LENTARO_BILLING_ENFORCEMENT_ENABLED']);
+  assert.deepEqual(lines, requiredEnv.map(key => key + '=' + (disabled.has(key) ? 'false' : '')));
 });
 
 test('Render blueprint contains web + PostgreSQL only, health check and standard Next start', async () => {
