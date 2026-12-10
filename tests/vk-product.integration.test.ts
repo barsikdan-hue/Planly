@@ -171,6 +171,8 @@ for (const replacement of [{providerAccountId: '-987', bindingRevision: 1}, {bin
     assert.equal(result.status, 'REQUIRES_RECONNECT');
     const [stored] = await publicationRows(post.id);
     assert.equal(stored.providerErrorCode, 'VK_BINDING_CHANGED');
+    const [postDto] = (await listPlannerPosts(owner)).filter(item => item.id === post.id);
+    assert.match(postDto.targets[0].publication?.error ?? '', /выбери только VK/);
     const [current] = await getDb().select().from(socialAccounts).where(eq(socialAccounts.id, 'vk-product-VK'));
     assert.equal(current.connectionStatus, 'CONNECTED');
   });

@@ -83,7 +83,9 @@ async function readOwnedPost(userId: string, postId: string, db: ReturnType<type
     publication: (() => {
       const row = latestByTarget.get(target.id);
       return row ? {status: row.status, remoteId: row.providerRemoteId, remoteUrl: row.providerUrl,
-        error: row.providerErrorMessage} : null;
+        error: row.providerErrorCode === 'VK_BINDING_CHANGED'
+          ? 'Отправка в VK остановлена: сообщество изменилось или не было сохранено при планировании. Проверь подключение VK, создай копию в черновиках и выбери только VK для повторной отправки.'
+          : row.providerErrorMessage} : null;
     })(),
     provider: fromDbProvider(account.provider),
     textOverride: target.textOverride,
