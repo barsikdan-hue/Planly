@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { eq } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
-import { accountEmailVerifications, billingInvoices, users } from '../db/schema.ts';
+import { accountDeletionTasks, accountEmailVerifications, billingInvoices, users } from '../db/schema.ts';
 import { ForbiddenError } from '../lib/server/auth/access.ts';
 import { BillingOperationConflict, createMonthlyInvoice } from '../lib/server/billing/invoices.ts';
 import { createOwnerSession, SESSION_COOKIE_NAME } from '../lib/server/auth/session.ts';
 import { listManagedUsers } from '../lib/server/auth/user-management.ts';
+import { POST as manageAccount } from '../app/api/admin/users/[id]/route.ts';
 
 test('invoice creation serializes retries and requires a verified active customer', async () => {
   const url = new URL(process.env.DATABASE_URL ?? '');
@@ -45,6 +46,15 @@ test('invoice creation serializes retries and requires a verified active custome
       assert.ok(row && 'billing' in row);
       assert.deepEqual(row.billing, { mode: 'TEST', pending: 1, confirmed: 0, emailVerified: true, paidThrough: null });
       assert.doesNotMatch(JSON.stringify(row.billing), /mismatched|requestHash|operationId/);
+      const deleteRequest = new Request('https://lentaro.example.test/api/admin/users/' + userId, {
+        method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', confirmedEmail: userId + '@example.test' }),
+      });
+      const rejected = await manageAccount(deleteRequest, { params: Promise.resolve({ id: userId }) });
+      assert.equal(rejected.status, 409);
+      assert.match((await rejected.json()).error, /платёжные записи/);
+      assert.equal((await db.select().from(accountDeletionTasks).where(eq(accountDeletionTasks.userId, userId))).length, 0);
+      assert.equal((await db.select().from(users).where(eq(users.id, userId))).length, 1);
     } finally {
       for (const [key, value] of Object.entries(previous)) {
         if (value === undefined) delete process.env[key];
