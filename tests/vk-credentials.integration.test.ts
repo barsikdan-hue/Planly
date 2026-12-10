@@ -38,6 +38,7 @@ async function fixture(body: (api: VkApi, pool: Pool, key: { encryptionKey: stri
   try {
     await pool.query('DELETE FROM users WHERE id = ANY($1::text[])', [[ownerId, otherOwner]]);
     await pool.query('INSERT INTO users(id,email,display_name) VALUES ($1,$2,$3),($4,$5,$6)', [ownerId, 'vk-credentials@example.test', 'VK owner', otherOwner, 'vk-other@example.test', 'Other owner']);
+    await pool.query("UPDATE users SET auth_initialized=true, access_state='ACTIVE' WHERE id = ANY($1::text[])", [[ownerId, otherOwner]]);
     await pool.query("INSERT INTO social_accounts(id,user_id,provider,provider_account_id,display_name,enabled,connection_status) VALUES ($1,$2,'VK','-12345','VK',true,'CONNECTED'),('vk-other-account',$3,'VK','-98765','VK other',true,'CONNECTED'),('vk-telegram',$2,'TELEGRAM','-100123','Telegram',true,'CONNECTED')", [accountId, ownerId, otherOwner]);
     await body(api, pool, { encryptionKey: env.VK_CREDENTIAL_ENCRYPTION_KEY, keyVersion: '1' });
   } finally {
@@ -173,6 +174,18 @@ test('community authority failure never stores OAuth credentials', async () => f
   globalThis.fetch = async () => Response.json(freshGrant());
   await assert.rejects(() => api.completeVkOAuth(ownerId, { state, code: synthetic(), deviceId: synthetic() }, async () => { throw new Error(synthetic()); }));
   const credentials = await pool.query('SELECT account_id FROM vk_credentials WHERE account_id=$1', [accountId]); assert.equal(credentials.rows.length, 0);
+}));
+
+test('OAuth credentials cannot be saved after the administrator blocks the workspace during provider validation', async () => fixture(async (api, pool) => {
+  const started = await api.startVkOAuth(ownerId, accountId, '12345');
+  const state = new URL(started.authorizationUrl).searchParams.get('state')!;
+  globalThis.fetch = async () => Response.json(freshGrant());
+  await authFailure(() => api.completeVkOAuth(ownerId, { state, code: synthetic(), deviceId: synthetic() }, async () => {
+    await pool.query("UPDATE users SET access_state='BLOCKED', session_version=session_version+1 WHERE id=$1", [ownerId]);
+    return validator();
+  }));
+  assert.equal((await pool.query('SELECT account_id FROM vk_credentials WHERE account_id=$1', [accountId])).rowCount, 0);
+  assert.equal((await pool.query('SELECT binding_revision FROM social_accounts WHERE id=$1', [accountId])).rows[0].binding_revision, 0);
 }));
 
 test('disconnect removes owned VK credentials and intents and preserves other owners and Telegram', async () => fixture(async (api, pool, key) => {
