@@ -62,6 +62,9 @@ test('unsaved draft preview and reload recovery without saving or sending', asyn
 });
 
 test('VK editor displays and submits the same community', async ({ page }) => {
+  await page.route('**/api/admin/shared-library', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { sourceIds: [] } })
+    : route.fallback());
   await page.route('**/api/bootstrap', async route => {
     const data = await (await route.fetch()).json();
     await route.fulfill({ json: { ...data, socialAccounts: [...data.socialAccounts, {
@@ -85,6 +88,7 @@ test('VK editor displays and submits the same community', async ({ page }) => {
   const request = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === '/api/posts');
   await page.getByRole('button', { name: 'Опубликовать сейчас', exact: true }).click();
   expect((await request).postDataJSON()).toMatchObject({ expectedVkDestinationId: '-12345' });
+  await expect(page.getByText('Пост передан в очередь. Ждём подтверждения площадки.')).toBeVisible();
 });
 
 test.describe('controlled failure', () => {
