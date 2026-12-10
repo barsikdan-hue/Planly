@@ -8,6 +8,7 @@ export type PublishInput = {
   destinationId: string | null;
   bindingRevision?: number;
   verifyVkCommunityControl?: boolean;
+  startVkWallPost?: <T>(send: () => Promise<T>) => Promise<T | null>;
   text: string;
   media?: Array<{ name: string; mimeType: string; bytes: Uint8Array; width?: number | null; height?: number | null }>;
 };

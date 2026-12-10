@@ -164,12 +164,15 @@ export function createVkConnector(options: { getAccessToken: (socialAccountId: s
         if (attachments.includes(attachment)) return failure('PERMANENT', 'VK_PHOTO_RECEIPT', 'VK did not confirm distinct saved community photos.');
         attachments.push(attachment);
       }
-      const result = await call('wall.post', {
-        owner_id: input.destinationId, from_group: '1', message: input.text,
+      const ownerId = input.destinationId;
+      const send = () => call('wall.post', {
+        owner_id: ownerId, from_group: '1', message: input.text,
         ...(attachments.length ? { attachments: attachments.join(',') } : {}),
         // Advisory only: a guid never makes an unknown delivery safe to retry.
         guid: input.publicationId,
       }, true);
+      const result = await (input.startVkWallPost ? input.startVkWallPost(send) : send());
+      if (!result) return failure('AUTH', 'VK_LOCAL_ACCESS_CHANGED', 'VK publishing access changed before the post was sent.');
       if (!result.ok) return result;
       const receipt = record(result.result);
       if (!validPositiveId(receipt?.post_id) || (receipt?.owner_id !== undefined && receipt.owner_id !== Number(input.destinationId))) return ambiguous();

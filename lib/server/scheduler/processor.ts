@@ -117,6 +117,7 @@ async function markFailure(
     nextRetryAt: null,
     updatedAt: new Date(),
   }).where(eq(publications.id, publicationId));
+  if (code === 'VK_LOCAL_ACCESS_CHANGED') return { status, errorType, retryAfterMs };
   if (errorType === 'AUTH' && observed) {
     await markObservedConnectionError(observed);
   } else if (errorType === 'AUTH' && ownerObserved) {
@@ -232,7 +233,16 @@ export async function processPublication(
       }
       input.destinationId = destinationId;
       input.bindingRevision = revision;
-      if (personalVk) input.verifyVkCommunityControl = true;
+      if (personalVk) {
+        input.verifyVkCommunityControl = true;
+        input.startVkWallPost = async send => {
+          const started = await beginVkAgentHandoff(row.publication.userId, input, send);
+          if (!started) return null;
+          const outcome = await started.outcome;
+          if (!outcome.ok) throw outcome.error;
+          return outcome.value;
+        };
+      }
     }
     if (row.publication.provider === 'VK' && (!row.account.enabled || row.account.connectionStatus !== 'CONNECTED')) {
       return markFailure(publicationId, 'AUTH', 'VK_DISCONNECTED', 'Reconnect and enable the VK community before publishing.', undefined, observed, ownerObserved);

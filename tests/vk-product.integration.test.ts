@@ -123,8 +123,10 @@ test('VK Publish Now uses the existing input/create/processor path for three ind
   assertSecretFree(publicPosts);
 });
 
-for (const hasPostingRights of [true, false]) {
-test(`registered VK worker respects current agent posting rights (${hasPostingRights})`, async () => {
+for (const scenario of ['allowed', 'vk-denied', 'blocked-during-check'] as const) {
+test(`registered VK worker respects current agent posting rights (${scenario})`, async () => {
+  const hasPostingRights = scenario !== 'vk-denied';
+  const shouldSend = scenario === 'allowed';
   const flag = 'LENTARO_VK_AGENT_CONNECTIONS_ENABLED';
   const env = {
     [flag]: 'true', VK_CLIENT_ID: '123456', VK_SERVICE_TOKEN: 'synthetic-service-token',
@@ -151,17 +153,25 @@ test(`registered VK worker respects current agent posting rights (${hasPostingRi
       assert.equal(body.get('access_token'), token);
       if (calls.at(-1) === '/method/groups.getById') {
         assert.equal(body.get('group_ids'), '123');
+        if (scenario === 'blocked-during-check') {
+          await getDb().update(users).set({accessState: 'BLOCKED'}).where(eq(users.id, owner));
+        }
         return api({groups: [{id: 123, type: 'group', name: 'Synthetic community',
           is_admin: hasPostingRights ? 1 : 0, admin_level: hasPostingRights ? 2 : 0}]});
       }
       assert.equal(body.get('owner_id'), '-123');
       return api({post_id: 44});
     };
-    assert.equal((await processPublication(row.id)).status, hasPostingRights ? 'PUBLISHED' : 'REQUIRES_RECONNECT');
+    assert.equal((await processPublication(row.id)).status, shouldSend ? 'PUBLISHED' : 'REQUIRES_RECONNECT');
     assert.equal((await processPublication(row.id)).skipped, true);
-    assert.deepEqual(calls, hasPostingRights ? ['/method/groups.getById', '/method/wall.post'] : ['/method/groups.getById']);
+    assert.deepEqual(calls, shouldSend ? ['/method/groups.getById', '/method/wall.post'] : ['/method/groups.getById']);
     const [stored] = await publicationRows(post.id);
-    assert.equal(stored.providerRemoteId, hasPostingRights ? '-123_44' : null);
+    assert.equal(stored.providerRemoteId, shouldSend ? '-123_44' : null);
+    if (scenario === 'blocked-during-check') {
+      assert.equal(stored.providerErrorCode, 'VK_LOCAL_ACCESS_CHANGED');
+      const [account] = await getDb().select().from(socialAccounts).where(eq(socialAccounts.id, accountId));
+      assert.equal(account.connectionStatus, 'CONNECTED');
+    }
     assertSecretFree(stored);
   } finally {
     globalThis.fetch = previousFetch;
