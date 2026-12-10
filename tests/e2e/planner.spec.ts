@@ -91,6 +91,29 @@ test('VK editor displays and submits the same community', async ({ page }) => {
   await expect(page.getByText('Пост передан в очередь. Ждём подтверждения площадки.')).toBeVisible();
 });
 
+for (const available of [false, true]) {
+  test(`VK settings reflect agent availability (${available})`, async ({ page }) => {
+    await page.route('**/api/bootstrap', async route => {
+      const data = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...data, socialAccounts: [...data.socialAccounts, {
+        id: 'fixture-vk', provider: 'vk', providerAccountId: null, displayName: 'VK',
+        enabled: false, connectionStatus: 'DISCONNECTED',
+        ...(available ? {} : { vkConnectionUnavailable: true }),
+      }] } });
+    });
+    await page.goto('/#settings');
+    await expect(page.getByRole('heading', { name: 'VK', exact: true })).toBeVisible();
+    const connect = page.getByRole('button', { name: 'Подключить через VK ID', exact: true });
+    if (available) {
+      await page.getByLabel('Числовой ID сообщества VK').fill('12345');
+      await expect(connect).toBeEnabled();
+    } else {
+      await expect(page.getByText('Подключение VK пока недоступно для твоего аккаунта.')).toBeVisible();
+      await expect(connect).toHaveCount(0);
+    }
+  });
+}
+
 test.describe('controlled failure', () => {
 test.use({ rejectBootstrapOnce: true });
 test('controlled bootstrap 503 exposes error and explicit reload recovers', async ({ page }, testInfo) => {
