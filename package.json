@@ -36,6 +36,7 @@
     "lucide-react": "^1.31.0",
     "next": "16.4.6",
     "next-themes": "^0.4.6",
+    "nodemailer": "10.1.7",
     "pg": "^8.16.3",
     "radix-ui": "^1.6.7",
     "react": "19.2.9",
@@ -50,9 +51,9 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0",
     "@cloudflare/vite-plugin": "1.37.1",
     "@cloudflare/workers-types": "4.20260515.1",
+    "@playwright/test": "1.63.0",
     "@tailwindcss/postcss": "4.2.1",
     "@types/node": "22.19.19",
     "@types/pg": "^8.15.5",

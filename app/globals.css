@@ -374,3 +374,6 @@
  .library-item-list{max-height:195px}
  .library-browser-toolbar .search-field{width:100%;margin-inline-start:0}
 }
+
+.status-badge.held{background:#fff4d6;color:#825600}
+.calendar-event.held{border-color:#b7791f}

@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
-import { mediaAssets, postMedia, posts, postTargets, publications, socialAccounts } from '../../../db/schema.ts';
+import { mediaAssets, postMedia, posts, postTargets, publications, socialAccounts, users } from '../../../db/schema.ts';
 import { resolveConnector as resolveRegisteredConnector } from '../connectors/registry.ts';
 import { readMediaObjectBytes } from '../storage.ts';
 import { beginOwnerProviderHandoff, hasOwnerProviderAccess } from '../auth/access.ts';
@@ -8,17 +8,61 @@ import { observePublicationAuthorization, beginVerifiedProviderHandoff, markObse
 import type { ConnectorResolver, PublicationErrorType, PublishInput, PublishResult } from '../connectors/types.ts';
 import { hasCurrentManualAccess } from '../auth/manual-access.ts';
 import { beginVkAgentHandoff, vkAgentConnectionsEnabled } from '../vk/agent-access.ts';
+import { readM2Features } from '../auth/account-config.ts';
+import type { AuthTransaction } from '../auth/admin.ts';
+import { BillingWriteDenied, requireBillingWrite } from '../billing/access.ts';
 
 export type ProcessPublicationResult = {
-  status: 'SCHEDULED' | 'QUEUED' | 'PUBLISHING' | 'PUBLISHED' | 'FAILED' | 'CANCELLED' | 'REQUIRES_RECONNECT';
+  status: typeof publications.$inferSelect.status;
   skipped?: boolean;
   errorType?: PublicationErrorType;
   retryAfterMs?: number;
+  deferUntil?: number;
 };
 
 type PublicationDb = ReturnType<typeof getDb> | Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 type OwnerErrorObservation = Readonly<Pick<typeof socialAccounts.$inferSelect,
   'id' | 'userId' | 'provider' | 'connectionGeneration' | 'bindingRevision' | 'providerAccountId'>>;
+
+function dueConditions(cutoff?: Date) {
+  if (!cutoff) return undefined;
+  return and(lte(publications.scheduledAt, cutoff), or(isNull(publications.nextRetryAt), lte(publications.nextRetryAt, cutoff)));
+}
+
+function isDue(row: typeof publications.$inferSelect, cutoff?: Date): boolean {
+  return !cutoff || Boolean(row.scheduledAt && row.scheduledAt <= cutoff &&
+    (!row.nextRetryAt || row.nextRetryAt <= cutoff));
+}
+
+function skippedPublication(row: typeof publications.$inferSelect, cutoff?: Date): ProcessPublicationResult {
+  const result: ProcessPublicationResult = { status: row.status, skipped: true };
+  if (cutoff && row.scheduledAt && (row.status === 'SCHEDULED' || row.status === 'QUEUED')) {
+    const deadline = Math.max(row.scheduledAt.getTime(), row.nextRetryAt?.getTime() ?? 0);
+    if (deadline > cutoff.getTime()) result.deferUntil = deadline;
+  }
+  return result;
+}
+
+async function admitBillingHandoff(tx: AuthTransaction, publication: typeof publications.$inferSelect, attempt?: number, cutoff?: Date) {
+  const identity = and(eq(publications.id, publication.id), eq(publications.userId, publication.userId));
+  const eligible = and(identity, attempt === undefined
+    ? and(inArray(publications.status, ['SCHEDULED', 'QUEUED']), dueConditions(cutoff))
+    : and(eq(publications.status, 'PUBLISHING'), eq(publications.attemptCount, attempt)));
+  const [current] = await tx.select({ scheduledAt: publications.scheduledAt, nextRetryAt: publications.nextRetryAt })
+    .from(publications).where(eligible).for('update');
+  if (!current) return false;
+  const dueTimes = [current.scheduledAt, current.nextRetryAt].filter((value): value is Date => value !== null);
+  try { await requireBillingWrite(tx, publication.userId, dueTimes); }
+  catch (error) {
+    if (!(error instanceof BillingWriteDenied) || error.unavailable) throw error;
+    await tx.update(publications).set({
+      status: 'BILLING_HOLD', nextRetryAt: null, normalizedErrorType: null, providerErrorCode: null,
+      providerErrorMessage: 'Проверьте публикацию после продления подписки.', updatedAt: new Date(),
+    }).where(eligible);
+    return false;
+  }
+  return true;
+}
 
 async function readPublication(publicationId: string, db: PublicationDb = getDb()) {
   const [row] = await db.select({
@@ -51,6 +95,7 @@ async function readScopedMedia(row: Awaited<ReturnType<typeof readPublication>>,
 async function markScopeFailure(
   publicationId: string,
   claimedAttempt?: number,
+  dueBy?: Date,
 ): Promise<ProcessPublicationResult> {
   if (claimedAttempt === undefined) {
     return getDb().transaction(async tx => {
@@ -59,7 +104,8 @@ async function markScopeFailure(
       await tx.select({ id: publications.id }).from(publications)
         .where(eq(publications.id, publicationId)).for('update');
       const current = await readPublication(publicationId, tx);
-      if (!['SCHEDULED', 'QUEUED'].includes(current.publication.status) || await readScopedMedia(current, tx) !== null) {
+      if (!['SCHEDULED', 'QUEUED'].includes(current.publication.status) || !isDue(current.publication, dueBy) ||
+          await readScopedMedia(current, tx) !== null) {
         return { status: current.publication.status, skipped: true };
       }
       await tx.update(publications).set({
@@ -85,13 +131,13 @@ async function markScopeFailure(
   return { status: latest.publication.status, skipped: true };
 }
 
-async function markAccessExpired(publicationId: string, claimedAttempt?: number): Promise<ProcessPublicationResult> {
+async function markAccessExpired(publicationId: string, claimedAttempt?: number, dueBy?: Date): Promise<ProcessPublicationResult> {
   const [failed] = await getDb().update(publications).set({
     status: 'FAILED', normalizedErrorType: 'PERMANENT', providerErrorCode: 'ACCESS_EXPIRED',
     providerErrorMessage: 'Срок доступа истёк. После продления проверьте публикацию перед повторной отправкой.',
     nextRetryAt: null, updatedAt: new Date(),
   }).where(and(eq(publications.id, publicationId), claimedAttempt === undefined
-    ? inArray(publications.status, ['SCHEDULED', 'QUEUED'])
+    ? and(inArray(publications.status, ['SCHEDULED', 'QUEUED']), dueConditions(dueBy))
     : and(eq(publications.status, 'PUBLISHING'), eq(publications.attemptCount, claimedAttempt)),
   )).returning({ id: publications.id });
   if (failed) return { status: 'FAILED', errorType: 'PERMANENT' };
@@ -139,13 +185,15 @@ async function markFailure(
 export async function processPublication(
   publicationId: string,
   resolveConnector: ConnectorResolver = resolveRegisteredConnector,
+  dueBy?: Date,
 ): Promise<ProcessPublicationResult> {
   const initial = await readPublication(publicationId);
 
   if (initial.publication.status === 'PUBLISHED') {
     return { status: 'PUBLISHED', skipped: true };
   }
-  if (initial.publication.status === 'CANCELLED' || initial.publication.status === 'FAILED' || initial.publication.status === 'REQUIRES_RECONNECT') {
+  if (initial.publication.status === 'CANCELLED' || initial.publication.status === 'FAILED' ||
+      initial.publication.status === 'REQUIRES_RECONNECT' || initial.publication.status === 'BILLING_HOLD') {
     return { status: initial.publication.status, skipped: true };
   }
   if (initial.publication.status === 'PUBLISHING') {
@@ -157,8 +205,19 @@ export async function processPublication(
     );
   }
 
-  if (await readScopedMedia(initial) === null) return markScopeFailure(publicationId);
-  if (!await hasCurrentManualAccess(initial.publication.userId)) return markAccessExpired(publicationId);
+  if (!isDue(initial.publication, dueBy)) {
+    return skippedPublication(initial.publication, dueBy);
+  }
+  if (await readScopedMedia(initial) === null) return markScopeFailure(publicationId, undefined, dueBy);
+  const billingEnabled = readM2Features().kind !== 'LEGACY';
+  if (billingEnabled) {
+    const admitted = await getDb().transaction(async tx => {
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, initial.publication.userId)).for('update');
+      return admitBillingHandoff(tx, initial.publication, undefined, dueBy);
+    });
+    if (!admitted) return skippedPublication((await readPublication(publicationId)).publication, dueBy);
+  }
+  if (!await hasCurrentManualAccess(initial.publication.userId)) return markAccessExpired(publicationId, undefined, dueBy);
 
   // Registered USER transport needs its own immutable proof pointer before claim.
   // Existing configured OWNER and injected transport semantics remain separate.
@@ -169,9 +228,9 @@ export async function processPublication(
   if(registered && !ownerAccess && !personalVk)observed=(await observePublicationAuthorization(initial.publication.userId,initial.account.id,initial.publication))??undefined;
   if(registered && !ownerAccess && !personalVk && !observed) {
     await getDb().update(publications).set({status:'REQUIRES_RECONNECT',normalizedErrorType:'AUTH',providerErrorCode:'PERSONAL_PROVIDER_SETUP_REQUIRED',providerErrorMessage:'Personal provider setup is required.',nextRetryAt:null,updatedAt:new Date()})
-      .where(and(eq(publications.id,publicationId),inArray(publications.status,['SCHEDULED','QUEUED'])));
+      .where(and(eq(publications.id,publicationId),inArray(publications.status,['SCHEDULED','QUEUED']),dueConditions(dueBy)));
     const latest=await readPublication(publicationId);
-    return {status:latest.publication.status,skipped:true};
+    return skippedPublication(latest.publication, dueBy);
   }
 
   const now = new Date();
@@ -186,11 +245,12 @@ export async function processPublication(
   }).where(and(
     eq(publications.id, publicationId),
     inArray(publications.status, ['SCHEDULED', 'QUEUED']),
+    dueConditions(dueBy),
   )).returning({ id: publications.id, attemptCount: publications.attemptCount });
 
   if (!claimed) {
     const latest = await readPublication(publicationId);
-    return { status: latest.publication.status, skipped: true };
+    return skippedPublication(latest.publication, dueBy);
   }
 
   const row = await readPublication(publicationId);
@@ -236,7 +296,7 @@ export async function processPublication(
       if (personalVk) {
         input.verifyVkCommunityControl = true;
         input.startVkWallPost = async send => {
-          const started = await beginVkAgentHandoff(row.publication.userId, input, send);
+          const started = await beginVkAgentHandoff(row.publication.userId, input, send, checkBilling);
           if (!started) return null;
           const outcome = await started.outcome;
           if (!outcome.ok) throw outcome.error;
@@ -264,13 +324,14 @@ export async function processPublication(
     }
 
     let result:PublishResult;
+    const start=()=>{handedOff=true;return connector.publish(input);};
+    const checkBilling = billingEnabled ? (tx: AuthTransaction) => admitBillingHandoff(tx, row.publication, claimed.attemptCount) : undefined;
     if(resolveConnector===resolveRegisteredConnector) {
-      const start=()=>{handedOff=true;return connector.publish(input);};
       const started = personalVk
-        ? await beginVkAgentHandoff(row.publication.userId, input, start)
+        ? await beginVkAgentHandoff(row.publication.userId, input, start, checkBilling)
         : observed
-          ? await beginVerifiedProviderHandoff(observed, input, start)
-          : await beginOwnerProviderHandoff(row.publication.userId, start);
+          ? await beginVerifiedProviderHandoff(observed, input, start, Date.now, checkBilling)
+          : await beginOwnerProviderHandoff(row.publication.userId, start, checkBilling);
       if(!started) {
         if (!await hasCurrentManualAccess(row.publication.userId)) return markAccessExpired(publicationId, claimed.attemptCount);
         await getDb().update(publications).set({status:'REQUIRES_RECONNECT',normalizedErrorType:'AUTH',providerErrorCode:'PERSONAL_PROVIDER_SETUP_REQUIRED',providerErrorMessage:'Personal provider setup is required.',nextRetryAt:null,updatedAt:new Date()})
@@ -281,11 +342,25 @@ export async function processPublication(
       const outcome=await started.outcome;
       if(!outcome.ok) throw outcome.error;
       result=outcome.value;
+    } else if (checkBilling) {
+      const started = await getDb().transaction(async tx => {
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, row.publication.userId)).for('update');
+        if (!await checkBilling(tx)) return null;
+        const outcome = start().then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
+        return { outcome };
+      });
+      if (!started) return { status: (await readPublication(publicationId)).publication.status, skipped: true };
+      const outcome = await started.outcome;
+      if (!outcome.ok) throw outcome.error;
+      result = outcome.value;
     } else {
-      handedOff=true;
-      result=await connector.publish(input);
+      result=await start();
     }
     if (!result.ok) {
+      if (result.code === 'VK_LOCAL_ACCESS_CHANGED' && checkBilling) {
+        const latest = await readPublication(publicationId);
+        if (latest.publication.status !== 'PUBLISHING') return { status: latest.publication.status, skipped: true };
+      }
       return markFailure(publicationId, result.errorType, result.code ?? null, result.message, result.retryAfterMs, observed, ownerObserved);
     }
 

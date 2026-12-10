@@ -1,4 +1,4 @@
-import { Worker, type Job } from 'bullmq';
+import { DelayedError, Worker, type Job } from 'bullmq';
 import type { ConnectorResolver } from '../connectors/types.ts';
 import { processPublication } from './processor.ts';
 import { PUBLICATION_MAX_ATTEMPTS, PUBLICATION_QUEUE_NAME, type PublicationJob } from './queue.ts';
@@ -22,8 +22,14 @@ export async function processPublicationJob(
   job: Job<PublicationJob>,
   resolveConnector?: ConnectorResolver,
   options: PublicationWorkerOptions = {},
+  token?: string,
 ): Promise<void> {
-  const result = await processPublication(job.data.publicationId, resolveConnector);
+  const result = await processPublication(job.data.publicationId, resolveConnector, new Date());
+  if (result.deferUntil !== undefined && token) {
+    // Keep ownership of the active job until Redis has recorded the new deadline.
+    await job.moveToDelayed(result.deferUntil, token);
+    throw new DelayedError();
+  }
   if (result.errorType !== 'TEMPORARY') return;
 
   const attemptLimit = Number(job.opts.attempts ?? PUBLICATION_MAX_ATTEMPTS);
@@ -46,7 +52,7 @@ export async function startPublicationWorker(
 
   const worker = new Worker<PublicationJob>(
     PUBLICATION_QUEUE_NAME,
-    job => processPublicationJob(job, resolveConnector, options),
+    (job, token) => processPublicationJob(job, resolveConnector, options, token),
     {
       connection: getRedisConnection(),
       settings: {

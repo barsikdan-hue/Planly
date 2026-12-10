@@ -12,6 +12,7 @@ export async function POST(request:Request) {
     const tokenRate=await consumeInvitationTokenRateLimit(token);
     if(!tokenRate.allowed)return invitationJson({error:'Слишком много попыток. Попробуй позже.'},429,{'retry-after':String(tokenRate.retryAfterSeconds)});
     const rawSession=await acceptInvitation(token,password);
+    if (!rawSession) return invitationJson({ ok: true, verificationRequired: true }, 202);
     const response=NextResponse.json({ok:true},{headers:{'cache-control':'private, no-store','referrer-policy':'no-referrer'}});
     response.cookies.set(SESSION_COOKIE_NAME,rawSession,sessionCookieOptions());
     return response;

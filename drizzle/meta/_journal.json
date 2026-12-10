@@ -148,6 +148,34 @@
       "when": 1792826247907,
       "tag": "0020_chubby_jack_murdock",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796830494051,
+      "tag": "0021_m2_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796877644543,
+      "tag": "0022_m2_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796879648737,
+      "tag": "0023_m2_publication_billing_hold",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796881287783,
+      "tag": "0024_m2_invoice_merchant",
+      "breakpoints": true
     }
   ]
 }

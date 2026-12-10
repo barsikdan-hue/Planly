@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
-import { accountDeletionTasks, mediaAssets, mediaUploadIntents, publications, userInvitations, users } from '../../../db/schema.ts';
+import { accountDeletionTasks, billingEntitlements, billingInvoices, mediaAssets, mediaUploadIntents,
+  publications, userInvitations, users } from '../../../db/schema.ts';
 import type { AuthTransaction } from './admin.ts';
 import { getObjectStorage, type ObjectStorage } from '../storage.ts';
 import { getPublicationQueue } from '../scheduler/queue.ts';
@@ -9,6 +10,13 @@ import { getPublicationQueue } from '../scheduler/queue.ts';
 export class AccountDeletionConflictError extends Error {}
 // Caller holds ADMIN then eligible target USER locks and has confirmed its email.
 export async function prepareAccountDeletion(tx: AuthTransaction, userId: string, email: string) {
+  const [billing] = await tx.select({ retained: sql<boolean>`
+    exists (select 1 from ${billingInvoices} where ${billingInvoices.userId} = ${userId})
+    or exists (select 1 from ${billingEntitlements} where ${billingEntitlements.userId} = ${userId})
+  ` }).from(users).where(eq(users.id, userId));
+  if (billing?.retained) {
+    throw new AccountDeletionConflictError('У аккаунта есть платёжные записи. Для удаления нужна отдельная обработка платёжной истории.');
+  }
   const [upload] = await tx.select({ id: mediaUploadIntents.id }).from(mediaUploadIntents).where(eq(mediaUploadIntents.userId, userId)).limit(1);
   if (upload) throw new AccountDeletionConflictError('Загрузка или очистка медиа ещё не завершена. Дождитесь результата; при неизвестном исходе нужна проверка хранилища.');
   const [unsafe] = await tx.select({ id: publications.id }).from(publications).where(and(eq(publications.userId, userId), or(

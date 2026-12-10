@@ -3,6 +3,7 @@ import { getDb } from '../../../db/index.ts';
 import { socialAccounts, users, vkCredentials } from '../../../db/schema.ts';
 import { hasManualAccess } from '../../manual-access.ts';
 import { ForbiddenError } from '../auth/access.ts';
+import type { AuthTransaction } from '../auth/admin.ts';
 import { getOwnerEmail } from '../env.ts';
 import type { PublishInput } from '../connectors/types.ts';
 
@@ -18,7 +19,7 @@ export function requireVkConnectionAccess(identity: { email: string }): void {
   if (!canManageVkConnections(identity)) throw new ForbiddenError();
 }
 
-export async function beginVkAgentHandoff<T>(userId: string, input: PublishInput, start: () => Promise<T>) {
+export async function beginVkAgentHandoff<T>(userId: string, input: PublishInput, start: () => Promise<T>, checkBilling?: (tx: AuthTransaction) => Promise<boolean>) {
   const { socialAccountId, destinationId, bindingRevision } = input;
   if (!vkAgentConnectionsEnabled() || input.provider !== 'VK' || !socialAccountId ||
       !destinationId || bindingRevision === undefined) return null;
@@ -34,6 +35,7 @@ export async function beginVkAgentHandoff<T>(userId: string, input: PublishInput
         eq(socialAccounts.bindingRevision, bindingRevision), eq(vkCredentials.refreshState, 'READY')))
       .for('update', { of: socialAccounts });
     if (!account) return null;
+    if (checkBilling && !await checkBilling(tx)) return null;
     const outcome = start().then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
     return { outcome };
   });

@@ -1,7 +1,8 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, exists, gt, or } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
-import { sessions, users } from '../../../db/schema.ts';
+import { accountEmailVerifications, sessions, users } from '../../../db/schema.ts';
+import { readM2Features } from './account-config.ts';
 import { getServerEnv, getSessionEnv } from '../env.ts';
 import { initializeLegacyOwner, SessionAccessError } from './access.ts';
 
@@ -48,7 +49,12 @@ export async function createSessionInTransaction(tx: SessionTransaction,userId: 
 export async function getOwnerBySessionToken(rawToken: string): Promise<Owner | null> {
   if (!rawToken) return null;
   await initializeLegacyOwner();
-  const rows = await getDb()
+  const db = getDb();
+  const verified = readM2Features().kind === 'ENFORCED' ? or(eq(users.role, 'ADMIN'), exists(
+    db.select({ userId: accountEmailVerifications.userId }).from(accountEmailVerifications)
+      .where(eq(accountEmailVerifications.userId, users.id)),
+  )) : undefined;
+  const rows = await db
     .select({ id: users.id, email: users.email, displayName: users.displayName })
     .from(sessions)
     .innerJoin(users, eq(sessions.userId, users.id))
@@ -58,6 +64,7 @@ export async function getOwnerBySessionToken(rawToken: string): Promise<Owner | 
       eq(users.authInitialized, true),
       eq(users.accessState, 'ACTIVE'),
       eq(sessions.sessionVersion, users.sessionVersion),
+      verified,
     ))
     .limit(1);
   return rows[0] ?? null;

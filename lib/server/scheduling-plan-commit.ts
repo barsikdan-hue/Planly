@@ -11,6 +11,7 @@ import { readSchedulingSnapshots, schedulingEligibility, fingerprintSchedulingSn
 import { validatePostRelations } from './post-relations.ts';
 import { reconcilePostPublicationsInTx, type PublicationQueueChange } from './publications.ts';
 import { applyPublicationQueueChanges } from './scheduler/reconcile.ts';
+import { requireBillingWrite } from './billing/access.ts';
 
 type ConflictCode='PLAN_STALE'|'PLAN_SLOT_CONFLICT'|'PLAN_ACCOUNT_UNAVAILABLE'|'PLAN_INELIGIBLE'|'PLAN_INCOMPLETE'|'PLAN_OPERATION_CONFLICT';
 export class SchedulingPlanConflictError extends Error {
@@ -54,6 +55,7 @@ export async function commitSchedulingPlan(userId:string,raw:SchedulingPlanCommi
       if(!isSchedulingPlanSlot(input.settings,row.scheduledAt)||new Date(row.scheduledAt)<=current||occupied.has(minute)||reserved.has(minute))throw new SchedulingPlanConflictError('PLAN_SLOT_CONFLICT');
       reserved.add(minute);
     }
+    await requireBillingWrite(tx,userId);
     const changes:PublicationQueueChange[]=[];
     const receipt:SchedulingPlanReceipt={operationId:input.operationId,appliedAt:current.toISOString(),rows:[]};
     for(const [i,snapshot] of snapshots.entries()){

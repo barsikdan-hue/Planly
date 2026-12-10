@@ -3,7 +3,7 @@ import { networkNames, type Media, type Post } from '@/lib/planner';
 import { isSocialAccountConnected, isSocialAccountUsable, type SocialAccountDto } from '@/lib/contracts/planner';
 import { orderedPostMedia } from '@/lib/post-media';
 
-const statusLabels = { draft: 'Черновик', scheduled: 'Запланировано', published: 'Опубликовано', failed: 'Ошибка' };
+const statusLabels = { draft: 'Черновик', scheduled: 'Запланировано', published: 'Опубликовано', failed: 'Ошибка', held: 'На паузе' };
 const formatDate = (date: Date) => date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Europe/Moscow' });
 
 export function Dashboard({ posts, media, accounts, navigate, openPost, createPost }: {

@@ -1,6 +1,7 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z, ZodError } from 'zod';
-import { users, accountDeletionTasks } from '../../../db/schema.ts';
+import { users, accountDeletionTasks, accountEmailVerifications, billingEntitlements, billingInvoices } from '../../../db/schema.ts';
+import { readM2Features } from './account-config.ts';
 import { getOwnerEmail } from '../env.ts';
 import { ForbiddenError, rejectIdentityPayload, setUserAccessStateInTransaction } from './access.ts';
 import { withAdmin } from './admin.ts';
@@ -20,7 +21,34 @@ function manageableUser(id?: string) {
 class UserNotFoundError extends Error {}
 
 export async function listManagedUsers(request: Request) {
-  return withAdmin(request, async tx => ({ users: await tx.select(identityColumns).from(users).where(manageableUser()).orderBy(desc(users.createdAt), users.id), pendingDeletionCount: (await tx.select({ id: accountDeletionTasks.id }).from(accountDeletionTasks)).length }));
+  return withAdmin(request, async tx => {
+    const managed = await tx.select(identityColumns).from(users).where(manageableUser()).orderBy(desc(users.createdAt), users.id);
+    const [deletions] = await tx.select({ count: count() }).from(accountDeletionTasks);
+    const mode = process.env.LENTARO_BILLING_MODE;
+    if (readM2Features().kind !== 'ENFORCED' || (mode !== 'TEST' && mode !== 'LIVE') || !managed.length) {
+      return { users: managed, pendingDeletionCount: deletions.count };
+    }
+
+    const ids = managed.map(user => user.id);
+    const eligibility = await tx.select({
+      userId: users.id, verifiedAt: accountEmailVerifications.verifiedAt, paidThrough: billingEntitlements.paidThrough,
+    }).from(users)
+      .leftJoin(accountEmailVerifications, eq(accountEmailVerifications.userId, users.id))
+      .leftJoin(billingEntitlements, and(eq(billingEntitlements.userId, users.id), eq(billingEntitlements.mode, mode)))
+      .where(inArray(users.id, ids));
+    const totals = await tx.select({ userId: billingInvoices.userId, status: billingInvoices.status, count: count() })
+      .from(billingInvoices).where(and(eq(billingInvoices.mode, mode), inArray(billingInvoices.userId, ids)))
+      .groupBy(billingInvoices.userId, billingInvoices.status);
+    const statuses = new Map(eligibility.map(row => [row.userId, row]));
+    const counts = new Map(totals.map(row => [JSON.stringify([row.userId, row.status]), row.count]));
+    return { pendingDeletionCount: deletions.count, users: managed.map(user => {
+      const status = statuses.get(user.id);
+      return { ...user, billing: { mode, emailVerified: Boolean(status?.verifiedAt),
+        paidThrough: status?.paidThrough?.toISOString() ?? null,
+        pending: counts.get(JSON.stringify([user.id, 'PENDING'])) ?? 0,
+        confirmed: counts.get(JSON.stringify([user.id, 'CONFIRMED'])) ?? 0 } };
+    }) };
+  });
 }
 
 export async function changeManagedUserAccess(request: Request, id: string) {

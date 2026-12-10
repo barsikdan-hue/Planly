@@ -3,7 +3,19 @@ import { closePublicationQueue } from '../lib/server/scheduler/queue.ts';
 import { closeRedisConnection } from '../lib/server/scheduler/redis.ts';
 import { startPublicationWorker } from '../lib/server/scheduler/worker.ts';
 
+import { startAccountMailWorker } from '../lib/server/auth/mail-worker.ts';
+
 const runtime = await startPublicationWorker();
+let mailRuntime: ReturnType<typeof startAccountMailWorker>;
+try {
+  mailRuntime = startAccountMailWorker();
+} catch {
+  await runtime.close();
+  await closePublicationQueue();
+  await closeRedisConnection();
+  await closeDb();
+  throw new Error('ACCOUNT_MAIL_CONFIG_UNAVAILABLE');
+}
 let shuttingDown = false;
 
 async function shutdown(signal: string) {
@@ -11,7 +23,7 @@ async function shutdown(signal: string) {
   shuttingDown = true;
   console.info('Planly worker shutting down', { signal });
   try {
-    await runtime.close();
+    await Promise.all([runtime.close(), mailRuntime?.close()]);
     await closePublicationQueue();
     await closeRedisConnection();
     await closeDb();

@@ -48,7 +48,7 @@ export async function observePublicationAuthorization(userId:string,accountId:st
 function sameAuthorization(a:PublicationAuthorization,b:PublicationAuthorization) {
   return a.userId===b.userId && a.accountId===b.accountId && a.provider===b.provider && a.sessionVersion===b.sessionVersion && a.generation===b.generation && a.revision===b.revision && a.destinationId===b.destinationId && a.humanId===b.humanId && a.botId===b.botId && a.configRevision===b.configRevision;
 }
-export async function beginVerifiedProviderHandoff<T>(observed:PublicationAuthorization,input:PublishInput,start:()=>Promise<T>,now:()=>number=Date.now) {
+export async function beginVerifiedProviderHandoff<T>(observed:PublicationAuthorization,input:PublishInput,start:()=>Promise<T>,now:()=>number=Date.now,beforeStart?:(tx:ConnectionTransaction)=>Promise<boolean>) {
   let config;try{config=socialConnectionConfig(observed.provider);}catch{return null;}
   if(config.revision!==observed.configRevision || input.socialAccountId!==observed.accountId || input.provider!==observed.provider || input.destinationId!==observed.destinationId)return null;
   const connector=observed.provider==='TELEGRAM'?createTelegramConnector({token:config.token}):createMaxConnector({token:config.token});
@@ -59,6 +59,8 @@ export async function beginVerifiedProviderHandoff<T>(observed:PublicationAuthor
     if(!user)return null;
     const current=await currentBinding(tx,user,observed.accountId);
     if(!current || !sameAuthorization(current,observed) || now()<checkedAt || now()-checkedAt>30000)return null;
+    if(beforeStart && !await beforeStart(tx)) return null;
+    if(now()<checkedAt || now()-checkedAt>30000)return null;
     // Start synchronously while admitted, then release locks before awaiting IO.
     // Provider revocation after this last read is an unavoidable external race.
     const outcome=start().then(value=>({ok:true as const,value}),error=>({ok:false as const,error}));

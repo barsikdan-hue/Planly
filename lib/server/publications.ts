@@ -66,11 +66,11 @@ export async function reconcilePostPublicationsInTx(
     }
 
     if (post.status !== 'READY' || !target.active || !target.scheduledAt) {
-      if (keep) {
+      for (const cancelled of targetPublications.filter(row => row.id === keep?.id || row.status === 'BILLING_HOLD')) {
         await tx.update(publications)
           .set({ status: 'CANCELLED', nextRetryAt: null, updatedAt: now })
-          .where(eq(publications.id, keep.id));
-        changes.push({ publicationId: keep.id, action: 'remove' });
+          .where(eq(publications.id, cancelled.id));
+        changes.push({ publicationId: cancelled.id, action: 'remove' });
       }
       continue;
     }
@@ -95,7 +95,7 @@ export async function reconcilePostPublicationsInTx(
     }
 
     const hasUnsafeTerminalHistory = targetPublications.some(row =>
-      row.status === 'PUBLISHING' || row.status === 'PUBLISHED' || row.status === 'REQUIRES_RECONNECT' ||
+      row.status === 'PUBLISHING' || row.status === 'PUBLISHED' || row.status === 'REQUIRES_RECONNECT' || row.status === 'BILLING_HOLD' ||
       (row.status === 'FAILED' && row.providerErrorCode === 'AMBIGUOUS_DELIVERY'),
     );
     if (hasUnsafeTerminalHistory) continue;

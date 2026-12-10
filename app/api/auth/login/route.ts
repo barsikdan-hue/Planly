@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server.js';
 import { z } from 'zod';
+import { eq } from 'drizzle-orm';
+import { getDb } from '../../../../db/index.ts';
+import { users } from '../../../../db/schema.ts';
+import { readM2Features } from '../../../../lib/server/auth/account-config.ts';
+import { readAccountVerification } from '../../../../lib/server/auth/account-verification.ts';
 import { ForbiddenError, requireSameOriginMutation, SessionAccessError } from '../../../../lib/server/auth/access.ts';
 import { authenticateOwner } from '../../../../lib/server/auth/owner.ts';
 import {
@@ -58,6 +63,12 @@ export async function POST(request: Request) {
   }
 
   await clearLoginFailures(fingerprint);
+  if (readM2Features().kind === 'ENFORCED') {
+    const db = getDb();
+    const [user] = await db.select({ role: users.role }).from(users).where(eq(users.id, owner.id));
+    if (user?.role === 'USER' && !await readAccountVerification(db, owner.id))
+      return authJson({ error: 'Подтвердите адрес электронной почты.', code: 'EMAIL_VERIFICATION_REQUIRED' }, { status: 403 });
+  }
   let rawToken: string;
   try { rawToken=await createOwnerSession(owner.id,owner.sessionVersion); }
   catch(error) { if(error instanceof SessionAccessError)return authJson({error:'Неверный email или пароль.'},{status:401,headers:{'cache-control':'private, no-store'}});throw error; }

@@ -2,6 +2,7 @@ import {
   bigint,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -10,6 +11,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -18,6 +20,7 @@ import type { AnalyticsError, AnalyticsMetric, MetricObservation } from '../lib/
 import type { SchedulingPlanReceipt } from '../lib/contracts/scheduling-plan.ts';
 import type { LibraryItemDto } from '../lib/contracts/library.ts';
 import type { LibraryBatchIntent, LibraryBatchReceipt } from '../lib/contracts/library-batch.ts';
+import type { MailEnvelope } from '../lib/contracts/account.ts';
 
 const createdAt = timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
 const updatedAt = timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
@@ -37,6 +40,7 @@ export const publicationStatusEnum = pgEnum('publication_status', [
   'FAILED',
   'CANCELLED',
   'REQUIRES_RECONNECT',
+  'BILLING_HOLD',
 ]);
 export const publicationErrorTypeEnum = pgEnum('publication_error_type', [
   'TEMPORARY',
@@ -67,6 +71,61 @@ export const passwordResetTokens = pgTable('password_reset_tokens', {
   expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
   createdAt,
 }, table => [index('password_reset_user_idx').on(table.userId)]);
+
+export const accountActionPurposeEnum = pgEnum('account_action_purpose', ['VERIFY_EMAIL', 'RESET_PASSWORD']);
+export const accountMailStatusEnum = pgEnum('account_mail_status', ['PENDING', 'SENDING', 'SENT', 'FAILED', 'UNKNOWN', 'INVALIDATED']);
+
+export const accountEmailVerifications = pgTable('account_email_verifications', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  verifiedAt: timestamp('verified_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
+
+export const accountActionTokens = pgTable('account_action_tokens', {
+  id: uuid('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  purpose: accountActionPurposeEnum('purpose').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true, mode: 'date' }),
+  createdAt,
+}, table => [
+  unique('account_action_token_binding').on(table.id, table.userId, table.purpose),
+  index('account_action_token_user_purpose').on(table.userId, table.purpose),
+  check('account_action_token_digest', sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`),
+  check('account_action_token_expiry', sql`${table.expiresAt} > ${table.createdAt}`),
+]);
+
+export const accountMailOutbox = pgTable('account_mail_outbox', {
+  id: uuid('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  tokenId: uuid('token_id').notNull().unique(),
+  purpose: accountActionPurposeEnum('purpose').notNull(),
+  recipientHash: text('recipient_hash').notNull(),
+  envelope: jsonb('envelope').$type<MailEnvelope>(),
+  keyVersion: text('key_version').notNull(),
+  status: accountMailStatusEnum('status').notNull().default('PENDING'),
+  attempts: integer('attempts').notNull().default(0),
+  leaseUntil: timestamp('lease_until', { withTimezone: true, mode: 'date' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+  createdAt,
+  updatedAt,
+}, table => [
+  foreignKey({
+    name: 'account_mail_token_binding_fk',
+    columns: [table.tokenId, table.userId, table.purpose],
+    foreignColumns: [accountActionTokens.id, accountActionTokens.userId, accountActionTokens.purpose],
+  }).onDelete('cascade'),
+  index('account_mail_dispatch_idx').on(table.status, table.createdAt),
+  check('account_mail_recipient_digest', sql`${table.recipientHash} ~ '^[0-9a-f]{64}$'`),
+  check('account_mail_key_version', sql`${table.keyVersion} ~ '^[A-Za-z0-9_-]{1,32}$'`),
+  check('account_mail_expiry', sql`${table.expiresAt} > ${table.createdAt}`),
+  check('account_mail_dispatch_state', sql`
+    (${table.status} = 'PENDING' AND ${table.attempts} = 0 AND ${table.leaseUntil} IS NULL AND ${table.envelope} IS NOT NULL)
+    OR (${table.status} = 'SENDING' AND ${table.attempts} = 1 AND ${table.leaseUntil} IS NOT NULL AND ${table.envelope} IS NOT NULL)
+    OR (${table.status} IN ('SENT', 'FAILED', 'UNKNOWN', 'INVALIDATED') AND ${table.attempts} BETWEEN 0 AND 1
+      AND ${table.leaseUntil} IS NULL AND ${table.envelope} IS NULL)
+  `),
+]);
 
 // Survives account deletion until all external objects and queued jobs are gone.
 // Contains technical IDs only; completed tasks are removed rather than retained.
@@ -460,4 +519,62 @@ export const sharedFeedDecisions=pgTable('shared_feed_decisions',{
  primaryKey({columns:[table.userId,table.operationId]}),
  uniqueIndex('shared_feed_owner_source_revision_uq').on(table.userId,table.shareId,table.sourceRevision),
  check('shared_feed_result_shape',sql`(${table.decision}='DISLIKE' AND ${table.postId} IS NULL AND ${table.scheduledAt} IS NULL) OR (${table.decision}='LIKE' AND ${table.personalItemId} IS NOT NULL AND ${table.postId} IS NOT NULL AND ${table.scheduledAt} IS NOT NULL)`),
+]);
+
+export const billingModeEnum = pgEnum('billing_mode', ['TEST', 'LIVE']);
+export const billingInvoiceStatusEnum = pgEnum('billing_invoice_status', ['PENDING', 'CONFIRMED']);
+
+export const billingInvoices = pgTable('billing_invoices', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  invId: bigint('inv_id', { mode: 'bigint' }).notNull().generatedAlwaysAsIdentity(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  mode: billingModeEnum('mode').notNull(),
+  merchantLogin: text('merchant_login'),
+  operationId: uuid('operation_id').notNull(),
+  requestHash: text('request_hash').notNull(),
+  amountKopeks: integer('amount_kopeks').notNull(),
+  currency: text('currency').notNull(),
+  tariffVersion: integer('tariff_version').notNull(),
+  status: billingInvoiceStatusEnum('status').notNull().default('PENDING'),
+  createdAt,
+}, table => [
+  unique('billing_invoice_inv_id_uq').on(table.invId),
+  unique('billing_invoice_operation_uq').on(table.userId, table.mode, table.operationId),
+  unique('billing_invoice_binding_uq').on(table.id, table.userId, table.mode),
+  check('billing_invoice_positive_id', sql`${table.invId} > 0`),
+  check('billing_invoice_tariff', sql`${table.amountKopeks} = 100000 AND ${table.currency} = 'RUB' AND ${table.tariffVersion} = 1`),
+]);
+
+export const billingPayments = pgTable('billing_payments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  invoiceId: uuid('invoice_id').notNull().unique(),
+  userId: text('user_id').notNull(),
+  mode: billingModeEnum('mode').notNull(),
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true, mode: 'date' }).notNull(),
+}, table => [
+  unique('billing_payment_binding_uq').on(table.id, table.userId, table.mode),
+  foreignKey({ name: 'billing_payment_invoice_fk', columns: [table.invoiceId, table.userId, table.mode],
+    foreignColumns: [billingInvoices.id, billingInvoices.userId, billingInvoices.mode] }).onDelete('restrict'),
+]);
+
+export const billingPeriods = pgTable('billing_periods', {
+  paymentId: uuid('payment_id').primaryKey(),
+  userId: text('user_id').notNull(),
+  mode: billingModeEnum('mode').notNull(),
+  startsAt: timestamp('starts_at', { withTimezone: true, mode: 'date' }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true, mode: 'date' }).notNull(),
+}, table => [
+  foreignKey({ name: 'billing_period_payment_fk', columns: [table.paymentId, table.userId, table.mode],
+    foreignColumns: [billingPayments.id, billingPayments.userId, billingPayments.mode] }).onDelete('restrict'),
+  check('billing_period_order', sql`${table.endsAt} > ${table.startsAt}`),
+  index('billing_period_user_mode_start_idx').on(table.userId, table.mode, table.startsAt),
+]);
+
+export const billingEntitlements = pgTable('billing_entitlements', {
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  mode: billingModeEnum('mode').notNull(),
+  paidThrough: timestamp('paid_through', { withTimezone: true, mode: 'date' }).notNull(),
+  updatedAt,
+}, table => [
+  primaryKey({ columns: [table.userId, table.mode] }),
 ]);
