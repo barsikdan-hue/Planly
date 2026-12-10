@@ -4,6 +4,7 @@ import '../../app/globals.css';
 import LoginForm from '../../app/login/login-form';
 import { PublicAccountForm } from '../../components/account/public-account-form';
 import { VerifyEmailForm } from '../../components/account/verify-email-form';
+import { BillingCheckout } from '../../components/account/billing-checkout';
 
 const routes = new Map([
   ['/login', <LoginForm key="login" />],
@@ -11,6 +12,7 @@ const routes = new Map([
   ['/forgot-password', <PublicAccountForm key={window.location.pathname} mode="reset" />],
   ['/verify-email/resend', <PublicAccountForm key={window.location.pathname} mode="resend" />],
   ['/verify-email', <VerifyEmailForm key="verify" />],
+  ['/billing', <BillingCheckout key="billing" initialInvoice={null} />],
 ]);
 
 createRoot(document.getElementById('root')!).render(routes.get(window.location.pathname) ?? <PlannerApp />);
