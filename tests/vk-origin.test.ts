@@ -39,6 +39,10 @@ for (const [label, origin, host, redirectUri, status] of [
     globals.__planlyDb = { select: () => chain, update:()=>initialization };
     let intentWrites = 0; let connections = 0; let providerCalls = 0;
     const client = { release() {}, async query(sql: string, values: unknown[] = []) {
+      if (sql.startsWith('SELECT role,access_state,auth_initialized,access_expires_at,session_version')) {
+        assert.deepEqual(values, ['origin-owner']);
+        return { rows: [{ role: 'ADMIN', access_state: 'ACTIVE', auth_initialized: true, access_expires_at: null, session_version: 0 }] };
+      }
       if (sql.startsWith('SELECT id,user_id')) {
         assert.deepEqual(values, ['origin-account']);
         return { rows: [{ id: 'origin-account', user_id: 'origin-owner', provider: 'VK', enabled: false, connection_status: 'DISCONNECTED' }] };
