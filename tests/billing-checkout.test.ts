@@ -12,7 +12,7 @@ test('checkout binds amount, invoice and mode without exposing merchant password
   assert.ok(config);
   assert.equal(readCheckoutConfig({ ...env, LENTARO_BILLING_MODE: 'LIVE' }), null);
   const invoice = { id: 'fixture', invId: BigInt(123), userId: 'private-user-id', mode: 'TEST', operationId: 'fixture',
-    requestHash: 'fixture', amountKopeks: 100000, currency: 'RUB', tariffVersion: 1, status: 'PENDING', createdAt: new Date() } as const;
+    requestHash: 'fixture', merchantLogin: 'lentaro-fixture', amountKopeks: 100000, currency: 'RUB', tariffVersion: 1, status: 'PENDING', createdAt: new Date() } as const;
   const dto = toCheckoutInvoice(invoice, config);
   assert.equal(dto.checkout?.action, 'https://auth.robokassa.ru/Merchant/Index.aspx');
   assert.equal(dto.checkout?.fields.IsTest, '1');
@@ -21,4 +21,5 @@ test('checkout binds amount, invoice and mode without exposing merchant password
   assert.doesNotMatch(JSON.stringify(dto), /checkout-secret|result-secret|private-user-id/);
   assert.equal(toCheckoutInvoice({ ...invoice, status: 'CONFIRMED' }, config).checkout, null);
   assert.throws(() => toCheckoutInvoice({ ...invoice, mode: 'LIVE' }, config));
+  assert.throws(() => toCheckoutInvoice(invoice, { ...config, merchantLogin: 'replacement-store' }));
 });

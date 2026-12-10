@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { InvalidPaymentResult, verifyResult } from '../lib/server/billing/robokassa-result.ts';
 
-const config = { mode: 'TEST', hashAlgorithm: 'sha256', password2: 'synthetic-result-secret' } as const;
+const config = { mode: 'TEST', merchantLogin: 'fixture-store', hashAlgorithm: 'sha256', password2: 'synthetic-result-secret' } as const;
 function signed(amount = '1000.000000', invoice = '231', mode = 'TEST', password = config.password2 as string) {
   const signature = createHash('sha256').update([amount, invoice, password, 'Shp_mode=' + mode].join(':')).digest('hex');
   return new URLSearchParams({ OutSum: amount, InvId: invoice, SignatureValue: signature, Shp_mode: mode }).toString();

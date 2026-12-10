@@ -6,7 +6,8 @@ import { nextPaidPeriod } from './periods.ts';
 import { InvalidPaymentResult, type VerifiedPaymentProof } from './robokassa-result.ts';
 
 export async function confirmInvoicePayment(proof: VerifiedPaymentProof) {
-  const match = and(eq(billingInvoices.invId, proof.invId), eq(billingInvoices.mode, proof.mode));
+  const match = and(eq(billingInvoices.invId, proof.invId), eq(billingInvoices.mode, proof.mode),
+    eq(billingInvoices.merchantLogin, proof.merchantLogin));
 
   return getDb().transaction(async tx => {
     const [pointer] = await tx.select({ userId: billingInvoices.userId }).from(billingInvoices).where(match);

@@ -8,7 +8,11 @@ export function isRobokassaHash(value: string | undefined): value is RobokassaHa
   return value !== undefined && Object.hasOwn(digestLengths, value);
 }
 
-type ResultConfig = { mode: BillingMode; hashAlgorithm: RobokassaHash; password2: string };
+export function isMerchantLogin(value: string | undefined): value is string {
+  return value !== undefined && /^[a-z0-9._-]{1,128}$/i.test(value);
+}
+
+type ResultConfig = { mode: BillingMode; merchantLogin: string; hashAlgorithm: RobokassaHash; password2: string };
 
 export class InvalidPaymentResult extends Error {
   constructor() { super('INVALID_PAYMENT_RESULT'); }
@@ -19,12 +23,13 @@ export type VerifiedPaymentProof = Readonly<{
   invId: bigint;
   amountKopeks: bigint;
   mode: BillingMode;
+  merchantLogin: string;
   [proofBrand]: true;
 }>;
 
 export function verifyResult(raw: string, config: ResultConfig): VerifiedPaymentProof {
-  const { mode, hashAlgorithm, password2 } = config;
-  if ((mode !== 'TEST' && mode !== 'LIVE') || !isRobokassaHash(hashAlgorithm) || !password2) {
+  const { mode, merchantLogin, hashAlgorithm, password2 } = config;
+  if ((mode !== 'TEST' && mode !== 'LIVE') || !isMerchantLogin(merchantLogin) || !isRobokassaHash(hashAlgorithm) || !password2) {
     throw new Error('BILLING_CONFIG_UNAVAILABLE');
   }
   if (Buffer.byteLength(raw, 'utf8') > 8192) throw new InvalidPaymentResult();
@@ -56,5 +61,5 @@ export function verifyResult(raw: string, config: ResultConfig): VerifiedPayment
 
   const expected = createHash(hashAlgorithm).update([amount, invoice, password2, 'Shp_mode=' + mode].join(':')).digest();
   if (!timingSafeEqual(expected, Buffer.from(signature, 'hex'))) throw new InvalidPaymentResult();
-  return Object.freeze({ invId, amountKopeks, mode, [proofBrand]: true as const });
+  return Object.freeze({ invId, amountKopeks, mode, merchantLogin, [proofBrand]: true as const });
 }

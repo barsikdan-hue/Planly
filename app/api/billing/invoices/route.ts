@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireApiOwner(request);
     const input = inputSchema.parse(await readBoundedJson(request.body, 1024));
-    return reply(toCheckoutInvoice(await createMonthlyInvoice(user.id, input.operationId, config.mode), config), 200);
+    return reply(toCheckoutInvoice(await createMonthlyInvoice(user.id, input.operationId, config.mode, config.merchantLogin), config), 200);
   } catch (error) {
     if (error instanceof UnauthorizedError) return reply({ error: 'Войди в Lentaro.' }, 401);
     if (error instanceof ForbiddenError) return reply({ error: 'Оплата недоступна для этого аккаунта.' }, 403);

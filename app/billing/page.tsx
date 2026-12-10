@@ -26,7 +26,7 @@ export default async function BillingPage() {
   const owner = access?.mode === 'OWNER_LEGACY';
   const [pending] = config && access?.emailVerified && !owner
     ? await db.select().from(billingInvoices).where(and(eq(billingInvoices.userId, user.id),
-      eq(billingInvoices.mode, config.mode), eq(billingInvoices.status, 'PENDING')))
+      eq(billingInvoices.mode, config.mode), eq(billingInvoices.merchantLogin, config.merchantLogin), eq(billingInvoices.status, 'PENDING')))
       .orderBy(desc(billingInvoices.createdAt), desc(billingInvoices.invId)).limit(1)
     : [];
   const paidThrough = access?.paidThrough && moscowDate.format(new Date(access.paidThrough));

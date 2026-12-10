@@ -169,6 +169,13 @@
       "when": 1796879648737,
       "tag": "0023_m2_publication_billing_hold",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796881287783,
+      "tag": "0024_m2_invoice_merchant",
+      "breakpoints": true
     }
   ]
 }

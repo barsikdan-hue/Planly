@@ -5,7 +5,7 @@ import { POST } from '../app/api/billing/robokassa/result/route.ts';
 test('ResultURL remains disabled by default and rejects malformed POSTs before consulting the ledger', async () => {
   const values = {
     LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'false', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'false',
-    ROBOKASSA_LIVE_PASSWORD2: '', LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_TEST_PASSWORD2: 'synthetic-result-secret',
+    ROBOKASSA_LIVE_PASSWORD2: '', LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_MERCHANT_LOGIN: 'fixture-store', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_TEST_PASSWORD2: 'synthetic-result-secret',
   };
   const previous = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
   const request = (body: string, type = 'application/x-www-form-urlencoded') => new Request(

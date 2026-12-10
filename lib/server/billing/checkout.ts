@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { billingInvoices } from '../../../db/schema.ts';
 import type { BillingMode, InvoiceDto } from '../../contracts/billing.ts';
 import { monthlyTariff } from './invoices.ts';
-import { isRobokassaHash, type RobokassaHash } from './robokassa-result.ts';
+import { isMerchantLogin, isRobokassaHash, type RobokassaHash } from './robokassa-result.ts';
 
 type CheckoutConfig = { mode: BillingMode; merchantLogin: string; hashAlgorithm: RobokassaHash; password1: string };
 
@@ -10,7 +10,7 @@ export function readCheckoutConfig(env: Record<string, string | undefined> = pro
   const mode = env.LENTARO_BILLING_MODE;
   const merchantLogin = env.ROBOKASSA_MERCHANT_LOGIN ?? '';
   const hashAlgorithm = env.ROBOKASSA_HASH_ALGORITHM;
-  if ((mode !== 'TEST' && mode !== 'LIVE') || !/^[a-z0-9._-]{1,128}$/i.test(merchantLogin) ||
+  if ((mode !== 'TEST' && mode !== 'LIVE') || !isMerchantLogin(merchantLogin) ||
       !isRobokassaHash(hashAlgorithm)) return null;
   const password1 = env[mode === 'TEST' ? 'ROBOKASSA_TEST_PASSWORD1' : 'ROBOKASSA_LIVE_PASSWORD1'];
   const password2 = env[mode === 'TEST' ? 'ROBOKASSA_TEST_PASSWORD2' : 'ROBOKASSA_LIVE_PASSWORD2'];
@@ -19,7 +19,7 @@ export function readCheckoutConfig(env: Record<string, string | undefined> = pro
 }
 
 export function toCheckoutInvoice(invoice: typeof billingInvoices.$inferSelect, config: CheckoutConfig): InvoiceDto {
-  if (invoice.mode !== config.mode || invoice.amountKopeks !== monthlyTariff.amountKopeks ||
+  if (invoice.mode !== config.mode || invoice.merchantLogin !== config.merchantLogin || invoice.amountKopeks !== monthlyTariff.amountKopeks ||
       invoice.currency !== monthlyTariff.currency || invoice.tariffVersion !== monthlyTariff.tariffVersion) {
     throw new Error('BILLING_INVOICE_MISMATCH');
   }

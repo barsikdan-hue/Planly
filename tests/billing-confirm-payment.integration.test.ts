@@ -20,15 +20,18 @@ test('concurrent confirmations and redelivery extend the same account exactly on
       SignatureValue: signature, Shp_mode: mode }).toString();
   };
   const proof = (invoice: bigint, amount?: string, mode: 'TEST' | 'LIVE' = 'TEST') =>
-    verifyResult(signedBody(invoice, amount, mode), { mode, hashAlgorithm: 'sha256', password2 });
+    verifyResult(signedBody(invoice, amount, mode), { mode, merchantLogin: 'fixture-store', hashAlgorithm: 'sha256', password2 });
   try {
     await db.insert(users).values({ id: userId, email: userId + '@example.test', displayName: 'Billing check',
       authInitialized: true, accessState: 'BLOCKED' });
     const [first, second] = await db.insert(billingInvoices).values([randomUUID(), randomUUID()].map(operationId => ({
-      userId, operationId, mode: 'TEST' as const, requestHash: 'fixture', ...monthlyTariff,
+      userId, operationId, mode: 'TEST' as const, requestHash: 'fixture', merchantLogin: 'fixture-store', ...monthlyTariff,
     }))).returning();
     await assert.rejects(confirmInvoicePayment(proof(first.invId, '999.99')), InvalidPaymentResult);
     await assert.rejects(confirmInvoicePayment(proof(first.invId, '1000', 'LIVE')), InvalidPaymentResult);
+    await assert.rejects(confirmInvoicePayment(verifyResult(signedBody(first.invId), {
+      mode: 'TEST', merchantLogin: 'replacement-store', hashAlgorithm: 'sha256', password2,
+    })), InvalidPaymentResult);
     assert.equal((await db.select().from(billingEntitlements).where(eq(billingEntitlements.userId, userId))).length, 0);
 
     const receipts = await Promise.all([first, second, first].map(invoice => confirmInvoicePayment(proof(invoice.invId))));
@@ -45,13 +48,13 @@ test('concurrent confirmations and redelivery extend the same account exactly on
 
     const settings = {
       LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true',
-      LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_TEST_PASSWORD2: password2,
+      LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_MERCHANT_LOGIN: 'fixture-store', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_TEST_PASSWORD2: password2,
     };
     const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
     Object.assign(process.env, settings);
     try {
       const [third] = await db.insert(billingInvoices)
-        .values({ userId, operationId: randomUUID(), mode: 'TEST', requestHash: 'fixture', ...monthlyTariff }).returning();
+        .values({ userId, operationId: randomUUID(), mode: 'TEST', requestHash: 'fixture', merchantLogin: 'fixture-store', ...monthlyTariff }).returning();
       const request = () => new Request('https://lentaro.example.test/api/billing/robokassa/result', {
         method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: signedBody(third.invId),
       });

@@ -529,6 +529,7 @@ export const billingInvoices = pgTable('billing_invoices', {
   invId: bigint('inv_id', { mode: 'bigint' }).notNull().generatedAlwaysAsIdentity(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
   mode: billingModeEnum('mode').notNull(),
+  merchantLogin: text('merchant_login'),
   operationId: uuid('operation_id').notNull(),
   requestHash: text('request_hash').notNull(),
   amountKopeks: integer('amount_kopeks').notNull(),

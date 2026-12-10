@@ -7,6 +7,7 @@ import type { BillingMode } from '../../contracts/billing.ts';
 import { readAccountVerification } from '../auth/account-verification.ts';
 import { ForbiddenError } from '../auth/access.ts';
 import { getOwnerEmail } from '../env.ts';
+import { isMerchantLogin } from './robokassa-result.ts';
 
 export const monthlyTariff = { amountKopeks: 100000, currency: 'RUB', tariffVersion: 1 } as const;
 
@@ -14,10 +15,10 @@ export class BillingOperationConflict extends Error {
   constructor() { super('BILLING_OPERATION_CONFLICT'); }
 }
 
-export async function createMonthlyInvoice(userId: string, operationId: string, mode: BillingMode) {
+export async function createMonthlyInvoice(userId: string, operationId: string, mode: BillingMode, merchantLogin: string) {
   const operation = z.string().uuid().parse(operationId).toLowerCase();
-  if (mode !== 'TEST' && mode !== 'LIVE') throw new Error('BILLING_CONFIG_UNAVAILABLE');
-  const requestHash = createHash('sha256').update(JSON.stringify([mode, monthlyTariff])).digest('hex');
+  if ((mode !== 'TEST' && mode !== 'LIVE') || !isMerchantLogin(merchantLogin)) throw new Error('BILLING_CONFIG_UNAVAILABLE');
+  const requestHash = createHash('sha256').update(JSON.stringify([mode, merchantLogin, monthlyTariff])).digest('hex');
 
   return getDb().transaction(async tx => {
     const [user] = await tx.select({
@@ -34,7 +35,7 @@ export async function createMonthlyInvoice(userId: string, operationId: string, 
       return existing;
     }
     const [invoice] = await tx.insert(billingInvoices)
-      .values({ userId, operationId: operation, mode, requestHash, ...monthlyTariff }).returning();
+      .values({ userId, operationId: operation, mode, merchantLogin, requestHash, ...monthlyTariff }).returning();
     return invoice;
   });
 }

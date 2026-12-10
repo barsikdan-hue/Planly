@@ -17,21 +17,23 @@ test('invoice creation serializes retries and requires a verified active custome
   try {
     await db.insert(users).values({ id: userId, email: userId + '@example.test', displayName: 'Invoice',
       authInitialized: true, accessState: 'ACTIVE' });
-    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST'), ForbiddenError);
+    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store'), ForbiddenError);
     await db.insert(accountEmailVerifications).values({ userId, verifiedAt: new Date() });
     const [first, retry] = await Promise.all([
-      createMonthlyInvoice(userId, operation, 'TEST'),
-      createMonthlyInvoice(userId, operation.toUpperCase(), 'TEST'),
+      createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store'),
+      createMonthlyInvoice(userId, operation.toUpperCase(), 'TEST', 'fixture-store'),
     ]);
     assert.equal(first.id, retry.id);
     assert.equal(first.amountKopeks, 100000);
     assert.equal(first.status, 'PENDING');
-    const live = await createMonthlyInvoice(userId, operation, 'LIVE');
+    assert.equal(first.merchantLogin, 'fixture-store');
+    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'replacement-store'), BillingOperationConflict);
+    const live = await createMonthlyInvoice(userId, operation, 'LIVE', 'fixture-store');
     assert.notEqual(live.invId, first.invId);
     await db.update(billingInvoices).set({ requestHash: 'mismatched' }).where(eq(billingInvoices.id, first.id));
-    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST'), BillingOperationConflict);
+    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store'), BillingOperationConflict);
     await db.update(users).set({ accessState: 'BLOCKED' }).where(eq(users.id, userId));
-    await assert.rejects(createMonthlyInvoice(userId, randomUUID(), 'TEST'), ForbiddenError);
+    await assert.rejects(createMonthlyInvoice(userId, randomUUID(), 'TEST', 'fixture-store'), ForbiddenError);
     assert.equal((await db.select().from(billingInvoices).where(eq(billingInvoices.userId, userId))).length, 2);
     await db.insert(users).values({ id: adminId, email: adminId + '@example.test', displayName: 'Billing admin',
       role: 'ADMIN', authInitialized: true, accessState: 'ACTIVE' });
