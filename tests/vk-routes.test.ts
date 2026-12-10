@@ -9,6 +9,12 @@ test('VK disconnect origin validation remains available with missing or corrupt 
   try {
     assert.doesNotThrow(() => requireVkSameOrigin(new Request('https://planly.test/api/social-accounts/vk/disconnect', { headers: { origin: 'https://planly.test' } })));
     assert.throws(() => requireVkSameOrigin(new Request('https://planly.test/api/social-accounts/vk/disconnect', { headers: { origin: 'https://other.test' } })));
+    process.env.VK_REDIRECT_URI = 'https://planly.test/api/social-accounts/vk/callback';
+    const proxyUrl = 'http://127.0.0.1:3000/api/social-accounts/vk/disconnect';
+    assert.doesNotThrow(() => requireVkSameOrigin(new Request(proxyUrl, { headers: { origin: 'https://planly.test' } })));
+    assert.throws(() => requireVkSameOrigin(new Request(proxyUrl, {
+      headers: { origin: 'https://other.test', 'x-forwarded-host': 'other.test' },
+    })));
   } finally {
     if (previous === undefined) delete process.env.VK_REDIRECT_URI; else process.env.VK_REDIRECT_URI = previous;
   }
