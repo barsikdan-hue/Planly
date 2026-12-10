@@ -2,17 +2,20 @@ import { and, eq } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
 import { socialAccounts, users, vkCredentials } from '../../../db/schema.ts';
 import { hasManualAccess } from '../../manual-access.ts';
-import { requireOwnerProviderAccess } from '../auth/access.ts';
+import { ForbiddenError } from '../auth/access.ts';
+import { getOwnerEmail } from '../env.ts';
 import type { PublishInput } from '../connectors/types.ts';
 
 export function vkAgentConnectionsEnabled(): boolean {
   return process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED === 'true';
 }
 
+export function canManageVkConnections(identity: { email: string }): boolean {
+  return vkAgentConnectionsEnabled() || identity.email === getOwnerEmail();
+}
+
 export function requireVkConnectionAccess(identity: { email: string }): void {
-  if (!vkAgentConnectionsEnabled()) {
-    requireOwnerProviderAccess(identity);
-  }
+  if (!canManageVkConnections(identity)) throw new ForbiddenError();
 }
 
 export async function beginVkAgentHandoff<T>(userId: string, input: PublishInput, start: () => Promise<T>) {

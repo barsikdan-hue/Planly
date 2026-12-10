@@ -128,16 +128,18 @@ export type SocialAccountDto = {
   enabled: boolean;
   connectionStatus: SocialConnectionStatus;
   connection?: SocialConnectionMetadata;
+  vkConnectionUnavailable?: true;
 };
 
 export function isSocialAccountConnected(account: SocialAccountDto): boolean {
+  if (account.vkConnectionUnavailable) return false;
   return account.connection
     ? account.connection.state === 'enabled' || account.connection.state === 'verified-disabled'
     : account.connectionStatus === 'CONNECTED';
 }
 
 export function isSocialAccountUsable(account: SocialAccountDto): boolean {
-  return account.enabled && account.connectionStatus === 'CONNECTED' &&
+  return !account.vkConnectionUnavailable && account.enabled && account.connectionStatus === 'CONNECTED' &&
     (!account.connection || account.connection.state === 'enabled');
 }
 

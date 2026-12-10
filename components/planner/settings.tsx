@@ -34,6 +34,10 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
             const isConnected = account.connectionStatus === 'CONNECTED';
             const busy = connection ? !!accountBusy[account.id] : !!connecting[account.id];
             const value = destination[account.id] ?? (n === 'vk' ? account.providerAccountId?.replace(/^-/, '') ?? '' : '');
+            if (n === 'vk' && account.vkConnectionUnavailable) return <Card key={account.id} className="account-card">
+                <SocialIcon network={n}/><AccountHeading>VK</AccountHeading>
+                <p className="mini-note">Подключение VK пока недоступно для твоего аккаунта.</p>
+            </Card>;
             return <Card key={account.id} className="account-card">
                 <div className="row-between"><SocialIcon network={n}/><span className={`pill ${connection ? connection.state==='enabled'?'success':'neutral' : isConnected ? 'success' : 'neutral'}`}>{connection ? {unverified:'Не подтверждено',pending:'Ожидает подтверждения','verified-disabled':'Подтверждено · выключено',enabled:'Включено',stale:'Нужна повторная проверка'}[connection.state] : isConnected ? 'Подключено' : 'Не подключено'}</span></div>
                 <AccountHeading>{networkNames[n]}</AccountHeading>
