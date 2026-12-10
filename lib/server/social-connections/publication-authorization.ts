@@ -23,6 +23,11 @@ async function currentBinding(tx:ConnectionTransaction,user:typeof users.$inferS
   return {userId:user.id,accountId,provider:account.provider,sessionVersion:user.sessionVersion,generation:account.connectionGeneration,revision:binding.revision,destinationId:binding.destinationId,humanId:binding.humanId,botId:binding.botId,configRevision:binding.configRevision};
 }
 export async function capturePublicationBinding(tx:ConnectionTransaction,userId:string,accountId:string,provider:string):Promise<Partial<Pointer>> {
+  if(provider==='VK') {
+    const [account]=await tx.select().from(socialAccounts).where(and(eq(socialAccounts.id,accountId),eq(socialAccounts.userId,userId),eq(socialAccounts.provider,'VK'))).for('update');
+    if(!account?.enabled || account.connectionStatus!=='CONNECTED' || !account.providerAccountId || !/^-[1-9]\d*$/.test(account.providerAccountId))throw new ForbiddenError();
+    return {socialBindingRevision:account.bindingRevision,socialBindingDestinationId:account.providerAccountId};
+  }
   if(provider!=='TELEGRAM' && provider!=='MAX')return {};
   const [user]=await tx.select().from(users).where(eq(users.id,userId));
   // Migration-default internal callers retain nullable history. Actual registered

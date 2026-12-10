@@ -159,6 +159,23 @@ for (const mode of ['success', 'auth', 'ambiguous'] as const) {
   });
 }
 
+for (const replacement of [{providerAccountId: '-987', bindingRevision: 1}, {bindingRevision: 1}]) {
+  test(`VK scheduled post rejects a replacement binding (${JSON.stringify(replacement)})`, async () => {
+    await seedConnected();
+    const post = await createPost(owner, scheduledInput(['vk']), {mirrorQueue});
+    const [row] = await publicationRows(post.id);
+    assert.equal(row.socialBindingDestinationId, '-123');
+    assert.equal(row.socialBindingRevision, 0);
+    await getDb().update(socialAccounts).set(replacement).where(eq(socialAccounts.id, 'vk-product-VK'));
+    const result = await processPublication(row.id, () => assert.fail('connector must not be resolved'));
+    assert.equal(result.status, 'REQUIRES_RECONNECT');
+    const [stored] = await publicationRows(post.id);
+    assert.equal(stored.providerErrorCode, 'VK_BINDING_CHANGED');
+    const [current] = await getDb().select().from(socialAccounts).where(eq(socialAccounts.id, 'vk-product-VK'));
+    assert.equal(current.connectionStatus, 'CONNECTED');
+  });
+}
+
 for (const disabled of [{ enabled: false }, { connectionStatus: 'DISCONNECTED' as const }]) {
   test('VK queued delivery rechecks disconnected/disabled account before credential lookup or provider transport', async () => {
     await seedConnected();

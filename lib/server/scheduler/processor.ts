@@ -219,6 +219,18 @@ export async function processPublication(
   try {
     const scopedMedia = await readScopedMedia(row);
     if (scopedMedia === null) return await markScopeFailure(publicationId, claimed.attemptCount);
+    if (row.publication.provider === 'VK') {
+      const {socialBindingRevision: revision, socialBindingDestinationId: destinationId} = row.publication;
+      if (revision === null || !destinationId || revision !== row.account.bindingRevision || destinationId !== row.account.providerAccountId) {
+        await getDb().update(publications).set({
+          status: 'REQUIRES_RECONNECT', normalizedErrorType: 'AUTH', providerErrorCode: 'VK_BINDING_CHANGED',
+          providerErrorMessage: 'Confirm the VK destination again before publishing.', nextRetryAt: null, updatedAt: new Date(),
+        }).where(and(eq(publications.id, publicationId), eq(publications.status, 'PUBLISHING'), eq(publications.attemptCount, claimed.attemptCount)));
+        return {status: 'REQUIRES_RECONNECT', errorType: 'AUTH'};
+      }
+      input.destinationId = destinationId;
+      input.bindingRevision = revision;
+    }
     if (row.publication.provider === 'VK' && (!row.account.enabled || row.account.connectionStatus !== 'CONNECTED')) {
       return markFailure(publicationId, 'AUTH', 'VK_DISCONNECTED', 'Reconnect and enable the VK community before publishing.', undefined, observed, ownerObserved);
     }
