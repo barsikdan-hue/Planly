@@ -13,6 +13,8 @@ const publicOrigin = 'https://planly.example.test';
 // Catch using Next's internal listen URL or untrusted forwarding headers as CSRF authority.
 for (const [label, origin, host, redirectUri, status] of [
   ['public origin behind HTTPS proxy', publicOrigin, 'planly.example.test', `${publicOrigin}/api/social-accounts/vk/callback`, 200],
+  ['agent with pilot disabled', publicOrigin, 'planly.example.test', `${publicOrigin}/api/social-accounts/vk/callback`, 403],
+  ['agent with pilot enabled', publicOrigin, 'planly.example.test', `${publicOrigin}/api/social-accounts/vk/callback`, 200],
   ['foreign origin', 'https://other.example.test', 'planly.example.test', `${publicOrigin}/api/social-accounts/vk/callback`, 401],
   ['spoofed host and forwarded host', 'https://other.example.test', 'other.example.test', `${publicOrigin}/api/social-accounts/vk/callback`, 401],
   ['wrong scheme', 'http://planly.example.test', 'planly.example.test', `${publicOrigin}/api/social-accounts/vk/callback`, 401],
@@ -23,15 +25,18 @@ for (const [label, origin, host, redirectUri, status] of [
   test(`VK start ${label}: real Next adapter and owner route return ${status}`, async () => {
     const globals = globalThis as typeof globalThis & { __planlyDb?: unknown; __planlyPool?: unknown };
     const savedDb = globals.__planlyDb; const savedPool = globals.__planlyPool;
+    const agent = label.startsWith('agent ');
     const env = {
       OWNER_EMAIL: 'origin@example.test', OWNER_PASSWORD_HASH: 'scrypt$1$synthetic', SESSION_SECRET: randomBytes(32).toString('hex'),
       VK_CLIENT_ID: '54809575', VK_SERVICE_TOKEN: randomBytes(32).toString('hex'), VK_REDIRECT_URI: redirectUri,
       VK_CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('base64'), VK_CREDENTIAL_KEY_VERSION: '1',
+      LENTARO_VK_AGENT_CONNECTIONS_ENABLED: label === 'agent with pilot enabled' ? 'true' : 'false',
     };
     const savedEnv = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
     Object.assign(process.env, env); resetServerEnvForTests();
     // Only PostgreSQL/session transport is replaced; owner, config, adapter, guard and intent encryption are real.
-    const ownerRows = [{ id: 'origin-owner', email: 'origin@example.test', displayName: 'Origin', role: 'ADMIN', accessExpiresAt: null }];
+    const role = agent ? 'USER' : 'ADMIN';
+    const ownerRows = [{ id: 'origin-owner', email: agent ? 'agent@example.test' : 'origin@example.test', displayName: 'Origin', role, accessExpiresAt: null }];
     // Like Drizzle, this fixture must be awaitable both with and without LIMIT:
     // mutation admission now also reads the current manual-access policy.
     const chain = { from() { return this; }, innerJoin() { return this; }, where() { return this; }, async limit() { return ownerRows; }, then(resolve: (rows: typeof ownerRows) => unknown) { return Promise.resolve(ownerRows).then(resolve); } };
@@ -41,7 +46,7 @@ for (const [label, origin, host, redirectUri, status] of [
     const client = { release() {}, async query(sql: string, values: unknown[] = []) {
       if (sql.startsWith('SELECT role,access_state,auth_initialized,access_expires_at,session_version')) {
         assert.deepEqual(values, ['origin-owner']);
-        return { rows: [{ role: 'ADMIN', access_state: 'ACTIVE', auth_initialized: true, access_expires_at: null, session_version: 0 }] };
+        return { rows: [{ role, access_state: 'ACTIVE', auth_initialized: true, access_expires_at: null, session_version: 0 }] };
       }
       if (sql.startsWith('SELECT id,user_id')) {
         assert.deepEqual(values, ['origin-account']);
@@ -78,7 +83,7 @@ for (const [label, origin, host, redirectUri, status] of [
         assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
         assert.equal(intentWrites, 1);
       } else {
-        assert.deepEqual(body, status === 401 ? { error: 'Unauthorized' } : { error: 'VK setup is required.', code: 'CONFIG' });
+        assert.deepEqual(body, status === 401 ? { error: 'Unauthorized' } : status === 403 ? { error: 'Forbidden' } : { error: 'VK setup is required.', code: 'CONFIG' });
         assert.equal(intentWrites, 0); assert.equal(connections, 0);
       }
       assert.equal(providerCalls, 0);
