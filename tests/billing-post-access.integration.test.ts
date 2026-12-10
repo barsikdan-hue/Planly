@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
 import { accountEmailVerifications, billingEntitlements, billingInvoices, billingPayments, billingPeriods,
   posts, publications, socialAccounts, socialBindings, users } from '../db/schema.ts';
@@ -88,6 +88,33 @@ test('post creation and edits require paid access, while cancellation remains av
     assert.equal(revisions.length, 2);
     assert.equal(revisions.find(row => row.id === gap)?.status, 'CANCELLED');
     assert.equal(revisions.find(row => row.id !== gap)?.status, 'SCHEDULED');
+
+    const expiresDuringClaim = await scheduled(renewedAt.getTime());
+    assert.match(expiresDuringClaim, /^[0-9a-f-]{36}$/);
+    // Expire only this fixture's entitlement in the claim transaction, between
+    // the initial admission check and the final provider handoff.
+    const fixtureName = 'billing_expire_' + randomUUID().replaceAll('-', '');
+    const identifier = sql.identifier(fixtureName);
+    await db.execute(sql`CREATE FUNCTION ${identifier}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        UPDATE billing_entitlements SET paid_through = clock_timestamp()
+          WHERE user_id = NEW.user_id AND mode = 'TEST';
+        RETURN NEW;
+      END
+    $$`);
+    try {
+      await db.execute(sql`CREATE TRIGGER ${identifier} AFTER UPDATE OF status ON publications
+        FOR EACH ROW WHEN (NEW.id = ${sql.raw("'" + expiresDuringClaim + "'")} AND NEW.status = 'PUBLISHING')
+        EXECUTE FUNCTION ${identifier}()`);
+      assert.deepEqual(await processPublication(expiresDuringClaim, resolveMock), { status: 'BILLING_HOLD', skipped: true });
+      assert.equal(deliveries, 1);
+      const [afterClaim] = await db.select().from(publications).where(eq(publications.id, expiresDuringClaim));
+      assert.equal(afterClaim.attemptCount, 1);
+      assert.equal(afterClaim.normalizedErrorType, null);
+    } finally {
+      await db.execute(sql`DROP TRIGGER IF EXISTS ${identifier} ON publications`);
+      await db.execute(sql`DROP FUNCTION ${identifier}()`);
+    }
 
     await db.update(billingEntitlements).set({ paidThrough: new Date(0) }).where(eq(billingEntitlements.userId, userId));
     const [publication] = await db.select().from(publications).where(eq(publications.postId, post.id));
