@@ -7,14 +7,17 @@ export function collectionDeadline(delay:number,parent?:AbortSignal) {
   if(parent?.aborted)cancel();else parent?.addEventListener('abort',cancel,{once:true});
   return {signal:controller.signal,cancel,dispose(){clearTimeout(timer);parent?.removeEventListener('abort',cancel);}};
 }
-export async function readBoundedJson(body:ReadableStream<Uint8Array>|null,limit:number):Promise<unknown> {
-  if(!body)throw new SyntaxError('Missing JSON');
+export async function readBoundedText(body:ReadableStream<Uint8Array>|null,limit:number):Promise<string> {
+  if(!body)throw new SyntaxError('Missing request body');
   const reader=body.getReader();const chunks:Uint8Array[]=[];let length=0;
   try {
     for(;;){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>limit)throw new PayloadLimitError();chunks.push(value);}
     const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
-    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+    return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
   } finally { await reader.cancel().catch(()=>{});reader.releaseLock(); }
+}
+export async function readBoundedJson(body:ReadableStream<Uint8Array>|null,limit:number):Promise<unknown> {
+  return JSON.parse(await readBoundedText(body,limit));
 }
 export function abortable<T>(work:Promise<T>,signal:AbortSignal):Promise<T> {
   return new Promise((resolve,reject)=>{

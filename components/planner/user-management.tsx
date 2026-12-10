@@ -4,7 +4,7 @@ import {useEffect, useRef, useState} from 'react';
 import Link from 'next/link.js';
 import { ManagedUserLifecycle } from './managed-user-lifecycle';
 
-type Colleague = {id:string; email:string; displayName:string; accessState:'ACTIVE'|'BLOCKED'; accessExpiresAt?:string|null; createdAt:string};
+type Colleague = {id:string; email:string; displayName:string; accessState:'ACTIVE'|'BLOCKED'; accessExpiresAt?:string|null; createdAt:string; billing?: { mode: 'TEST'|'LIVE'; emailVerified: boolean; paidThrough: string|null; pending: number; confirmed: number }};
 type Selection = {user:Colleague; action:'block'|'restore'};
 
 export function UsersEntry() {
@@ -19,6 +19,7 @@ export function UsersEntry() {
 }
 
 export function UserManagement() {
+  const billingDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Moscow' });
   const [colleagues,setColleagues]=useState<Colleague[]>([]);
   const [loading,setLoading]=useState(true);
   const [selection,setSelection]=useState<Selection|null>(null);
@@ -79,7 +80,12 @@ export function UserManagement() {
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {colleagues.length>0&&<table role="table" className="users-list"><caption className="users-visually-hidden">Доступ зарегистрированных коллег</caption><thead><tr><th scope="col">Коллега</th><th scope="col">Статус</th><th scope="col">Дата регистрации</th><th scope="col">Действие</th></tr></thead><tbody>{colleagues.map(user=><tr role="row" key={user.id}>
       <td><strong>{user.email}</strong><span><Link href={`/admin/users/${encodeURIComponent(user.id)}`}>{user.displayName}</Link></span></td>
-      <td><span className={user.accessState==='ACTIVE'?'user-active':'user-blocked'}>{user.accessState==='ACTIVE'?'Активен':'Заблокирован'}</span></td>
+      <td><span className={user.accessState==='ACTIVE'?'user-active':'user-blocked'}>{user.accessState==='ACTIVE'?'Активен':'Заблокирован'}</span>{user.billing && <div className="user-billing">
+        <span>{user.billing.mode === 'TEST' ? 'Подписка · тест' : 'Подписка'}</span>
+        {!user.billing.emailVerified && <span>Почта не подтверждена</span>}
+        {user.billing.paidThrough ? <span>Оплаченный период до {billingDate.format(new Date(user.billing.paidThrough))} МСК</span> : <span>Оплаченных периодов нет</span>}
+        <span>Подтверждено: {user.billing.confirmed} · Ожидают оплаты: {user.billing.pending}</span>
+      </div>}</td>
       <td><time dateTime={user.createdAt}>{new Date(user.createdAt).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'})}</time></td>
       <td><button type="button" disabled={busy} onClick={()=>choose(user)}>{user.accessState==='ACTIVE'?'Заблокировать':'Восстановить доступ'}</button><ManagedUserLifecycle user={user} onChanged={updated=>setColleagues(current=>current.map(row=>row.id===updated.id?{...row,...updated}:row))} onDeleted={()=>{setColleagues(current=>current.filter(row=>row.id!==user.id));setNotice('Аккаунт удалён. Фоновая очистка файлов и очереди ещё не подтверждена.');}} /></td>
     </tr>)}</tbody></table>}

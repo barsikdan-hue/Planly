@@ -62,7 +62,7 @@ export async function runDuePublications(options: RunDuePublicationsOptions = {}
   const result = emptyResult();
   result.scanned = rows.length;
   for (const row of rows) {
-    const publication = await processPublication(row.id, options.resolveConnector);
+    const publication = await processPublication(row.id, options.resolveConnector, now);
     result.processed += 1;
     if (publication.errorType === 'TEMPORARY') {
       const retry = await prepareTemporaryPublicationRetry(row.id, attemptLimit, retryDelays, publication.retryAfterMs, now);

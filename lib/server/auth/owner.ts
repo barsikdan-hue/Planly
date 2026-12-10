@@ -92,6 +92,7 @@ export async function requireApiOwner(request: Request): Promise<Owner> {
   const path = new URL(request.url).pathname;
   // Post PATCH checks exact cancellation-only content under the user/Post locks.
   const safeCancellation = path.endsWith('/cancel-approval') || path === '/api/auth/logout' || request.method === 'PATCH' && /^\/api\/posts\/[^/]+$/.test(path);
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !safeCancellation && !await hasCurrentManualAccess(owner.id)) throw new ManualAccessExpiredError();
+  const billingRenewal = request.method === 'POST' && path === '/api/billing/invoices';
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !safeCancellation && !billingRenewal && !await hasCurrentManualAccess(owner.id)) throw new ManualAccessExpiredError();
   return owner;
 }

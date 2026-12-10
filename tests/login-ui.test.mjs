@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const loginPage = await readFile(new URL('../app/login/page.tsx', import.meta.url), 'utf8');
+const loginPage = await readFile(new URL('../app/login/login-form.tsx', import.meta.url), 'utf8');
 const loginCss = await readFile(new URL('../app/login/login.css', import.meta.url), 'utf8');
 
 test('owner login imports scoped styles', () => {

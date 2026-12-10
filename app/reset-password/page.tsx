@@ -33,7 +33,7 @@ export default function PasswordResetPage() {
   }
   return <main className="login-shell"><section className="login-card"><h1>Новый пароль</h1>
     {done ? <p role="status">Пароль изменён. Старые сессии отозваны. <Link href="/login">Войти</Link></p> : <form onSubmit={event => { void submit(event); }}>
-      {!token && <p role="alert">Откройте одноразовую ссылку, полученную от администратора.</p>}
+      {!token && <p role="alert">Откройте одноразовую ссылку для сброса пароля.</p>}
       <label>Новый пароль<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={password} disabled={busy} onChange={event => setPassword(event.target.value)} /></label>
       <label>Повторите пароль<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmation} disabled={busy} onChange={event => setConfirmation(event.target.value)} /></label>
       {confirmation && confirmation !== password && <p>Пароли должны совпадать.</p>}{error && <p role="alert">{error}</p>}

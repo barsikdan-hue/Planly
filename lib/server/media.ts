@@ -7,6 +7,7 @@ import { validateMediaUpload, type ValidatedMedia } from './media-validation.ts'
 import { getObjectStorage, type ObjectStorage } from './storage.ts';
 
 import { requireManualWrite } from './auth/manual-access.ts';
+import { requireBillingWrite } from './billing/access.ts';
 export type MediaWithPreview = MediaAssetDto & { previewUrl: string };
 
 function toDto(row: typeof mediaAssets.$inferSelect): MediaAssetDto {
@@ -71,6 +72,7 @@ export async function createMediaAsset(
   const key = newStorageKey(userId, media.extension);
   await getDb().transaction(async tx => {
     await requireManualWrite(tx, userId);
+    await requireBillingWrite(tx, userId);
     await tx.insert(mediaUploadIntents).values({ id, userId, storageKey: key });
   });
   // A thrown/unknown PUT leaves its intent held. Never blindly retry or clear it.
@@ -78,6 +80,7 @@ export async function createMediaAsset(
   try {
     const row = await getDb().transaction(async tx => {
       await requireManualWrite(tx, userId);
+      await requireBillingWrite(tx, userId);
       const [saved] = await tx.insert(mediaAssets).values({
       id,
       userId,

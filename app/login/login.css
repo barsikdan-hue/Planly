@@ -52,6 +52,9 @@
   gap: 9px;
 }
 
+.account-links { display: flex; flex-wrap: wrap; gap: 12px 16px; margin-top: 20px; font-size: 14px; }
+.account-links a { color: #234cbf; text-decoration: underline; text-underline-offset: 3px; }
+
 .login-card label {
   margin-top: 5px;
   color: #59657a;
@@ -151,3 +154,7 @@
     border-radius: 14px;
   }
 }
+
+.billing-history { list-style: none; margin: 0; padding: 0; }
+.billing-history li { display: grid; gap: 4px; padding: 12px 0; border-top: 1px solid #e4eaf3; }
+.billing-history span { font-size: 0.875rem; }

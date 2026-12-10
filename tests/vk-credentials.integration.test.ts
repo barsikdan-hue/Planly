@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool } from 'pg';
+import { beginVkAgentHandoff } from '../lib/server/vk/agent-access.ts';
 
 type Envelope = { ciphertext: string; iv: string; tag: string; keyVersion: string };
 type Tokens = { accessToken: string; refreshToken: string; deviceId: string; scopes: string[] };
 type VkApi = {
-  getVkAccessToken: (id: string) => Promise<string>;
+  getVkAccessToken: (id: string, expectedDestinationId?: string) => Promise<string>;
   startVkOAuth: (userId: string, accountId: string, communityId: string) => Promise<{ authorizationUrl: string }>;
   completeVkOAuth: (userId: string, input: { state: string; code: string; deviceId: string }, validator: (token: string, communityId: string) => Promise<{ destinationId: string; displayName: string }>) => Promise<void>;
   disconnectVkAccount: (userId: string, accountId: string) => Promise<void>;
@@ -38,6 +39,7 @@ async function fixture(body: (api: VkApi, pool: Pool, key: { encryptionKey: stri
   try {
     await pool.query('DELETE FROM users WHERE id = ANY($1::text[])', [[ownerId, otherOwner]]);
     await pool.query('INSERT INTO users(id,email,display_name) VALUES ($1,$2,$3),($4,$5,$6)', [ownerId, 'vk-credentials@example.test', 'VK owner', otherOwner, 'vk-other@example.test', 'Other owner']);
+    await pool.query("UPDATE users SET auth_initialized=true, access_state='ACTIVE' WHERE id = ANY($1::text[])", [[ownerId, otherOwner]]);
     await pool.query("INSERT INTO social_accounts(id,user_id,provider,provider_account_id,display_name,enabled,connection_status) VALUES ($1,$2,'VK','-12345','VK',true,'CONNECTED'),('vk-other-account',$3,'VK','-98765','VK other',true,'CONNECTED'),('vk-telegram',$2,'TELEGRAM','-100123','Telegram',true,'CONNECTED')", [accountId, ownerId, otherOwner]);
     await body(api, pool, { encryptionKey: env.VK_CREDENTIAL_ENCRYPTION_KEY, keyVersion: '1' });
   } finally {
@@ -61,9 +63,36 @@ test('native credential storage contains only authenticated envelopes and fresh 
   const tokens = await seed(api, pool, key, true); let calls = 0;
   globalThis.fetch = async () => { calls++; throw new Error('unexpected synthetic transport'); };
   const returned = await api.getVkAccessToken(accountId); assert.ok(returned === tokens.accessToken, 'fresh credential was not returned'); assert.equal(calls, 0);
+  assert.ok(await api.getVkAccessToken(accountId, '-12345') === tokens.accessToken);
+  await authFailure(() => api.getVkAccessToken(accountId, '-98765'));
+  assert.equal(calls, 0);
   const rows = await pool.query('SELECT * FROM vk_credentials WHERE account_id=$1', [accountId]);
   const stored = JSON.stringify(rows.rows);
   for (const value of [tokens.accessToken, tokens.refreshToken, tokens.deviceId]) assert.equal(stored.includes(value), false);
+}));
+
+test('agent VK handoff requires current access, owned credentials and the saved binding', async () => fixture(async (api, pool, key) => {
+  const flag = 'LENTARO_VK_AGENT_CONNECTIONS_ENABLED';
+  const previous = process.env[flag];
+  const input = { publicationId: 'fixture-publication', provider: 'VK' as const, socialAccountId: accountId,
+    destinationId: '-12345', bindingRevision: 0, text: 'Fixture post' };
+  let starts = 0;
+  const start = async () => ++starts;
+  try {
+    process.env[flag] = 'false';
+    await seed(api, pool, key, true);
+    assert.equal(await beginVkAgentHandoff(ownerId, input, start), null);
+    process.env[flag] = 'true';
+    assert.equal(await beginVkAgentHandoff(otherOwner, input, start), null);
+    assert.equal(await beginVkAgentHandoff(ownerId, { ...input, bindingRevision: 1 }, start), null);
+    const admitted = await beginVkAgentHandoff(ownerId, input, start);
+    assert.deepEqual(await admitted?.outcome, { ok: true, value: 1 });
+    await pool.query("UPDATE users SET access_state='BLOCKED' WHERE id=$1", [ownerId]);
+    assert.equal(await beginVkAgentHandoff(ownerId, input, start), null);
+    assert.equal(starts, 1);
+  } finally {
+    if (previous === undefined) delete process.env[flag]; else process.env[flag] = previous;
+  }
 }));
 
 test('native concurrent refresh commits UNCERTAIN before external call and serializes one replacement pair', async t => fixture(async (api, pool, key) => {
@@ -170,6 +199,18 @@ test('community authority failure never stores OAuth credentials', async () => f
   globalThis.fetch = async () => Response.json(freshGrant());
   await assert.rejects(() => api.completeVkOAuth(ownerId, { state, code: synthetic(), deviceId: synthetic() }, async () => { throw new Error(synthetic()); }));
   const credentials = await pool.query('SELECT account_id FROM vk_credentials WHERE account_id=$1', [accountId]); assert.equal(credentials.rows.length, 0);
+}));
+
+test('OAuth credentials cannot be saved after the administrator blocks the workspace during provider validation', async () => fixture(async (api, pool) => {
+  const started = await api.startVkOAuth(ownerId, accountId, '12345');
+  const state = new URL(started.authorizationUrl).searchParams.get('state')!;
+  globalThis.fetch = async () => Response.json(freshGrant());
+  await authFailure(() => api.completeVkOAuth(ownerId, { state, code: synthetic(), deviceId: synthetic() }, async () => {
+    await pool.query("UPDATE users SET access_state='BLOCKED', session_version=session_version+1 WHERE id=$1", [ownerId]);
+    return validator();
+  }));
+  assert.equal((await pool.query('SELECT account_id FROM vk_credentials WHERE account_id=$1', [accountId])).rowCount, 0);
+  assert.equal((await pool.query('SELECT binding_revision FROM social_accounts WHERE id=$1', [accountId])).rows[0].binding_revision, 0);
 }));
 
 test('disconnect removes owned VK credentials and intents and preserves other owners and Telegram', async () => fixture(async (api, pool, key) => {

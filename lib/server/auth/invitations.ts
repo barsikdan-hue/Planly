@@ -8,6 +8,9 @@ import { withAdmin } from './admin.ts';
 import { hashOwnerPassword } from './password.ts';
 import { createSessionInTransaction } from './session.ts';
 import { z } from 'zod';
+import { lockAccountEmail } from './account-email-lock.ts';
+import { queueAccountAction } from './account-actions.ts';
+import { readAccountMailConfig, readM2Features } from './account-config.ts';
 
 type Transaction = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 const INVITE_TTL = 24 * 60 * 60 * 1000;
@@ -18,10 +21,9 @@ export const invitationInspectSchema = z.object({token:z.string().regex(/^[A-Za-
 export const invitationAcceptSchema = invitationInspectSchema.extend({password:z.string().min(12).max(128)}).strict();
 export class InvitationError extends Error {
   readonly status: number;
-  constructor(status:number) { super(status===409?'Этот email уже используется или приглашён.':'Приглашение недействительно.'); this.status=status; }
+  constructor(status:number) { super(status===503?'Регистрация временно недоступна.':status===409?'Этот email уже используется или приглашён.':'Приглашение недействительно.'); this.status=status; }
 }
 function tokenHash(token:string) { return createHash('sha256').update(token).digest('hex'); }
-async function emailLock(tx:Transaction,email:string) { await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${email}, 1))`); }
 async function existingEmail(tx:Transaction,email:string) {
   return (await tx.select({id:users.id}).from(users).where(sql`lower(${users.email}) = ${email}`).limit(1)).length>0;
 }
@@ -29,7 +31,7 @@ export async function createInvitation(request:Request) {
   return withAdmin(request,async(tx,userId)=>{
     const body:unknown=await request.json();
     rejectIdentityPayload(body);const {email}=invitationCreateSchema.parse(body);
-    await emailLock(tx,email);
+    await lockAccountEmail(tx,email);
     if(email===getOwnerEmail() || await existingEmail(tx,email))throw new InvitationError(409);
     const now=new Date();
     await tx.update(userInvitations).set({status:'EXPIRED'}).where(and(eq(userInvitations.email,email),eq(userInvitations.status,'PENDING'),lte(userInvitations.expiresAt,now)));
@@ -60,19 +62,25 @@ export async function inspectInvitation(token:string) {
   return invitation;
 }
 export async function acceptInvitation(token:string,password:string) {
+  const features = readM2Features();
+  if (features.kind === 'CONFIG_UNAVAILABLE') throw new InvitationError(503);
   // Validate before the expensive KDF, then revalidate under the consume lock.
   const inspected=await inspectInvitation(token);
   const passwordHash=await hashOwnerPassword(password);
   return getDb().transaction(async tx=>{
     // Creation/replacement and acceptance acquire email before invitation.
     // Recheck expiry only after waiting for that admission lock.
-    await emailLock(tx,inspected.email);
+    await lockAccountEmail(tx,inspected.email);
     const [invitation]=await tx.select().from(userInvitations).where(eq(userInvitations.tokenHash,tokenHash(token))).for('update');
     if(!invitation || invitation.status!=='PENDING' || invitation.expiresAt.getTime()<=Date.now())throw new InvitationError(410);
     if(invitation.email.trim().toLowerCase()===getOwnerEmail() || await existingEmail(tx,invitation.email))throw new InvitationError(410);
     const id=randomUUID();
     await tx.insert(users).values({id,email:invitation.email,displayName:invitation.email.split('@')[0],role:'USER',accessState:'ACTIVE',authInitialized:true,passwordHash});
     await tx.update(userInvitations).set({status:'ACCEPTED',acceptedAt:new Date()}).where(eq(userInvitations.id,invitation.id));
+    if (features.kind === 'ENFORCED') {
+      await queueAccountAction(tx, { id, email: invitation.email }, 'VERIFY_EMAIL', readAccountMailConfig());
+      return null;
+    }
     return createSessionInTransaction(tx,id);
   });
 }
@@ -80,15 +88,15 @@ export async function consumeInvitationRateLimit(request:Request) {
   requireSameOriginMutation(request);rejectIdentitySelectors(request);
   const ip=request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown';
   const keyHash=createHash('sha256').update(`invitations:${ip}`).digest('hex');
-  return consumeInvitationBudget(keyHash);
+  return consumePublicAuthBudget(keyHash);
 }
 export async function consumeInvitationTokenRateLimit(token:string) {
   // Bind the KDF allowance to the bearer capability even if proxy headers vary.
   // Store only a namespaced digest; never retain the raw invitation token.
   const keyHash=createHash('sha256').update(`invitations-token:${tokenHash(token)}`).digest('hex');
-  return consumeInvitationBudget(keyHash);
+  return consumePublicAuthBudget(keyHash);
 }
-async function consumeInvitationBudget(keyHash:string) {
+export async function consumePublicAuthBudget(keyHash:string) {
   const now=new Date(),cutoff=new Date(now.getTime()-PUBLIC_WINDOW);
   const [row]=await getDb().insert(loginRateLimits).values({keyHash,failedCount:1,windowStartedAt:now,updatedAt:now}).onConflictDoUpdate({target:loginRateLimits.keyHash,set:{failedCount:sql<number>`case when ${loginRateLimits.windowStartedAt} <= ${cutoff} then 1 else ${loginRateLimits.failedCount}+1 end`,windowStartedAt:sql<Date>`case when ${loginRateLimits.windowStartedAt} <= ${cutoff} then ${now} else ${loginRateLimits.windowStartedAt} end`,updatedAt:now}}).returning();
   return {allowed:row.failedCount<=PUBLIC_LIMIT,retryAfterSeconds:Math.max(1,Math.ceil((row.windowStartedAt.getTime()+PUBLIC_WINDOW-now.getTime())/1000))};

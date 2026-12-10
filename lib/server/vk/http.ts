@@ -2,7 +2,7 @@ import { ZodError } from 'zod';
 import { ForbiddenError } from '../auth/access.ts';
 import { UnauthorizedError } from '../auth/owner.ts';
 import { json } from '../http.ts';
-import { VkOAuthError } from './config.ts';
+import { parseVkRedirectUri, VkOAuthError } from './config.ts';
 
 export function vkApiError(error: unknown): Response {
   if(error instanceof ForbiddenError)return json({error:'Forbidden'},403);
@@ -21,7 +21,7 @@ export function requireVkSameOrigin(request: Request, configuredOrigin?: string)
   const origin = request.headers.get('origin');
   if (!origin) return;
   let expected: string;
-  try { expected = configuredOrigin ?? new URL(request.url).origin; }
+  try { expected = configuredOrigin ?? parseVkRedirectUri(process.env.VK_REDIRECT_URI ?? '')?.origin ?? new URL(request.url).origin; }
   catch { throw new VkOAuthError('CONFIG'); }
   if (origin !== expected) throw new UnauthorizedError();
 }

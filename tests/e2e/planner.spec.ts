@@ -61,6 +61,59 @@ test('unsaved draft preview and reload recovery without saving or sending', asyn
   expect(writes).toEqual([]);
 });
 
+test('VK editor displays and submits the same community', async ({ page }) => {
+  await page.route('**/api/admin/shared-library', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { sourceIds: [] } })
+    : route.fallback());
+  await page.route('**/api/bootstrap', async route => {
+    const data = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...data, socialAccounts: [...data.socialAccounts, {
+      id: 'fixture-vk', provider: 'vk', providerAccountId: '-12345',
+      displayName: 'Тестовое сообщество', enabled: true, connectionStatus: 'CONNECTED',
+    }] } });
+  });
+  await page.route('**/api/posts', route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 201, json: {
+      id: 'fixture-post', baseText: 'Синтетический пост для VK', status: 'READY', mediaIds: [],
+      createdAt: '2026-10-12T00:00:00.000Z', updatedAt: '2026-10-12T00:00:00.000Z',
+      targets: [{ id: 'fixture-target', provider: 'vk', socialAccountId: 'fixture-vk',
+        textOverride: null, scheduledAt: '2026-10-12T00:00:00.000Z', publication: null }],
+    } })
+    : route.fallback());
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Написать свой пост', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Текст публикации' }).fill('Синтетический пост для VK');
+  await page.getByRole('checkbox', { name: 'VK', exact: true }).check();
+  await expect(page.getByText('Сообщество VK · Тестовое сообщество · ID 12345')).toBeVisible();
+  const request = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === '/api/posts');
+  await page.getByRole('button', { name: 'Опубликовать сейчас', exact: true }).click();
+  expect((await request).postDataJSON()).toMatchObject({ expectedVkDestinationId: '-12345' });
+  await expect(page.getByText('Пост передан в очередь. Ждём подтверждения площадки.')).toBeVisible();
+});
+
+for (const available of [false, true]) {
+  test(`VK settings reflect agent availability (${available})`, async ({ page }) => {
+    await page.route('**/api/bootstrap', async route => {
+      const data = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...data, socialAccounts: [...data.socialAccounts, {
+        id: 'fixture-vk', provider: 'vk', providerAccountId: null, displayName: 'VK',
+        enabled: false, connectionStatus: 'DISCONNECTED',
+        ...(available ? {} : { vkConnectionUnavailable: true }),
+      }] } });
+    });
+    await page.goto('/#settings');
+    await expect(page.getByRole('heading', { name: 'VK', exact: true })).toBeVisible();
+    const connect = page.getByRole('button', { name: 'Подключить через VK ID', exact: true });
+    if (available) {
+      await page.getByLabel('Числовой ID сообщества VK').fill('12345');
+      await expect(connect).toBeEnabled();
+    } else {
+      await expect(page.getByText('Подключение VK пока недоступно для твоего аккаунта.')).toBeVisible();
+      await expect(connect).toHaveCount(0);
+    }
+  });
+}
+
 test.describe('controlled failure', () => {
 test.use({ rejectBootstrapOnce: true });
 test('controlled bootstrap 503 exposes error and explicit reload recovers', async ({ page }, testInfo) => {

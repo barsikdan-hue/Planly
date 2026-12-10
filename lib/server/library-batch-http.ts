@@ -5,10 +5,12 @@ import {ForbiddenError,rejectIdentityPayload} from './auth/access.ts';
 import {PayloadLimitError,readBoundedJson} from './analytics/body.ts';
 import {socialConnectionOrigin} from './social-connections/http.ts';
 import {LibraryBatchError,canPreviewLibraryBatch,previewLibraryBatch,commitLibraryBatch,readLibraryBatchOperation} from './library-batch.ts';
+import { BillingWriteDenied } from './billing/access.ts';
 
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'cache-control':'private, no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff'}});
 const rollbackCodes=new Set(['BATCH_FORBIDDEN','BATCH_UNAVAILABLE','BATCH_PREVIEW_STALE','BATCH_ACCOUNT_UNAVAILABLE','BATCH_CONTENT_INVALID','BATCH_SLOT_CONFLICT']);
 export function libraryBatchApiError(error:unknown,commit=false):Response{
+ if(error instanceof BillingWriteDenied)return json({error:error.unavailable?'Проверка подписки временно недоступна.':'Для планирования нужна активная подписка.',code:error.unavailable?'BILLING_UNAVAILABLE':'SUBSCRIPTION_REQUIRED',...(commit?{commitApplied:false}:{})},error.unavailable?503:403);
  if(error instanceof LibraryBatchError)return json({error:'Не удалось подтвердить набор.',code:error.code,...(commit&&rollbackCodes.has(error.code)?{commitApplied:false}:{}),...(error.code==='BATCH_RESULT_DELETED'&&error.result?{result:error.result}:{})},error.status);
  if(error instanceof ForbiddenError)return json({error:'Forbidden',code:'BATCH_FORBIDDEN'},403);
  if(error instanceof PayloadLimitError)return json({error:'Invalid batch input',code:'BATCH_INVALID'},413);

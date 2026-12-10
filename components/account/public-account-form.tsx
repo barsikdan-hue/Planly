@@ -1,0 +1,57 @@
+'use client';
+
+import Link from 'next/link.js';
+import { useRef, useState, type FormEvent } from 'react';
+
+const forms = {
+  register: { title: 'Создать аккаунт', action: '/api/auth/register', button: 'Зарегистрироваться', password: 'new-password' },
+  reset: { title: 'Восстановить пароль', action: '/api/auth/request-password-reset', button: 'Запросить ссылку', password: null },
+  resend: { title: 'Подтвердить почту', action: '/api/auth/request-email-verification', button: 'Запросить ссылку', password: 'current-password' },
+} as const;
+
+export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
+  const form = forms[mode];
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const submitting = useRef(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const response = await fetch(form.action, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form.password ? { email, password } : { email }) });
+      if (response.status === 202) {
+        setPassword('');
+        setNotice('Если запрос можно выполнить, письмо со ссылкой придёт на указанный адрес.');
+      } else if (response.status === 429) setError('Слишком много попыток. Попробуй позже.');
+      else if (response.status === 422) setError('Проверь введённые данные.');
+      else setError('Действие временно недоступно.');
+    } catch { setError('Сервер недоступен. Попробуй позже.'); }
+    finally { submitting.current = false; setBusy(false); }
+  }
+
+  return <main className="login-shell"><section className="login-card">
+    <div className="login-brand">Lentaro</div>
+    <h1>{form.title}</h1>
+    <form onSubmit={submit}>
+      <label htmlFor="account-email">Email</label>
+      <input id="account-email" type="email" autoComplete="email" required maxLength={320} value={email}
+        disabled={busy} onChange={event => setEmail(event.target.value)} />
+      {form.password && <>
+        <label htmlFor="account-password">Пароль</label>
+        <input id="account-password" type="password" autoComplete={form.password} required minLength={12}
+          maxLength={128} value={password} disabled={busy} onChange={event => setPassword(event.target.value)} />
+      </>}
+      {error && <p role="alert" className="login-error">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      <button type="submit" disabled={busy}>{busy ? 'Отправляем…' : form.button}</button>
+    </form>
+    <nav className="account-links" aria-label="Вход"><Link href="/login">Войти в Lentaro</Link></nav>
+  </section></main>;
+}

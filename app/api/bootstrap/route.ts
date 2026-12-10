@@ -5,6 +5,7 @@ import { listPlannerPosts } from '../../../lib/server/posts.ts';
 import { getProfile } from '../../../lib/server/profile.ts';
 import { ensureOwnerSocialAccounts, listSocialAccounts } from '../../../lib/server/social-accounts.ts';
 import { listLibraryItems } from '../../../lib/server/library-items.ts';
+import { canManageVkConnections } from '../../../lib/server/vk/agent-access.ts';
 
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -18,7 +19,9 @@ export async function GET(request: Request): Promise<Response> {
       listSocialAccounts(owner.id),
       listLibraryItems(owner.id),
     ]);
-    return json({ profile, posts, media, socialAccounts, libraryItems });
+    const accounts = canManageVkConnections(owner) ? socialAccounts : socialAccounts.map(account =>
+      account.provider === 'vk' ? { ...account, vkConnectionUnavailable: true as const } : account);
+    return json({ profile, posts, media, socialAccounts: accounts, libraryItems });
   } catch (error) {
     return apiError(error);
   }

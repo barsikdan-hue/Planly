@@ -1,5 +1,6 @@
 import {and,asc,eq,inArray,or} from 'drizzle-orm';
 import {randomUUID} from 'node:crypto';
+import { BillingWriteDenied, requireBillingWrite } from './billing/access.ts';
 import {getDb} from '../../db/index.ts';
 import {users,sessions,libraryItems,libraryItemMedia,mediaAssets,socialAccounts,socialBindings,posts,postTargets,publications,libraryBatchConsentOperations} from '../../db/schema.ts';
 import {libraryBatchPreviewInputSchema,libraryBatchCommitInputSchema,libraryBatchOperationIdSchema,libraryBatchReceiptSchema,type LibraryBatchPreview,type LibraryBatchCommitResult,type LibraryBatchIntent,type LibraryBatchReceipt} from '../contracts/library-batch.ts';
@@ -48,7 +49,13 @@ function validateActor(actor:Actor,options:LibraryBatchOptions){
  if(!hasManualAccess(actor.user,instant(options)))fail('BATCH_FORBIDDEN');
 }
 function freshActor(actor:Actor){if(actor.user.role!=='USER'||actor.user.email===getOwnerEmail())fail('BATCH_FORBIDDEN');}
-async function transaction<T>(run:(tx:Transaction)=>Promise<T>):Promise<T>{try{return await getDb().transaction(run);}catch(error){if(error instanceof LibraryBatchError)throw error;throw new LibraryBatchError('BATCH_RESULT_UNCERTAIN');}}
+async function transaction<T>(run:(tx:Transaction)=>Promise<T>):Promise<T>{
+ try{return await getDb().transaction(run);}
+ catch(error){
+  if(error instanceof LibraryBatchError || error instanceof BillingWriteDenied)throw error;
+  throw new LibraryBatchError('BATCH_RESULT_UNCERTAIN');
+ }
+}
 async function capture(tx:Transaction,actor:Actor,sourceIds:string[],accountIds:string[],options:LibraryBatchOptions){
  const userId=actor.user.id;
  const sources=await tx.select().from(libraryItems).where(and(eq(libraryItems.userId,userId),inArray(libraryItems.id,sourceIds))).orderBy(asc(libraryItems.id)).for('update');
@@ -130,6 +137,7 @@ export async function commitLibraryBatch(rawToken:string,raw:unknown,options:Lib
  const snapshotFingerprint=fingerprint(actor,state,requestHash);
  const validateProof=()=>{if(snapshotFingerprint!==input.snapshotFingerprint||!verifyLibraryBatchPreview(input.previewProof,{ownerId:actor.user.id,requestHash,snapshotFingerprint},instant(options)))fail('BATCH_PREVIEW_STALE');};
  validateProof();validateActor(actor,options);
+ await requireBillingWrite(tx,actor.user.id);
  const confirmedAt=instant(options),receipt:LibraryBatchReceipt={contractVersion:1,kind:'LIBRARY_BATCH_FUTURE',operationId:input.operationId,requestHash,acceptedSnapshotFingerprint:snapshotFingerprint,confirmedAt:confirmedAt.toISOString(),rows:[]},changes:PublicationQueueChange[]=[];
  const accountMap=new Map(state.accounts.map(a=>[a.provider,a.id]));
  for(let i=0;i<state.rows.length;i++){const row=state.rows[i],accepted=intent.rows[i],postId=randomUUID();const postInput:SavePostInput={title:row.source.title,baseText:row.source.bodyText,status:'READY',mediaIds:row.attached.map(a=>a.asset.id),targets:accepted.targets.map(t=>({provider:fromDbProvider(t.provider),textOverride:null,scheduledAt:t.scheduledAt}))};

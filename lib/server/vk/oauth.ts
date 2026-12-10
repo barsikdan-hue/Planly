@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import { hasManualAccess } from '../../manual-access.ts';
 import { getPool } from '../../../db/index.ts';
 import { getVkConfig, VkOAuthError, type VkConfig, type VkOAuthDiagnostic } from './config.ts';
 import { vkInvalidGrantReason, vkProviderFailureReason, vkTokenExchangeMetadata } from './diagnostics.ts';
@@ -39,12 +41,23 @@ function communityId(value: string): string {
   return value;
 }
 
+async function lockVkOAuthUser(client: PoolClient, userId: string): Promise<number> {
+  const { rows: [user] } = await client.query<{
+    role: string; access_state: string; auth_initialized: boolean; access_expires_at: Date | null; session_version: number;
+  }>('SELECT role,access_state,auth_initialized,access_expires_at,session_version FROM users WHERE id=$1 FOR UPDATE', [userId]);
+  if (!user?.auth_initialized || user.access_state !== 'ACTIVE' ||
+      !hasManualAccess({ role: user.role, accessExpiresAt: user.access_expires_at })) throw new VkOAuthError('AUTH');
+  return user.session_version;
+}
+
 export async function startVkOAuth(userId: string, accountId: string, intendedCommunityId: string): Promise<{ authorizationUrl: string }> {
   return withVkAccountLock(accountId, async client => {
-    await client.query('BEGIN'); await readVkAccount(client, accountId, userId);
+    await client.query('BEGIN');
+    const sessionVersion = await lockVkOAuthUser(client, userId);
+    await readVkAccount(client, accountId, userId);
     const community = communityId(intendedCommunityId); const config = getVkConfig();
     const state = randomBytes(32).toString('base64url'); const verifier = randomBytes(48).toString('base64url');
-    const envelope = sealVkPayload({ verifier, stateHash: hashState(state), userId, communityId: community }, { accountId, provider: 'VK', purpose: 'OAUTH_INTENT' }, config);
+    const envelope = sealVkPayload({ verifier, stateHash: hashState(state), userId, communityId: community, sessionVersion }, { accountId, provider: 'VK', purpose: 'OAUTH_INTENT' }, config);
     await client.query('DELETE FROM vk_oauth_intents WHERE account_id=$1', [accountId]);
     await client.query('INSERT INTO vk_oauth_intents(state_hash,user_id,account_id,community_id,ciphertext,iv,tag,key_version,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [hashState(state), userId, accountId, community, envelope.ciphertext, envelope.iv, envelope.tag, envelope.keyVersion, new Date(Date.now() + 10 * 60_000)]);
     await client.query('COMMIT');
@@ -64,12 +77,17 @@ export async function completeVkOAuth(userId: string, input: { state: string; co
     if (!found.rows[0]) throw new VkOAuthError('STATE');
     const accountId = found.rows[0].account_id;
     await withVkAccountLock(accountId, async client => {
-      await client.query('BEGIN'); await readVkAccount(client, accountId, userId);
+      await client.query('BEGIN');
+      const sessionVersion = await lockVkOAuthUser(client, userId);
+      await readVkAccount(client, accountId, userId);
       const result = await client.query<IntentRow>('SELECT * FROM vk_oauth_intents WHERE state_hash=$1 AND account_id=$2 AND user_id=$3 FOR UPDATE', [stateHash, accountId, userId]); const intent = result.rows[0];
       if (!intent || new Date(intent.expires_at).getTime() <= Date.now()) throw new VkOAuthError('STATE');
       const config = getVkConfig();
-      const decrypted = openVkPayload(rowEnvelope(intent), { accountId, provider: 'VK', purpose: 'OAUTH_INTENT' }, config) as { verifier?: unknown; stateHash?: unknown; userId?: unknown; communityId?: unknown };
-      if (!decrypted || typeof decrypted.verifier !== 'string' || decrypted.stateHash !== stateHash || decrypted.userId !== userId || decrypted.communityId !== intent.community_id) throw new VkOAuthError('STATE');
+      const decrypted = openVkPayload(rowEnvelope(intent), { accountId, provider: 'VK', purpose: 'OAUTH_INTENT' }, config) as {
+        verifier?: unknown; stateHash?: unknown; userId?: unknown; communityId?: unknown; sessionVersion?: unknown;
+      };
+      if (!decrypted || typeof decrypted.verifier !== 'string' || decrypted.stateHash !== stateHash || decrypted.userId !== userId ||
+          decrypted.communityId !== intent.community_id || decrypted.sessionVersion !== sessionVersion) throw new VkOAuthError('STATE');
       await client.query('DELETE FROM vk_oauth_intents WHERE state_hash=$1', [stateHash]); await client.query('COMMIT');
       stage = 'TOKEN_EXCHANGE';
       const grant = await requestVkGrant({ grant_type: 'authorization_code', code: input.code, device_id: input.deviceId, state: input.state, code_verifier: decrypted.verifier }, config);
@@ -79,9 +97,11 @@ export async function completeVkOAuth(userId: string, input: { state: string; co
       if (destination.destinationId !== `-${intent.community_id}` || !destination.displayName || destination.displayName.length > 512) throw new VkOAuthError('VALIDATION');
       stage = 'CREDENTIAL_PERSISTENCE';
       const envelope = sealVkPayload({ accessToken: grant.accessToken, refreshToken: grant.refreshToken, deviceId: input.deviceId, scopes: grant.scopes }, { accountId, provider: 'VK', purpose: 'CREDENTIALS' }, config);
-      await client.query('BEGIN'); await readVkAccount(client, accountId, userId);
+      await client.query('BEGIN');
+      if (await lockVkOAuthUser(client, userId) !== sessionVersion) throw new VkOAuthError('STATE');
+      await readVkAccount(client, accountId, userId);
       await client.query("INSERT INTO vk_credentials(account_id,ciphertext,iv,tag,key_version,expires_at,refresh_state) VALUES ($1,$2,$3,$4,$5,$6,'READY') ON CONFLICT(account_id) DO UPDATE SET ciphertext=EXCLUDED.ciphertext,iv=EXCLUDED.iv,tag=EXCLUDED.tag,key_version=EXCLUDED.key_version,expires_at=EXCLUDED.expires_at,refresh_state='READY',updated_at=now()", [accountId, envelope.ciphertext, envelope.iv, envelope.tag, envelope.keyVersion, new Date(Date.now() + grant.expiresIn * 1000)]);
-      await client.query("UPDATE social_accounts SET provider_account_id=$2,display_name=$3,connection_status='CONNECTED',enabled=true,updated_at=now() WHERE id=$1 AND user_id=$4", [accountId, destination.destinationId, destination.displayName, userId]);
+      await client.query("UPDATE social_accounts SET provider_account_id=$2,display_name=$3,connection_status='CONNECTED',enabled=true,binding_revision=binding_revision+1,updated_at=now() WHERE id=$1 AND user_id=$4", [accountId, destination.destinationId, destination.displayName, userId]);
       await client.query('COMMIT');
     });
   } catch (error) {
@@ -98,7 +118,7 @@ export async function disconnectVkAccount(userId: string, accountId: string): Pr
     await client.query('BEGIN'); await readVkAccount(client, accountId, userId);
     await client.query('DELETE FROM vk_credentials WHERE account_id=$1', [accountId]);
     await client.query('DELETE FROM vk_oauth_intents WHERE account_id=$1', [accountId]);
-    await client.query("UPDATE social_accounts SET enabled=false,connection_status='DISCONNECTED',provider_account_id=NULL,updated_at=now() WHERE id=$1 AND user_id=$2", [accountId, userId]);
+    await client.query("UPDATE social_accounts SET enabled=false,connection_status='DISCONNECTED',provider_account_id=NULL,binding_revision=binding_revision+1,updated_at=now() WHERE id=$1 AND user_id=$2", [accountId, userId]);
     await client.query('COMMIT');
   });
 }

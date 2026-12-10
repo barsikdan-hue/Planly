@@ -8,7 +8,7 @@ import { apiError } from '../lib/server/http.ts';
 import { runDuePublications } from '../lib/server/scheduler/tick.ts';
 import { processPublicationJob } from '../lib/server/scheduler/worker.ts';
 import type { PublicationJob } from '../lib/server/scheduler/queue.ts';
-import type { Job } from 'bullmq';
+import { DelayedError, type Job } from 'bullmq';
 import { createOwnerSession, SESSION_COOKIE_NAME } from '../lib/server/auth/session.ts';
 import { POST as postsPOST } from '../app/api/posts/route.ts';
 
@@ -105,7 +105,8 @@ test('owner POST route returns actionable 422 without durable writes', async () 
 });
 
 for (const execution of ['tick', 'worker'] as const) test(`${execution} leaves provider VALIDATION terminal without an automatic retry`, async () => {
-  const created = await createPost(ownerId, { baseText: 'valid', status: 'READY', mediaIds: [], targets: [target('telegram')] }, options);
+  const created = await createPost(ownerId, { baseText: 'valid', status: 'READY', mediaIds: [],
+    targets: [{ ...target('telegram'), scheduledAt: new Date(Date.now() - 60_000).toISOString() }] }, options);
   const [publication] = await getDb().select().from(publications).where(eq(publications.postId, created.id));
   let deliveries = 0;
   const resolver = () => ({ provider: 'TELEGRAM' as const, async publish() {
@@ -123,4 +124,29 @@ for (const execution of ['tick', 'worker'] as const) test(`${execution} leaves p
   assert.equal(stored.normalizedErrorType, 'VALIDATION');
   assert.equal(stored.attemptCount, 1);
   assert.equal(stored.nextRetryAt, null);
+});
+
+test('worker ignores stale queue deliveries before the database schedule or retry time', async () => {
+  const db = getDb();
+  const future = new Date(Date.now() + 3_600_000);
+  const past = new Date(Date.now() - 60_000);
+  const created = await createPost(ownerId, { baseText: 'future', status: 'READY', mediaIds: [],
+    targets: [{ ...target('telegram'), scheduledAt: future.toISOString() }] }, options);
+  const [publication] = await db.select().from(publications).where(eq(publications.postId, created.id));
+  const delayed: Array<[number, string]> = [];
+  const job = { data: { publicationId: publication.id }, opts: { attempts: 5 },
+    async moveToDelayed(timestamp: number, token: string) { delayed.push([timestamp, token]); },
+  } as Job<PublicationJob>;
+  const resolver = () => { throw new Error('Early arrival must not resolve a connector'); };
+  await assert.rejects(processPublicationJob(job, resolver, {}, 'fixture-lock'), DelayedError);
+  let [current] = await db.select().from(publications).where(eq(publications.id, publication.id));
+  assert.equal(current.status, 'SCHEDULED');
+  assert.equal(current.attemptCount, 0);
+
+  await db.update(publications).set({ status: 'QUEUED', scheduledAt: past, nextRetryAt: future }).where(eq(publications.id, publication.id));
+  await assert.rejects(processPublicationJob(job, resolver, {}, 'fixture-lock'), DelayedError);
+  [current] = await db.select().from(publications).where(eq(publications.id, publication.id));
+  assert.equal(current.status, 'QUEUED');
+  assert.equal(current.attemptCount, 0);
+  assert.deepEqual(delayed, [[future.getTime(), 'fixture-lock'], [future.getTime(), 'fixture-lock']]);
 });

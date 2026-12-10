@@ -6,5 +6,6 @@ export function canonicalCreationInput(rawInput: SavePostInput): string {
     targets: input.targets.map(target => ({ provider: target.provider, textOverride: target.textOverride,
       scheduledAt: target.scheduledAt ? new Date(target.scheduledAt).toISOString() : null }))
       .sort((left, right) => left.provider.localeCompare(right.provider)),
-    mediaIds: input.mediaIds });
+    mediaIds: input.mediaIds,
+    expectedVkDestinationId: input.expectedVkDestinationId });
 }

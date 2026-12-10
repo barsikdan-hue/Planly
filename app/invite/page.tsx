@@ -11,6 +11,7 @@ export default function InvitePage() {
   const [checking, setChecking] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [verificationPending, setVerificationPending] = useState(false);
   const activating = useRef(false);
   useEffect(() => {
     let disposed = false;
@@ -24,7 +25,7 @@ export default function InvitePage() {
       if (activating.current) return;
       inspection?.abort();
       const controller = new AbortController(); inspection = controller;
-      setToken(value); setEmail(''); setPassword(''); setConfirmation(''); setError(''); setChecking(true);
+      setToken(value); setEmail(''); setPassword(''); setConfirmation(''); setError(''); setVerificationPending(false); setChecking(true);
       if (!value) { setError('Приглашение недействительно. Попроси администратора новую ссылку.'); setChecking(false); return; }
       void fetch('/api/auth/invitations/inspect', { method: 'POST', cache: 'no-store', signal: controller.signal,
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: value }) })
@@ -51,13 +52,20 @@ export default function InvitePage() {
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { setError(body.error ?? 'Не удалось активировать аккаунт.'); return; }
+      if (body.verificationRequired === true) {
+        setToken(''); setPassword(''); setConfirmation(''); setEmail('');
+        setVerificationPending(true);
+        return;
+      }
       setToken(''); setPassword(''); setConfirmation(''); window.location.assign('/');
     } catch { setError('Сервер недоступен. Повтори попытку.'); }
     finally { activating.current = false; setBusy(false); }
   }
   return <main className="login-shell"><section className="login-card">
     <div className="login-brand">Lentaro</div><h1>Принять приглашение</h1>
-    <p>{checking ? 'Проверяем приглашение…' : email ? `Личный кабинет для ${email}` : 'Доступ предоставляется администратором.'}</p>
+    {verificationPending
+      ? <p role="status">Приглашение принято. Подтверди адрес по ссылке из письма, затем войди в Lentaro.</p>
+      : <p>{checking ? 'Проверяем приглашение…' : email ? `Личный кабинет для ${email}` : 'Доступ предоставляется администратором.'}</p>}
     {email && <form onSubmit={activate}>
       <label htmlFor="invite-password">Пароль</label><input id="invite-password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={password} onChange={event => setPassword(event.target.value)} disabled={busy}/>
       <label htmlFor="invite-confirmation">Подтверждение пароля</label><input id="invite-confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy}/>

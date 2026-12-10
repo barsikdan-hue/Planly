@@ -98,7 +98,7 @@ function uploadDestination(value: unknown, token: string): URL | null {
   } catch { return null; }
 }
 
-export function createVkConnector(options: { getAccessToken: (socialAccountId: string) => Promise<string>; fetchImpl?: typeof fetch; apiVersion?: string }): SocialConnector {
+export function createVkConnector(options: { getAccessToken: (socialAccountId: string, destinationId: string, bindingRevision?: number) => Promise<string>; fetchImpl?: typeof fetch; apiVersion?: string }): SocialConnector {
   const fetchImpl = options.fetchImpl ?? fetch;
   return {
     provider: 'VK',
@@ -111,11 +111,19 @@ export function createVkConnector(options: { getAccessToken: (socialAccountId: s
       // Defence in depth until every caller uses the shared provider limits.
       if (media.some(asset => !['image/jpeg', 'image/png'].includes(asset.mimeType))) return failure('VALIDATION', 'VK_MEDIA_FORMAT', 'VK publication supports JPEG and PNG photos.');
       let token: string;
-      try { token = await options.getAccessToken(input.socialAccountId); }
+      try { token = await options.getAccessToken(input.socialAccountId, input.destinationId, input.bindingRevision); }
       catch { return failure('AUTH', 'VK_RECONNECT_REQUIRED', 'Reconnect the VK account before publishing.'); }
       if (!validToken(token)) return failure('AUTH', 'VK_RECONNECT_REQUIRED', 'Reconnect the VK account before publishing.');
       const call = createApi({ token, fetchImpl, apiVersion: options.apiVersion });
       const groupId = input.destinationId.slice(1);
+      if (input.verifyVkCommunityControl) {
+        try {
+          await validateVkCommunity({ token, fetchImpl, apiVersion: options.apiVersion, communityId: groupId });
+        } catch (error) {
+          if (error instanceof VkCommunityValidationError) return failure(error.errorType, error.code, error.message);
+          return failure('TEMPORARY', 'VK_CONTROL_UNAVAILABLE', 'VK community control could not be verified.');
+        }
+      }
       const attachments: string[] = [];
       for (const asset of media) {
         const prepared = await call('photos.getWallUploadServer', { group_id: groupId });
@@ -156,12 +164,15 @@ export function createVkConnector(options: { getAccessToken: (socialAccountId: s
         if (attachments.includes(attachment)) return failure('PERMANENT', 'VK_PHOTO_RECEIPT', 'VK did not confirm distinct saved community photos.');
         attachments.push(attachment);
       }
-      const result = await call('wall.post', {
-        owner_id: input.destinationId, from_group: '1', message: input.text,
+      const ownerId = input.destinationId;
+      const send = () => call('wall.post', {
+        owner_id: ownerId, from_group: '1', message: input.text,
         ...(attachments.length ? { attachments: attachments.join(',') } : {}),
         // Advisory only: a guid never makes an unknown delivery safe to retry.
         guid: input.publicationId,
       }, true);
+      const result = await (input.startVkWallPost ? input.startVkWallPost(send) : send());
+      if (!result) return failure('AUTH', 'VK_LOCAL_ACCESS_CHANGED', 'VK publishing access changed before the post was sent.');
       if (!result.ok) return result;
       const receipt = record(result.result);
       if (!validPositiveId(receipt?.post_id) || (receipt?.owner_id !== undefined && receipt.owner_id !== Number(input.destinationId))) return ambiguous();
