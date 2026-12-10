@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { eq } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
-import { accountEmailVerifications, billingEntitlements, posts, publications, socialAccounts, socialBindings, users } from '../db/schema.ts';
+import { accountEmailVerifications, billingEntitlements, billingInvoices, billingPayments, billingPeriods,
+  posts, publications, socialAccounts, socialBindings, users } from '../db/schema.ts';
 import { socialConnectionConfig } from '../lib/server/social-connections/config.ts';
 import type { SavePostInput } from '../lib/contracts/planner.ts';
 import { BillingWriteDenied } from '../lib/server/billing/access.ts';
 import { createPost, updatePost } from '../lib/server/posts.ts';
 import { createLibraryItemForIntent, listLibraryItems, updateLibraryItem } from '../lib/server/library-items.ts';
 import { processPublication } from '../lib/server/scheduler/processor.ts';
+import { monthlyTariff } from '../lib/server/billing/invoices.ts';
 
 test('post creation and edits require paid access, while cancellation remains available', async () => {
   const url = new URL(process.env.DATABASE_URL ?? '');
@@ -43,6 +45,41 @@ test('post creation and edits require paid access, while cancellation remains av
     const item = await createLibraryItemForIntent(userId, libraryInput, libraryOperation);
     assert.equal(post.status, 'READY');
 
+    const now = Date.now();
+    const renewedAt = new Date(now - 60_000), paidThrough = new Date(now + 3_600_000);
+    const [invoice] = await db.insert(billingInvoices)
+      .values({ userId, mode: 'TEST', operationId: randomUUID(), requestHash: 'fixture', status: 'CONFIRMED', ...monthlyTariff }).returning();
+    const [payment] = await db.insert(billingPayments)
+      .values({ userId, mode: 'TEST', invoiceId: invoice.id, confirmedAt: renewedAt }).returning();
+    await db.insert(billingPeriods).values({ userId, mode: 'TEST', paymentId: payment.id, startsAt: renewedAt, endsAt: paidThrough });
+    const previousStart = new Date(now - 180_000), previousEnd = new Date(now - 120_000);
+    const [olderInvoice] = await db.insert(billingInvoices)
+      .values({ userId, mode: 'TEST', operationId: randomUUID(), requestHash: 'fixture', status: 'CONFIRMED', ...monthlyTariff }).returning();
+    const [olderPayment] = await db.insert(billingPayments)
+      .values({ userId, mode: 'TEST', invoiceId: olderInvoice.id, confirmedAt: previousStart }).returning();
+    await db.insert(billingPeriods).values({
+      userId, mode: 'TEST', paymentId: olderPayment.id, startsAt: previousStart, endsAt: previousEnd,
+    });
+    const scheduled = async (timestamp: number) => {
+      const saved = await createPost(userId, { ...input, targets: [{ ...input.targets[0],
+        scheduledAt: new Date(timestamp).toISOString() }] }, options);
+      const [row] = await db.select().from(publications).where(eq(publications.postId, saved.id));
+      return row.id;
+    };
+    const gap = await scheduled(renewedAt.getTime() - 1);
+    const stale = await scheduled(previousStart.getTime());
+    const covered = await scheduled(renewedAt.getTime());
+    let deliveries = 0;
+    const resolveMock = () => ({ provider: 'TELEGRAM' as const, async publish() {
+      deliveries++;
+      return { ok: true as const, remoteId: 'fixture-message' };
+    } });
+    assert.deepEqual(await processPublication(gap, resolveMock), { status: 'BILLING_HOLD', skipped: true });
+    assert.deepEqual(await processPublication(stale, resolveMock), { status: 'BILLING_HOLD', skipped: true });
+    assert.equal(deliveries, 0);
+    assert.equal((await processPublication(covered, resolveMock)).status, 'PUBLISHED');
+    assert.equal(deliveries, 1);
+
     await db.update(billingEntitlements).set({ paidThrough: new Date(0) }).where(eq(billingEntitlements.userId, userId));
     const [publication] = await db.select().from(publications).where(eq(publications.postId, post.id));
     const unexpectedConnector = () => { throw new Error('Held publication must never resolve a connector'); };
@@ -66,6 +103,9 @@ test('post creation and edits require paid access, while cancellation remains av
   } finally {
     try {
       await db.delete(billingEntitlements).where(eq(billingEntitlements.userId, userId));
+      await db.delete(billingPeriods).where(eq(billingPeriods.userId, userId));
+      await db.delete(billingPayments).where(eq(billingPayments.userId, userId));
+      await db.delete(billingInvoices).where(eq(billingInvoices.userId, userId));
       await db.delete(users).where(eq(users.id, userId));
     } finally {
       for (const [key, value] of Object.entries(previous)) {

@@ -24,20 +24,20 @@ type OwnerErrorObservation = Readonly<Pick<typeof socialAccounts.$inferSelect,
 
 async function admitBillingHandoff(tx: AuthTransaction, publication: typeof publications.$inferSelect, attempt?: number) {
   const identity = and(eq(publications.id, publication.id), eq(publications.userId, publication.userId));
-  if (attempt !== undefined) {
-    const [claim] = await tx.select({ id: publications.id }).from(publications).where(and(identity,
-      eq(publications.status, 'PUBLISHING'), eq(publications.attemptCount, attempt))).for('update');
-    if (!claim) return false;
-  }
-  try { await requireBillingWrite(tx, publication.userId); }
+  const eligible = and(identity, attempt === undefined
+    ? inArray(publications.status, ['SCHEDULED', 'QUEUED'])
+    : and(eq(publications.status, 'PUBLISHING'), eq(publications.attemptCount, attempt)));
+  const [current] = await tx.select({ scheduledAt: publications.scheduledAt, nextRetryAt: publications.nextRetryAt })
+    .from(publications).where(eligible).for('update');
+  if (!current) return false;
+  const dueTimes = [current.scheduledAt, current.nextRetryAt].filter((value): value is Date => value !== null);
+  try { await requireBillingWrite(tx, publication.userId, dueTimes); }
   catch (error) {
     if (!(error instanceof BillingWriteDenied) || error.unavailable) throw error;
     await tx.update(publications).set({
       status: 'BILLING_HOLD', nextRetryAt: null, normalizedErrorType: null, providerErrorCode: null,
       providerErrorMessage: 'Проверьте публикацию после продления подписки.', updatedAt: new Date(),
-    }).where(and(identity,
-      attempt === undefined ? inArray(publications.status, ['SCHEDULED', 'QUEUED'])
-        : and(eq(publications.status, 'PUBLISHING'), eq(publications.attemptCount, attempt))));
+    }).where(eligible);
     return false;
   }
   return true;

@@ -1,5 +1,5 @@
-import { and, eq, sql } from 'drizzle-orm';
-import { accountEmailVerifications, billingEntitlements, users } from '../../../db/schema.ts';
+import { and, eq, gt, lte, sql } from 'drizzle-orm';
+import { accountEmailVerifications, billingEntitlements, billingPeriods, users } from '../../../db/schema.ts';
 import type { BillingAccess, BillingMode } from '../../contracts/billing.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
 import { getOwnerEmail } from '../env.ts';
@@ -14,15 +14,29 @@ export class BillingWriteDenied extends Error {
 }
 
 // The caller holds the user's row lock before touching any owned content.
-export async function requireBillingWrite(tx: AuthTransaction, userId: string): Promise<void> {
+export async function requireBillingWrite(tx: AuthTransaction, userId: string, publicationDueTimes: Date[] = []): Promise<void> {
   const { kind } = readM2Features();
   if (kind === 'LEGACY') return;
   const mode = process.env.LENTARO_BILLING_MODE;
   if (kind !== 'ENFORCED' || (mode !== 'TEST' && mode !== 'LIVE')) throw new BillingWriteDenied(true);
   const [clock] = await tx.select({ at: sql<Date>`clock_timestamp()`.mapWith(users.createdAt) })
     .from(users).where(eq(users.id, userId));
-  if (!clock || (await readBillingAccess(tx, userId, clock.at, mode)).mode === 'READ_ONLY') {
-    throw new BillingWriteDenied(false);
+  if (!clock) throw new BillingWriteDenied(false);
+  const access = await readBillingAccess(tx, userId, clock.at, mode);
+  if (access.mode === 'READ_ONLY') throw new BillingWriteDenied(false);
+  if (access.mode === 'OWNER_LEGACY') return;
+
+  // Early renewals form one uninterrupted range. A later payment cannot bridge a lapse.
+  for (const dueAt of publicationDueTimes) {
+    if (dueAt > clock.at) continue;
+    const [period] = await tx.select({
+      covered: sql<boolean>`range_agg(tstzrange(${billingPeriods.startsAt}, ${billingPeriods.endsAt}, '[)'))
+        @> tstzrange(${dueAt.toISOString()}::timestamptz, ${clock.at.toISOString()}::timestamptz, '[]')`,
+    }).from(billingPeriods).where(and(
+      eq(billingPeriods.userId, userId), eq(billingPeriods.mode, mode),
+      lte(billingPeriods.startsAt, clock.at), gt(billingPeriods.endsAt, dueAt),
+    ));
+    if (!period?.covered) throw new BillingWriteDenied(false);
   }
 }
 
