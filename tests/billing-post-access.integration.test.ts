@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { eq } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
-import { accountEmailVerifications, billingEntitlements, posts, socialAccounts, socialBindings, users } from '../db/schema.ts';
+import { accountEmailVerifications, billingEntitlements, posts, publications, socialAccounts, socialBindings, users } from '../db/schema.ts';
 import { socialConnectionConfig } from '../lib/server/social-connections/config.ts';
 import type { SavePostInput } from '../lib/contracts/planner.ts';
 import { BillingWriteDenied } from '../lib/server/billing/access.ts';
 import { createPost, updatePost } from '../lib/server/posts.ts';
 import { createLibraryItemForIntent, listLibraryItems, updateLibraryItem } from '../lib/server/library-items.ts';
+import { processPublication } from '../lib/server/scheduler/processor.ts';
 
 test('post creation and edits require paid access, while cancellation remains available', async () => {
   const url = new URL(process.env.DATABASE_URL ?? '');
@@ -43,6 +44,15 @@ test('post creation and edits require paid access, while cancellation remains av
     assert.equal(post.status, 'READY');
 
     await db.update(billingEntitlements).set({ paidThrough: new Date(0) }).where(eq(billingEntitlements.userId, userId));
+    const [publication] = await db.select().from(publications).where(eq(publications.postId, post.id));
+    const unexpectedConnector = () => { throw new Error('Held publication must never resolve a connector'); };
+    assert.deepEqual(await processPublication(publication.id, unexpectedConnector), { status: 'BILLING_HOLD', skipped: true });
+    const [hold] = await db.select().from(publications).where(eq(publications.id, publication.id));
+    assert.equal(hold.normalizedErrorType, null);
+    assert.equal(hold.attemptCount, 0);
+    await db.update(billingEntitlements).set({ paidThrough: new Date(Date.now() + 3_600_000) }).where(eq(billingEntitlements.userId, userId));
+    assert.deepEqual(await processPublication(publication.id, unexpectedConnector), { status: 'BILLING_HOLD', skipped: true });
+    await db.update(billingEntitlements).set({ paidThrough: new Date(0) }).where(eq(billingEntitlements.userId, userId));
     await assert.rejects(updatePost(userId, post.id, { ...input, baseText: 'Restricted edit' }, options), BillingWriteDenied);
     await assert.rejects(updateLibraryItem(userId, item.id, { ...libraryInput, status: 'READY', text: 'Restricted edit' }), BillingWriteDenied);
     assert.equal((await createLibraryItemForIntent(userId, libraryInput, libraryOperation)).id, item.id);
@@ -51,6 +61,8 @@ test('post creation and edits require paid access, while cancellation remains av
       targets: input.targets.map(target => ({ ...target, scheduledAt: null })) }, options);
     assert.equal(canceled.status, 'DRAFT');
     assert.equal(canceled.targets[0].scheduledAt, null);
+    const [cancelled] = await db.select().from(publications).where(eq(publications.id, publication.id));
+    assert.equal(cancelled.status, 'CANCELLED');
   } finally {
     try {
       await db.delete(billingEntitlements).where(eq(billingEntitlements.userId, userId));

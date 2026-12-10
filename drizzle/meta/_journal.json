@@ -162,6 +162,13 @@
       "when": 1796877644543,
       "tag": "0022_m2_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796879648737,
+      "tag": "0023_m2_publication_billing_hold",
+      "breakpoints": true
     }
   ]
 }

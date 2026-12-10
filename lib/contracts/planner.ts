@@ -48,7 +48,7 @@ export const createPostSourceSchema = z.object({
 });
 
 export type PublicationDto = {
-  status: 'SCHEDULED' | 'QUEUED' | 'PUBLISHING' | 'PUBLISHED' | 'FAILED' | 'CANCELLED' | 'REQUIRES_RECONNECT';
+  status: 'SCHEDULED' | 'QUEUED' | 'PUBLISHING' | 'PUBLISHED' | 'FAILED' | 'CANCELLED' | 'REQUIRES_RECONNECT' | 'BILLING_HOLD';
   remoteId: string | null;
   remoteUrl: string | null;
   error: string | null;

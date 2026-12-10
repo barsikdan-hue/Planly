@@ -129,7 +129,7 @@ export function fromServerPost(input: PostDto): Post {
   const targets = input.targets.map(target => {
     const publication = target.publication;
     const status: Status = publication?.status === 'PUBLISHED' && publication.remoteId ? 'published'
-      : publication?.status === 'FAILED' || publication?.status === 'REQUIRES_RECONNECT' ? 'failed'
+      : publication?.status === 'FAILED' || publication?.status === 'REQUIRES_RECONNECT' || publication?.status === 'BILLING_HOLD' ? 'failed'
       : publication?.status === 'CANCELLED' ? 'draft'
       : input.status === 'READY' ? 'scheduled' : 'draft';
     return { id:target.id, approvalCancelledAt:target.approvalCancelledAt, cancelApproval:target.cancelApproval,

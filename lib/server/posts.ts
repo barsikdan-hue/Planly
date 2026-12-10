@@ -320,7 +320,7 @@ export async function updatePost(
             eq(posts.sourceLibraryItemId, owned.sourceLibraryItemId),
             eq(posts.status, 'READY'),
             eq(publications.userId, userId),
-            inArray(publications.status, ['SCHEDULED', 'QUEUED', 'PUBLISHING', 'REQUIRES_RECONNECT']),
+            inArray(publications.status, ['SCHEDULED', 'QUEUED', 'PUBLISHING', 'REQUIRES_RECONNECT', 'BILLING_HOLD']),
           ))
           .limit(1);
         if (!otherUse) {

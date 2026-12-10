@@ -40,6 +40,7 @@ export const publicationStatusEnum = pgEnum('publication_status', [
   'FAILED',
   'CANCELLED',
   'REQUIRES_RECONNECT',
+  'BILLING_HOLD',
 ]);
 export const publicationErrorTypeEnum = pgEnum('publication_error_type', [
   'TEMPORARY',

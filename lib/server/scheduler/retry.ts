@@ -44,7 +44,7 @@ export async function prepareTemporaryPublicationRetry(
     // Supersession is durable CANCELLED state, never timestamp/ID chronology.
     // Defend against competing open work or unsafe outcomes on this target.
     const superseded = history.some(item => item.id !== row.id && item.postTargetId === row.postTargetId &&
-      (['SCHEDULED', 'QUEUED', 'PUBLISHING', 'PUBLISHED', 'REQUIRES_RECONNECT'].includes(item.status) ||
+      (['SCHEDULED', 'QUEUED', 'PUBLISHING', 'PUBLISHED', 'REQUIRES_RECONNECT', 'BILLING_HOLD'].includes(item.status) ||
         item.providerErrorCode === 'AMBIGUOUS_DELIVERY'));
     if (superseded) return { scheduled: false };
 
