@@ -190,6 +190,19 @@ for (const replacement of [{providerAccountId: '-987', bindingRevision: 1}, {bin
   });
 }
 
+test('VK refuses a legacy scheduled post with no stored destination', async () => {
+    await seedConnected();
+    const post = await createPost(owner, scheduledInput(['vk']), {mirrorQueue});
+    const [row] = await publicationRows(post.id);
+    await getDb().update(publications).set({socialBindingDestinationId: null, socialBindingRevision: null})
+      .where(eq(publications.id, row.id));
+    const result = await processPublication(row.id, () => assert.fail('connector must not be resolved'));
+    assert.equal(result.status, 'REQUIRES_RECONNECT');
+    const [stored] = await publicationRows(post.id);
+    assert.equal(stored.providerErrorCode, 'VK_BINDING_CHANGED');
+    assert.equal(stored.providerRemoteId, null);
+});
+
 for (const disabled of [{ enabled: false }, { connectionStatus: 'DISCONNECTED' as const }]) {
   test('VK queued delivery rechecks disconnected/disabled account before credential lookup or provider transport', async () => {
     await seedConnected();
