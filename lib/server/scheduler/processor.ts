@@ -193,8 +193,7 @@ export async function processPublication(
   const row = await readPublication(publicationId);
   // Keep the actual pre-handoff account snapshot across AUTH persistence and IO.
   // R2 cancellation/release may become possible as soon as AUTH commits.
-  const ownerObserved: OwnerErrorObservation | undefined = ownerAccess &&
-    (row.publication.provider === 'TELEGRAM' || row.publication.provider === 'MAX')
+  const ownerObserved: OwnerErrorObservation | undefined = ownerAccess
     ? Object.freeze({id: row.account.id, userId: row.account.userId, provider: row.account.provider,
       connectionGeneration: row.account.connectionGeneration, bindingRevision: row.account.bindingRevision,
       providerAccountId: row.account.providerAccountId})
@@ -221,7 +220,7 @@ export async function processPublication(
     const scopedMedia = await readScopedMedia(row);
     if (scopedMedia === null) return await markScopeFailure(publicationId, claimed.attemptCount);
     if (row.publication.provider === 'VK' && (!row.account.enabled || row.account.connectionStatus !== 'CONNECTED')) {
-      return markFailure(publicationId, 'AUTH', 'VK_DISCONNECTED', 'Reconnect and enable the VK community before publishing.');
+      return markFailure(publicationId, 'AUTH', 'VK_DISCONNECTED', 'Reconnect and enable the VK community before publishing.', undefined, observed, ownerObserved);
     }
     if (resolveConnector === resolveRegisteredConnector && ((row.publication.provider === 'TELEGRAM' && process.env.TELEGRAM_BOT_TOKEN) || (row.publication.provider === 'MAX' && process.env.MAX_BOT_TOKEN)) &&
       (!row.account.enabled || row.account.connectionStatus !== 'CONNECTED')) {

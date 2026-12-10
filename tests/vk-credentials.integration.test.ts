@@ -7,7 +7,7 @@ import type { Pool } from 'pg';
 type Envelope = { ciphertext: string; iv: string; tag: string; keyVersion: string };
 type Tokens = { accessToken: string; refreshToken: string; deviceId: string; scopes: string[] };
 type VkApi = {
-  getVkAccessToken: (id: string) => Promise<string>;
+  getVkAccessToken: (id: string, expectedDestinationId?: string) => Promise<string>;
   startVkOAuth: (userId: string, accountId: string, communityId: string) => Promise<{ authorizationUrl: string }>;
   completeVkOAuth: (userId: string, input: { state: string; code: string; deviceId: string }, validator: (token: string, communityId: string) => Promise<{ destinationId: string; displayName: string }>) => Promise<void>;
   disconnectVkAccount: (userId: string, accountId: string) => Promise<void>;
@@ -61,6 +61,9 @@ test('native credential storage contains only authenticated envelopes and fresh 
   const tokens = await seed(api, pool, key, true); let calls = 0;
   globalThis.fetch = async () => { calls++; throw new Error('unexpected synthetic transport'); };
   const returned = await api.getVkAccessToken(accountId); assert.ok(returned === tokens.accessToken, 'fresh credential was not returned'); assert.equal(calls, 0);
+  assert.ok(await api.getVkAccessToken(accountId, '-12345') === tokens.accessToken);
+  await authFailure(() => api.getVkAccessToken(accountId, '-98765'));
+  assert.equal(calls, 0);
   const rows = await pool.query('SELECT * FROM vk_credentials WHERE account_id=$1', [accountId]);
   const stored = JSON.stringify(rows.rows);
   for (const value of [tokens.accessToken, tokens.refreshToken, tokens.deviceId]) assert.equal(stored.includes(value), false);

@@ -81,7 +81,7 @@ export async function completeVkOAuth(userId: string, input: { state: string; co
       const envelope = sealVkPayload({ accessToken: grant.accessToken, refreshToken: grant.refreshToken, deviceId: input.deviceId, scopes: grant.scopes }, { accountId, provider: 'VK', purpose: 'CREDENTIALS' }, config);
       await client.query('BEGIN'); await readVkAccount(client, accountId, userId);
       await client.query("INSERT INTO vk_credentials(account_id,ciphertext,iv,tag,key_version,expires_at,refresh_state) VALUES ($1,$2,$3,$4,$5,$6,'READY') ON CONFLICT(account_id) DO UPDATE SET ciphertext=EXCLUDED.ciphertext,iv=EXCLUDED.iv,tag=EXCLUDED.tag,key_version=EXCLUDED.key_version,expires_at=EXCLUDED.expires_at,refresh_state='READY',updated_at=now()", [accountId, envelope.ciphertext, envelope.iv, envelope.tag, envelope.keyVersion, new Date(Date.now() + grant.expiresIn * 1000)]);
-      await client.query("UPDATE social_accounts SET provider_account_id=$2,display_name=$3,connection_status='CONNECTED',enabled=true,updated_at=now() WHERE id=$1 AND user_id=$4", [accountId, destination.destinationId, destination.displayName, userId]);
+      await client.query("UPDATE social_accounts SET provider_account_id=$2,display_name=$3,connection_status='CONNECTED',enabled=true,binding_revision=binding_revision+1,updated_at=now() WHERE id=$1 AND user_id=$4", [accountId, destination.destinationId, destination.displayName, userId]);
       await client.query('COMMIT');
     });
   } catch (error) {
@@ -98,7 +98,7 @@ export async function disconnectVkAccount(userId: string, accountId: string): Pr
     await client.query('BEGIN'); await readVkAccount(client, accountId, userId);
     await client.query('DELETE FROM vk_credentials WHERE account_id=$1', [accountId]);
     await client.query('DELETE FROM vk_oauth_intents WHERE account_id=$1', [accountId]);
-    await client.query("UPDATE social_accounts SET enabled=false,connection_status='DISCONNECTED',provider_account_id=NULL,updated_at=now() WHERE id=$1 AND user_id=$2", [accountId, userId]);
+    await client.query("UPDATE social_accounts SET enabled=false,connection_status='DISCONNECTED',provider_account_id=NULL,binding_revision=binding_revision+1,updated_at=now() WHERE id=$1 AND user_id=$2", [accountId, userId]);
     await client.query('COMMIT');
   });
 }

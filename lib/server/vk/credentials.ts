@@ -31,7 +31,9 @@ export async function withVkAccountLock<T>(accountId: string, operation: (client
 }
 
 export async function readVkAccount(client: PoolClient, accountId: string, ownerId?: string, requireConnected = false) {
-  const result = await client.query<{ id: string; user_id: string; provider: string; enabled: boolean; connection_status: string }>('SELECT id,user_id,provider,enabled,connection_status FROM social_accounts WHERE id=$1 FOR UPDATE', [accountId]);
+  const result = await client.query<{ id: string; user_id: string; provider: string; enabled: boolean;
+    connection_status: string; provider_account_id: string | null }>(
+    'SELECT id,user_id,provider,enabled,connection_status,provider_account_id FROM social_accounts WHERE id=$1 FOR UPDATE', [accountId]);
   const account = result.rows[0];
   if (!account || account.provider !== 'VK' || (ownerId !== undefined && account.user_id !== ownerId)) throw new VkOAuthError(ownerId === undefined ? 'AUTH' : 'NOT_FOUND');
   if (requireConnected && (!account.enabled || account.connection_status !== 'CONNECTED')) throw new VkOAuthError('AUTH');
@@ -45,11 +47,12 @@ function credentialPayload(raw: unknown): VkCredentialPayload {
   return value as VkCredentialPayload;
 }
 
-export async function getVkAccessToken(socialAccountId: string): Promise<string> {
+export async function getVkAccessToken(socialAccountId: string, expectedDestinationId?: string): Promise<string> {
   if (!socialAccountId) throw new VkOAuthError('AUTH');
   return withVkAccountLock(socialAccountId, async client => {
     await client.query('BEGIN');
-    await readVkAccount(client, socialAccountId, undefined, true);
+    const account = await readVkAccount(client, socialAccountId, undefined, true);
+    if (expectedDestinationId !== undefined && account.provider_account_id !== expectedDestinationId) throw new VkOAuthError('AUTH');
     const result = await client.query<CredentialRow>('SELECT ciphertext,iv,tag,key_version,expires_at,refresh_state FROM vk_credentials WHERE account_id=$1 FOR UPDATE', [socialAccountId]);
     const row = result.rows[0];
     if (!row || row.refresh_state !== 'READY') throw new VkOAuthError('AUTH');
@@ -63,7 +66,8 @@ export async function getVkAccessToken(socialAccountId: string): Promise<string>
     const grant = await requestVkGrant({ grant_type: 'refresh_token', refresh_token: payload.refreshToken, device_id: payload.deviceId, state: randomBytes(32).toString('base64url') }, config, payload.scopes);
     const envelope = sealVkPayload({ accessToken: grant.accessToken, refreshToken: grant.refreshToken, deviceId: payload.deviceId, scopes: grant.scopes }, binding, config);
     await client.query('BEGIN');
-    await readVkAccount(client, socialAccountId, undefined, true);
+    const current = await readVkAccount(client, socialAccountId, undefined, true);
+    if (expectedDestinationId !== undefined && current.provider_account_id !== expectedDestinationId) throw new VkOAuthError('AUTH');
     const updated = await client.query("UPDATE vk_credentials SET ciphertext=$2,iv=$3,tag=$4,key_version=$5,expires_at=$6,refresh_state='READY',updated_at=now() WHERE account_id=$1 AND refresh_state='UNCERTAIN'", [socialAccountId, envelope.ciphertext, envelope.iv, envelope.tag, envelope.keyVersion, new Date(Date.now() + grant.expiresIn * 1000)]);
     if (updated.rowCount !== 1) throw new VkOAuthError('AUTH');
     await client.query('COMMIT');
