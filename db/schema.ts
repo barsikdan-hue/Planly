@@ -519,3 +519,60 @@ export const sharedFeedDecisions=pgTable('shared_feed_decisions',{
  uniqueIndex('shared_feed_owner_source_revision_uq').on(table.userId,table.shareId,table.sourceRevision),
  check('shared_feed_result_shape',sql`(${table.decision}='DISLIKE' AND ${table.postId} IS NULL AND ${table.scheduledAt} IS NULL) OR (${table.decision}='LIKE' AND ${table.personalItemId} IS NOT NULL AND ${table.postId} IS NOT NULL AND ${table.scheduledAt} IS NOT NULL)`),
 ]);
+
+export const billingModeEnum = pgEnum('billing_mode', ['TEST', 'LIVE']);
+export const billingInvoiceStatusEnum = pgEnum('billing_invoice_status', ['PENDING', 'CONFIRMED']);
+
+export const billingInvoices = pgTable('billing_invoices', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  invId: bigint('inv_id', { mode: 'bigint' }).notNull().generatedAlwaysAsIdentity(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  mode: billingModeEnum('mode').notNull(),
+  operationId: uuid('operation_id').notNull(),
+  requestHash: text('request_hash').notNull(),
+  amountKopeks: integer('amount_kopeks').notNull(),
+  currency: text('currency').notNull(),
+  tariffVersion: integer('tariff_version').notNull(),
+  status: billingInvoiceStatusEnum('status').notNull().default('PENDING'),
+  createdAt,
+}, table => [
+  unique('billing_invoice_inv_id_uq').on(table.invId),
+  unique('billing_invoice_operation_uq').on(table.userId, table.mode, table.operationId),
+  unique('billing_invoice_binding_uq').on(table.id, table.userId, table.mode),
+  check('billing_invoice_positive_id', sql`${table.invId} > 0`),
+  check('billing_invoice_tariff', sql`${table.amountKopeks} = 100000 AND ${table.currency} = 'RUB' AND ${table.tariffVersion} = 1`),
+]);
+
+export const billingPayments = pgTable('billing_payments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  invoiceId: uuid('invoice_id').notNull().unique(),
+  userId: text('user_id').notNull(),
+  mode: billingModeEnum('mode').notNull(),
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true, mode: 'date' }).notNull(),
+}, table => [
+  unique('billing_payment_binding_uq').on(table.id, table.userId, table.mode),
+  foreignKey({ name: 'billing_payment_invoice_fk', columns: [table.invoiceId, table.userId, table.mode],
+    foreignColumns: [billingInvoices.id, billingInvoices.userId, billingInvoices.mode] }).onDelete('restrict'),
+]);
+
+export const billingPeriods = pgTable('billing_periods', {
+  paymentId: uuid('payment_id').primaryKey(),
+  userId: text('user_id').notNull(),
+  mode: billingModeEnum('mode').notNull(),
+  startsAt: timestamp('starts_at', { withTimezone: true, mode: 'date' }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true, mode: 'date' }).notNull(),
+}, table => [
+  foreignKey({ name: 'billing_period_payment_fk', columns: [table.paymentId, table.userId, table.mode],
+    foreignColumns: [billingPayments.id, billingPayments.userId, billingPayments.mode] }).onDelete('restrict'),
+  check('billing_period_order', sql`${table.endsAt} > ${table.startsAt}`),
+  index('billing_period_user_mode_start_idx').on(table.userId, table.mode, table.startsAt),
+]);
+
+export const billingEntitlements = pgTable('billing_entitlements', {
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  mode: billingModeEnum('mode').notNull(),
+  paidThrough: timestamp('paid_through', { withTimezone: true, mode: 'date' }).notNull(),
+  updatedAt,
+}, table => [
+  primaryKey({ columns: [table.userId, table.mode] }),
+]);
