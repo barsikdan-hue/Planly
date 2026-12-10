@@ -1,8 +1,30 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { accountEmailVerifications, billingEntitlements, users } from '../../../db/schema.ts';
 import type { BillingAccess, BillingMode } from '../../contracts/billing.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
 import { getOwnerEmail } from '../env.ts';
+import { readM2Features } from '../auth/account-config.ts';
+
+export class BillingWriteDenied extends Error {
+  readonly unavailable: boolean;
+  constructor(unavailable: boolean) {
+    super('BILLING_WRITE_DENIED');
+    this.unavailable = unavailable;
+  }
+}
+
+// The caller holds the user's row lock before touching any owned content.
+export async function requireBillingWrite(tx: AuthTransaction, userId: string): Promise<void> {
+  const { kind } = readM2Features();
+  if (kind === 'LEGACY') return;
+  const mode = process.env.LENTARO_BILLING_MODE;
+  if (kind !== 'ENFORCED' || (mode !== 'TEST' && mode !== 'LIVE')) throw new BillingWriteDenied(true);
+  const [clock] = await tx.select({ at: sql<Date>`clock_timestamp()`.mapWith(users.createdAt) })
+    .from(users).where(eq(users.id, userId));
+  if (!clock || (await readBillingAccess(tx, userId, clock.at, mode)).mode === 'READ_ONLY') {
+    throw new BillingWriteDenied(false);
+  }
+}
 
 export async function readBillingAccess(
   tx: Pick<AuthTransaction, 'select'>,

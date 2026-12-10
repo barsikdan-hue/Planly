@@ -18,6 +18,7 @@ import { insertPostRelations } from './post-relations-insert.ts';
 import { CreationConflictError, creationInputHash, creationKeySchema } from './post-idempotency.ts';
 import { postEditBlockedReason, PostEditConflictError, samePostInput, isOnlyPostCancellation } from './post-editability.ts';
 import { requireManualWrite } from './auth/manual-access.ts';
+import { requireBillingWrite } from './billing/access.ts';
 import { LibrarySourceConflictError } from './library-conversion-error.ts';
 import { LibrarySourceStaleError, lockOwnerSchedule, occupiedSlotMinutes, PlannerSlotConflictError, requirePlannerAccounts, SwipeApprovalValidationError } from './planner-slots.ts';
 import { slotMinuteKey } from '../planner-slots.ts';
@@ -181,6 +182,7 @@ export async function createPost(
       if (occupied.has(slotMinuteKey(schedules[0]!))) throw new PlannerSlotConflictError();
     }
     const accounts = await validatePostRelations(tx, userId, input);
+    await requireBillingWrite(tx, userId);
     const now = new Date();
     if (swipeReview && schedules.some(value => value !== null && Date.parse(value) < now.getTime()+60_000)) throw new PlannerSlotConflictError();
     const inserted = await tx.insert(posts).values({
@@ -255,6 +257,7 @@ export async function updatePost(
     const blockedReason = postEditBlockedReason(history);
     if (blockedReason) throw new PostEditConflictError(blockedReason);
     const accounts = await validatePostRelations(tx, userId, input);
+    if (!isOnlyPostCancellation(current, input)) await requireBillingWrite(tx, userId);
     await tx.update(posts)
       .set({
         title: input.title ?? null,

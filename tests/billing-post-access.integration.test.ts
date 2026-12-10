@@ -1,0 +1,58 @@
+import { randomUUID } from 'node:crypto';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { eq } from 'drizzle-orm';
+import { closeDb, getDb } from '../db/index.ts';
+import { accountEmailVerifications, billingEntitlements, posts, socialAccounts, socialBindings, users } from '../db/schema.ts';
+import { socialConnectionConfig } from '../lib/server/social-connections/config.ts';
+import type { SavePostInput } from '../lib/contracts/planner.ts';
+import { BillingWriteDenied } from '../lib/server/billing/access.ts';
+import { createPost, updatePost } from '../lib/server/posts.ts';
+
+test('post creation and edits require paid access, while cancellation remains available', async () => {
+  const url = new URL(process.env.DATABASE_URL ?? '');
+  assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname) && url.pathname === '/planly_test');
+  const db = getDb(), userId = randomUUID();
+  const env = { LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true',
+    LENTARO_BILLING_MODE: 'TEST', TELEGRAM_BOT_TOKEN: '1:synthetic_token_only_for_tests',
+    TELEGRAM_MINI_APP_URL: 'https://t.me/LentaroTestBot' };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  const options = { mirrorQueue: async () => undefined };
+  const input: SavePostInput = { status: 'READY', baseText: 'Billing check', mediaIds: [],
+    targets: [{ provider: 'telegram', textOverride: null, scheduledAt: new Date(Date.now() + 3_600_000).toISOString() }] };
+  Object.assign(process.env, env);
+  try {
+    await db.insert(users).values({ id: userId, email: userId + '@example.test', displayName: 'Billing posts',
+      authInitialized: true, accessState: 'ACTIVE' });
+    const accountId = randomUUID(), destinationId = '-100123456789';
+    await db.insert(socialAccounts).values({ id: accountId, userId, provider: 'TELEGRAM', displayName: 'Telegram',
+      enabled: true, connectionStatus: 'CONNECTED', bindingRevision: 1, providerAccountId: destinationId });
+    await db.insert(socialBindings).values({ accountId, userId, provider: 'TELEGRAM', destinationId,
+      humanId: '123', botId: '1', revision: 1, sessionVersion: 0, checkedAt: new Date(),
+      configRevision: socialConnectionConfig('TELEGRAM').revision });
+    await db.insert(accountEmailVerifications).values({ userId, verifiedAt: new Date() });
+    await assert.rejects(createPost(userId, input, options), BillingWriteDenied);
+    assert.equal((await db.select().from(posts).where(eq(posts.userId, userId))).length, 0);
+    await db.insert(billingEntitlements).values({ userId, mode: 'TEST', paidThrough: new Date(Date.now() + 3_600_000) });
+    const post = await createPost(userId, input, options);
+    assert.equal(post.status, 'READY');
+
+    await db.update(billingEntitlements).set({ paidThrough: new Date(0) }).where(eq(billingEntitlements.userId, userId));
+    await assert.rejects(updatePost(userId, post.id, { ...input, baseText: 'Restricted edit' }, options), BillingWriteDenied);
+    const canceled = await updatePost(userId, post.id, { ...input, status: 'DRAFT',
+      targets: input.targets.map(target => ({ ...target, scheduledAt: null })) }, options);
+    assert.equal(canceled.status, 'DRAFT');
+    assert.equal(canceled.targets[0].scheduledAt, null);
+  } finally {
+    try {
+      await db.delete(billingEntitlements).where(eq(billingEntitlements.userId, userId));
+      await db.delete(users).where(eq(users.id, userId));
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await closeDb();
+    }
+  }
+});
