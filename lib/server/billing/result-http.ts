@@ -1,7 +1,7 @@
 import { PayloadLimitError, readBoundedText } from '../analytics/body.ts';
 import { readM2Features } from '../auth/account-config.ts';
 import { confirmInvoicePayment } from './confirm-payment.ts';
-import { InvalidPaymentResult, verifyResult } from './robokassa-result.ts';
+import { InvalidPaymentResult, isRobokassaHash, verifyResult } from './robokassa-result.ts';
 
 const headers = { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' };
 
@@ -14,8 +14,7 @@ export async function handleRobokassaResult(request: Request): Promise<Response>
 
   const hashAlgorithm = process.env.ROBOKASSA_HASH_ALGORITHM;
   const password2 = process.env[mode === 'TEST' ? 'ROBOKASSA_TEST_PASSWORD2' : 'ROBOKASSA_LIVE_PASSWORD2'];
-  if (!password2 || (hashAlgorithm !== 'md5' && hashAlgorithm !== 'sha256' &&
-      hashAlgorithm !== 'sha384' && hashAlgorithm !== 'sha512')) return reply(503, 'Billing unavailable');
+  if (!password2 || !isRobokassaHash(hashAlgorithm)) return reply(503, 'Billing unavailable');
 
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') {
     return reply(415, 'Unsupported content type');

@@ -4,6 +4,10 @@ import type { BillingMode } from '../../contracts/billing.ts';
 const digestLengths = { md5: 32, sha256: 64, sha384: 96, sha512: 128 } as const;
 export type RobokassaHash = keyof typeof digestLengths;
 
+export function isRobokassaHash(value: string | undefined): value is RobokassaHash {
+  return value !== undefined && Object.hasOwn(digestLengths, value);
+}
+
 type ResultConfig = { mode: BillingMode; hashAlgorithm: RobokassaHash; password2: string };
 
 export class InvalidPaymentResult extends Error {
@@ -20,7 +24,7 @@ export type VerifiedPaymentProof = Readonly<{
 
 export function verifyResult(raw: string, config: ResultConfig): VerifiedPaymentProof {
   const { mode, hashAlgorithm, password2 } = config;
-  if ((mode !== 'TEST' && mode !== 'LIVE') || !Object.hasOwn(digestLengths, hashAlgorithm) || !password2) {
+  if ((mode !== 'TEST' && mode !== 'LIVE') || !isRobokassaHash(hashAlgorithm) || !password2) {
     throw new Error('BILLING_CONFIG_UNAVAILABLE');
   }
   if (Buffer.byteLength(raw, 'utf8') > 8192) throw new InvalidPaymentResult();

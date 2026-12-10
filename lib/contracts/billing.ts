@@ -5,3 +5,13 @@ export type BillingAccess = {
   paidThrough: string | null;
   emailVerified: boolean;
 };
+
+export type InvoiceDto = {
+  id: string;
+  invId: string;
+  mode: BillingMode;
+  status: 'PENDING' | 'PAID';
+  amountKopeks: 100000;
+  currency: 'RUB';
+  checkout: { action: string; fields: Record<string, string> } | null;
+};
