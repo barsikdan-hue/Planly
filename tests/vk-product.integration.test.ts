@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
-import { mediaAssets, postMedia, publications, socialAccounts, users, vkCredentials } from '../db/schema.ts';
+import { accountEmailVerifications, billingEntitlements, mediaAssets, postMedia, publications, socialAccounts, users, vkCredentials } from '../db/schema.ts';
 import { ensureOwnerSocialAccounts, listSocialAccounts } from '../lib/server/social-accounts.ts';
 import { createPost, listPlannerPosts } from '../lib/server/posts.ts';
 import { processPublication } from '../lib/server/scheduler/processor.ts';
@@ -23,6 +23,7 @@ const due = '2030-01-01T09:00:00.000Z';
 const mirrorQueue = async () => {};
 
 beforeEach(async () => {
+  await getDb().delete(billingEntitlements).where(inArray(billingEntitlements.userId, [owner, otherOwner]));
   await getDb().delete(users).where(inArray(users.id, [owner, otherOwner]));
   await getDb().insert(users).values([
     { id: owner, email: 'vk-product-owner@example.test', displayName: 'VK owner' },
@@ -30,6 +31,7 @@ beforeEach(async () => {
   ]);
 });
 after(async () => {
+  await getDb().delete(billingEntitlements).where(inArray(billingEntitlements.userId, [owner, otherOwner]));
   await getDb().delete(users).where(inArray(users.id, [owner, otherOwner]));
   await closeDb();
 });
@@ -123,21 +125,28 @@ test('VK Publish Now uses the existing input/create/processor path for three ind
   assertSecretFree(publicPosts);
 });
 
-for (const scenario of ['allowed', 'vk-denied', 'blocked-during-check'] as const) {
+for (const scenario of ['allowed', 'vk-denied', 'blocked-during-check', 'subscription-ends-during-check'] as const) {
 test(`registered VK worker respects current agent posting rights (${scenario})`, async () => {
   const hasPostingRights = scenario !== 'vk-denied';
   const shouldSend = scenario === 'allowed';
+  const billingEnds = scenario === 'subscription-ends-during-check';
   const flag = 'LENTARO_VK_AGENT_CONNECTIONS_ENABLED';
   const env = {
     [flag]: 'true', VK_CLIENT_ID: '123456', VK_SERVICE_TOKEN: 'synthetic-service-token',
     VK_REDIRECT_URI: 'https://planly.example.test/api/social-accounts/vk/callback',
     VK_CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('base64'), VK_CREDENTIAL_KEY_VERSION: '1',
+    ...(billingEnds ? {LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true',
+      LENTARO_BILLING_MODE: 'TEST'} : {}),
   };
   const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   const previousFetch = globalThis.fetch;
   Object.assign(process.env, env);
   try {
     await getDb().update(users).set({role: 'USER', authInitialized: true, accessState: 'ACTIVE'}).where(eq(users.id, owner));
+    if (billingEnds) {
+      await getDb().insert(accountEmailVerifications).values({userId: owner, verifiedAt: new Date()});
+      await getDb().insert(billingEntitlements).values({userId: owner, mode: 'TEST', paidThrough: new Date('2031-01-01T00:00:00Z')});
+    }
     await seedConnected();
     const accountId = 'vk-product-VK';
     const envelope = sealVkPayload({accessToken: token, refreshToken: 'synthetic-refresh', deviceId: 'synthetic-device',
@@ -156,17 +165,25 @@ test(`registered VK worker respects current agent posting rights (${scenario})`,
         if (scenario === 'blocked-during-check') {
           await getDb().update(users).set({accessState: 'BLOCKED'}).where(eq(users.id, owner));
         }
+        if (billingEnds) {
+          await getDb().update(billingEntitlements).set({paidThrough: new Date(0)}).where(eq(billingEntitlements.userId, owner));
+        }
         return api({groups: [{id: 123, type: 'group', name: 'Synthetic community',
           is_admin: hasPostingRights ? 1 : 0, admin_level: hasPostingRights ? 2 : 0}]});
       }
       assert.equal(body.get('owner_id'), '-123');
       return api({post_id: 44});
     };
-    assert.equal((await processPublication(row.id)).status, shouldSend ? 'PUBLISHED' : 'REQUIRES_RECONNECT');
+    assert.equal((await processPublication(row.id)).status, billingEnds ? 'BILLING_HOLD' : shouldSend ? 'PUBLISHED' : 'REQUIRES_RECONNECT');
     assert.equal((await processPublication(row.id)).skipped, true);
     assert.deepEqual(calls, shouldSend ? ['/method/groups.getById', '/method/wall.post'] : ['/method/groups.getById']);
     const [stored] = await publicationRows(post.id);
     assert.equal(stored.providerRemoteId, shouldSend ? '-123_44' : null);
+    if (billingEnds) {
+      assert.equal(stored.status, 'BILLING_HOLD');
+      assert.equal(stored.normalizedErrorType, null);
+      assert.equal(stored.attemptCount, 1);
+    }
     if (scenario === 'blocked-during-check') {
       assert.equal(stored.providerErrorCode, 'VK_LOCAL_ACCESS_CHANGED');
       const [account] = await getDb().select().from(socialAccounts).where(eq(socialAccounts.id, accountId));
