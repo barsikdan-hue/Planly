@@ -4,6 +4,12 @@ import { mediaAssets, socialAccounts } from '../../db/schema.ts';
 import { toDbProvider, type SavePostInput } from '../contracts/planner.ts';
 import { PublicationContentError, validatePublicationContent, type PublicationMediaMetadata } from '../publication-content.ts';
 
+export class VkDestinationChangedError extends Error {
+  constructor() {
+    super('Сообщество VK изменилось. Обнови данные и проверь адресата перед отправкой.');
+  }
+}
+
 export async function validatePostRelations(
   tx: Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0],
   userId: string,
@@ -26,8 +32,13 @@ export async function validatePostRelations(
 
   const providers = input.targets.map(target => toDbProvider(target.provider));
   if (!providers.length) return new Map<string, string>();
-  const accounts = await tx.select().from(socialAccounts)
+  const accountQuery = tx.select().from(socialAccounts)
     .where(and(eq(socialAccounts.userId, userId), inArray(socialAccounts.provider, providers)));
+  const accounts = await (input.expectedVkDestinationId ? accountQuery.for('update') : accountQuery);
+  if (input.expectedVkDestinationId &&
+      !accounts.some(account => account.provider === 'VK' && account.providerAccountId === input.expectedVkDestinationId)) {
+    throw new VkDestinationChangedError();
+  }
   if (accounts.length !== new Set(providers).size) throw new Error('Social account not found');
   return new Map(accounts.map(account => [account.provider, account.id]));
 }

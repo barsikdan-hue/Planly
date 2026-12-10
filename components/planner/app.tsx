@@ -663,6 +663,13 @@ export default function PlannerApp({ showAdmin = false }: { showAdmin?: boolean 
         if (draftRef.current.id === id) setDraft(current => ({ ...current, editBlockedReason: error.message }));
     };
 
+    const withDisplayedVkDestination = (input: ComposerPostInput): ComposerPostInput => {
+        if (input.status !== 'READY' || !input.targets.some(target => target.provider === 'vk')) return input;
+        const destination = data.socialAccounts.find(account => account.provider === 'vk')?.providerAccountId;
+        if (!destination) throw new Error('Подключи сообщество VK в разделе «Соцсети».');
+        return { ...input, expectedVkDestinationId: destination };
+    };
+
     const save = async (post: Post, status: Status) => {
         const context=ownerContext;
         if (!isOwnerCurrent(ownerContext)) return;
@@ -677,7 +684,7 @@ export default function PlannerApp({ showAdmin = false }: { showAdmin?: boolean 
         const revision = editorRevision.current;
         const token = editorToken.current;
         try {
-            const result = await submitEditor(post, () => toSavePostInput(post, status), status, token);
+            const result = await submitEditor(post, () => withDisplayedVkDestination(toSavePostInput(post, status)), status, token);
             if(!isOwnerCurrent(context))return;
             const saved = fromServerPost(result.saved);
             setData(current => ({ ...current, posts: current.posts.some(item => item.id === saved.id) ? current.posts.map(item => item.id === saved.id ? saved : item) : [saved, ...current.posts] }));
@@ -1068,7 +1075,7 @@ export default function PlannerApp({ showAdmin = false }: { showAdmin?: boolean 
         const revision = editorRevision.current;
         const token = editorToken.current;
         try {
-            const result=await submitEditor(post,()=>toPublishNowInput(post),'now',token);
+            const result=await submitEditor(post,()=>withDisplayedVkDestination(toPublishNowInput(post)),'now',token);
             if(!isOwnerCurrent(context))return;
             const saved=fromServerPost(result.saved);
             setData(current=>({...current,posts:current.posts.some(item=>item.id===saved.id) ? current.posts.map(item=>item.id===saved.id ? saved : item) : [saved,...current.posts]}));

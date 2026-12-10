@@ -16,6 +16,7 @@ export const savePostInputSchema = z.object({
   title: z.string().trim().max(200).nullable().optional(),
   baseText: z.string().trim().max(20_000),
   status: postStatusSchema,
+  expectedVkDestinationId: z.string().regex(/^-[1-9]\d{0,31}$/).optional(),
   targets: z.array(z.object({
     provider: providerSchema,
     textOverride: z.string().max(20_000).nullable().default(null),

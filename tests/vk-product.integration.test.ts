@@ -159,6 +159,18 @@ for (const mode of ['success', 'auth', 'ambiguous'] as const) {
   });
 }
 
+test('VK scheduling rejects a community different from the one displayed in the editor', async () => {
+  await seedConnected();
+  await assert.rejects(
+    createPost(owner, {...scheduledInput(['vk']), expectedVkDestinationId: '-987'}, {mirrorQueue}),
+    {message: /Сообщество VK изменилось/},
+  );
+  assert.equal((await listPlannerPosts(owner)).length, 0);
+  const saved = await createPost(owner, {...scheduledInput(['vk']), expectedVkDestinationId: '-123'}, {mirrorQueue});
+  const [publication] = await publicationRows(saved.id);
+  assert.equal(publication.socialBindingDestinationId, '-123');
+});
+
 for (const replacement of [{providerAccountId: '-987', bindingRevision: 1}, {bindingRevision: 1}]) {
   test(`VK scheduled post rejects a replacement binding (${JSON.stringify(replacement)})`, async () => {
     await seedConnected();
