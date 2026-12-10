@@ -1123,7 +1123,7 @@ export default function PlannerApp({ showAdmin = false }: { showAdmin?: boolean 
         },
         save: (post: Post, status: Status) => { if (isCurrentComposerEditor(composerContext)) return save(post, status); },
         publishNow: (post: Post) => { if (isCurrentComposerEditor(composerContext)) return publishNow(post); },
-        saving: saveBusy, accounts,
+        saving: saveBusy, accounts, vkAccount: data.socialAccounts.find(account => account.provider === 'vk'),
         editBlockedReason: editorBlockedReason, duplicatePost: () => duplicatePost(draftRef.current, true) };
 
     const updateAccount = async (id: string, enabled: boolean) => {
