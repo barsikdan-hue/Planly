@@ -84,6 +84,29 @@ test('delayed job does not publish early and fires after due time', async () => 
   }
 });
 
+test('a stale active delivery returns to delayed without spending a BullMQ attempt', async () => {
+  const runtime = await startPublicationWorker(resolver, { reconcileIntervalMs: 0 });
+  try {
+    const id = await schedule(60_000);
+    const queue = getPublicationQueue();
+    const original = await queue.getJob(id);
+    assert.ok(original);
+    await original.promote();
+    await waitFor(async () => (await queue.getJob(id))?.isDelayed() ?? false);
+    const delayed = await queue.getJob(id);
+    assert.equal(delayed?.attemptsMade, 0);
+    assert.equal((await statusOf(id))?.attemptCount, 0);
+    assert.equal(publishCalls, 0);
+
+    await getDb().update(publications).set({ scheduledAt: new Date(0) }).where(eq(publications.id, id));
+    await delayed!.promote();
+    await waitFor(async () => (await statusOf(id))?.status === 'PUBLISHED');
+    assert.equal(publishCalls, 1);
+  } finally {
+    await runtime.close();
+  }
+});
+
 test('duplicate queue delivery after success does not publish twice', async () => {
   const runtime = await startPublicationWorker(resolver, { retryDelaysMs: [20, 40, 60, 80], reconcileIntervalMs: 0 });
   try {

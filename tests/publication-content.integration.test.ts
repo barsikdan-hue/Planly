@@ -8,7 +8,7 @@ import { apiError } from '../lib/server/http.ts';
 import { runDuePublications } from '../lib/server/scheduler/tick.ts';
 import { processPublicationJob } from '../lib/server/scheduler/worker.ts';
 import type { PublicationJob } from '../lib/server/scheduler/queue.ts';
-import type { Job } from 'bullmq';
+import { DelayedError, type Job } from 'bullmq';
 import { createOwnerSession, SESSION_COOKIE_NAME } from '../lib/server/auth/session.ts';
 import { POST as postsPOST } from '../app/api/posts/route.ts';
 
@@ -133,16 +133,20 @@ test('worker ignores stale queue deliveries before the database schedule or retr
   const created = await createPost(ownerId, { baseText: 'future', status: 'READY', mediaIds: [],
     targets: [{ ...target('telegram'), scheduledAt: future.toISOString() }] }, options);
   const [publication] = await db.select().from(publications).where(eq(publications.postId, created.id));
-  const job = { data: { publicationId: publication.id }, opts: { attempts: 5 } } as Job<PublicationJob>;
+  const delayed: Array<[number, string]> = [];
+  const job = { data: { publicationId: publication.id }, opts: { attempts: 5 },
+    async moveToDelayed(timestamp: number, token: string) { delayed.push([timestamp, token]); },
+  } as Job<PublicationJob>;
   const resolver = () => { throw new Error('Early arrival must not resolve a connector'); };
-  await processPublicationJob(job, resolver);
+  await assert.rejects(processPublicationJob(job, resolver, {}, 'fixture-lock'), DelayedError);
   let [current] = await db.select().from(publications).where(eq(publications.id, publication.id));
   assert.equal(current.status, 'SCHEDULED');
   assert.equal(current.attemptCount, 0);
 
   await db.update(publications).set({ status: 'QUEUED', scheduledAt: past, nextRetryAt: future }).where(eq(publications.id, publication.id));
-  await processPublicationJob(job, resolver);
+  await assert.rejects(processPublicationJob(job, resolver, {}, 'fixture-lock'), DelayedError);
   [current] = await db.select().from(publications).where(eq(publications.id, publication.id));
   assert.equal(current.status, 'QUEUED');
   assert.equal(current.attemptCount, 0);
+  assert.deepEqual(delayed, [[future.getTime(), 'fixture-lock'], [future.getTime(), 'fixture-lock']]);
 });

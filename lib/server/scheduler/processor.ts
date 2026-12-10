@@ -16,6 +16,7 @@ export type ProcessPublicationResult = {
   skipped?: boolean;
   errorType?: PublicationErrorType;
   retryAfterMs?: number;
+  deferUntil?: number;
 };
 
 type PublicationDb = ReturnType<typeof getDb> | Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
@@ -30,6 +31,15 @@ function dueConditions(cutoff?: Date) {
 function isDue(row: typeof publications.$inferSelect, cutoff?: Date): boolean {
   return !cutoff || Boolean(row.scheduledAt && row.scheduledAt <= cutoff &&
     (!row.nextRetryAt || row.nextRetryAt <= cutoff));
+}
+
+function skippedPublication(row: typeof publications.$inferSelect, cutoff?: Date): ProcessPublicationResult {
+  const result: ProcessPublicationResult = { status: row.status, skipped: true };
+  if (cutoff && row.scheduledAt && (row.status === 'SCHEDULED' || row.status === 'QUEUED')) {
+    const deadline = Math.max(row.scheduledAt.getTime(), row.nextRetryAt?.getTime() ?? 0);
+    if (deadline > cutoff.getTime()) result.deferUntil = deadline;
+  }
+  return result;
 }
 
 async function admitBillingHandoff(tx: AuthTransaction, publication: typeof publications.$inferSelect, attempt?: number, cutoff?: Date) {
@@ -194,7 +204,7 @@ export async function processPublication(
   }
 
   if (!isDue(initial.publication, dueBy)) {
-    return { status: initial.publication.status, skipped: true };
+    return skippedPublication(initial.publication, dueBy);
   }
   if (await readScopedMedia(initial) === null) return markScopeFailure(publicationId, undefined, dueBy);
   const billingEnabled = readM2Features().kind !== 'LEGACY';
@@ -203,7 +213,7 @@ export async function processPublication(
       await tx.select({ id: users.id }).from(users).where(eq(users.id, initial.publication.userId)).for('update');
       return admitBillingHandoff(tx, initial.publication, undefined, dueBy);
     });
-    if (!admitted) return { status: (await readPublication(publicationId)).publication.status, skipped: true };
+    if (!admitted) return skippedPublication((await readPublication(publicationId)).publication, dueBy);
   }
   if (!await hasCurrentManualAccess(initial.publication.userId)) return markAccessExpired(publicationId, undefined, dueBy);
 
@@ -217,7 +227,7 @@ export async function processPublication(
     await getDb().update(publications).set({status:'REQUIRES_RECONNECT',normalizedErrorType:'AUTH',providerErrorCode:'PERSONAL_PROVIDER_SETUP_REQUIRED',providerErrorMessage:'Personal provider setup is required.',nextRetryAt:null,updatedAt:new Date()})
       .where(and(eq(publications.id,publicationId),inArray(publications.status,['SCHEDULED','QUEUED']),dueConditions(dueBy)));
     const latest=await readPublication(publicationId);
-    return {status:latest.publication.status,skipped:true};
+    return skippedPublication(latest.publication, dueBy);
   }
 
   const now = new Date();
@@ -237,7 +247,7 @@ export async function processPublication(
 
   if (!claimed) {
     const latest = await readPublication(publicationId);
-    return { status: latest.publication.status, skipped: true };
+    return skippedPublication(latest.publication, dueBy);
   }
 
   const row = await readPublication(publicationId);
