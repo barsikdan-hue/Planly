@@ -1,10 +1,12 @@
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { closeDb, getDb, getPool } from '../db/index.ts';
-import { libraryItems, libraryItemMedia, mediaAssets, postMedia, posts, postTargets, publications, sessions, socialAccounts, users } from '../db/schema.ts';
+import { accountEmailVerifications, billingEntitlements, libraryItems, libraryItemMedia, mediaAssets, mediaUploadIntents,
+  postMedia, posts, postTargets, publications, sessions, socialAccounts, users } from '../db/schema.ts';
 import { createMediaAsset, deleteMediaAsset, listMediaAssetsWithPreview } from '../lib/server/media.ts';
 import type { ObjectStorage } from '../lib/server/storage.ts';
+import { BillingWriteDenied } from '../lib/server/billing/access.ts';
 
 const ownerA='media-owner-a', ownerB='media-owner-b';
 function png() { return new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1]); }
@@ -18,6 +20,42 @@ function fakeStorage() {
   };
   return { storage, puts, deletes };
 }
+
+test('M2 upload denies unpaid storage writes and compensates when access expires during upload', async () => {
+  const db = getDb();
+  const env = { LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true', LENTARO_BILLING_MODE: 'TEST' };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  const fake = fakeStorage();
+  const file = new File([png()], 'billing.png', { type: 'image/png' });
+  Object.assign(process.env, env);
+  try {
+    await db.update(users).set({ authInitialized: true, accessState: 'ACTIVE' }).where(eq(users.id, ownerA));
+    await db.insert(accountEmailVerifications).values({ userId: ownerA, verifiedAt: new Date() });
+    await assert.rejects(createMediaAsset(ownerA, file, fake.storage), BillingWriteDenied);
+    assert.deepEqual(fake.puts, []);
+    await db.insert(billingEntitlements).values({ userId: ownerA, mode: 'TEST', paidThrough: new Date(Date.now() + 60_000) });
+    const saved = await createMediaAsset(ownerA, file, fake.storage);
+    const racingStorage: ObjectStorage = {
+      ...fake.storage,
+      async put(key, bytes, mimeType) {
+        await fake.storage.put(key, bytes, mimeType);
+        await db.update(billingEntitlements).set({ paidThrough: new Date(0) }).where(eq(billingEntitlements.userId, ownerA));
+      },
+    };
+    await assert.rejects(createMediaAsset(ownerA, file, racingStorage), BillingWriteDenied);
+    assert.deepEqual(fake.deletes, [fake.puts[1]]);
+    assert.deepEqual((await listMediaAssetsWithPreview(ownerA, fake.storage)).map(asset => asset.id), [saved.id]);
+    assert.equal((await db.select().from(mediaUploadIntents).where(eq(mediaUploadIntents.userId, ownerA))).length, 0);
+  } finally {
+    try { await db.delete(billingEntitlements).where(eq(billingEntitlements.userId, ownerA)); }
+    finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  }
+});
 
 beforeEach(async()=>{
   const db=getDb();
