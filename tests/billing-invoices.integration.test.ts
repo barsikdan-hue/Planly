@@ -6,11 +6,13 @@ import { closeDb, getDb } from '../db/index.ts';
 import { accountEmailVerifications, billingInvoices, users } from '../db/schema.ts';
 import { ForbiddenError } from '../lib/server/auth/access.ts';
 import { BillingOperationConflict, createMonthlyInvoice } from '../lib/server/billing/invoices.ts';
+import { createOwnerSession, SESSION_COOKIE_NAME } from '../lib/server/auth/session.ts';
+import { listManagedUsers } from '../lib/server/auth/user-management.ts';
 
 test('invoice creation serializes retries and requires a verified active customer', async () => {
   const url = new URL(process.env.DATABASE_URL ?? '');
   assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname) && url.pathname === '/planly_test');
-  const db = getDb(), userId = randomUUID(), operation = randomUUID();
+  const db = getDb(), userId = randomUUID(), adminId = randomUUID(), operation = randomUUID();
   try {
     await db.insert(users).values({ id: userId, email: userId + '@example.test', displayName: 'Invoice',
       authInitialized: true, accessState: 'ACTIVE' });
@@ -30,10 +32,30 @@ test('invoice creation serializes retries and requires a verified active custome
     await db.update(users).set({ accessState: 'BLOCKED' }).where(eq(users.id, userId));
     await assert.rejects(createMonthlyInvoice(userId, randomUUID(), 'TEST'), ForbiddenError);
     assert.equal((await db.select().from(billingInvoices).where(eq(billingInvoices.userId, userId))).length, 2);
+    await db.insert(users).values({ id: adminId, email: adminId + '@example.test', displayName: 'Billing admin',
+      role: 'ADMIN', authInitialized: true, accessState: 'ACTIVE' });
+    const cookie = SESSION_COOKIE_NAME + '=' + await createOwnerSession(adminId);
+    const settings = { LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true', LENTARO_BILLING_MODE: 'TEST' };
+    const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+    Object.assign(process.env, settings);
+    try {
+      const request = new Request('https://lentaro.example.test/api/admin/users', { headers: { cookie } });
+      const result = await listManagedUsers(request);
+      const row = result.users.find(user => user.id === userId);
+      assert.ok(row && 'billing' in row);
+      assert.deepEqual(row.billing, { mode: 'TEST', pending: 1, confirmed: 0, emailVerified: true, paidThrough: null });
+      assert.doesNotMatch(JSON.stringify(row.billing), /mismatched|requestHash|operationId/);
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   } finally {
     try {
       await db.delete(billingInvoices).where(eq(billingInvoices.userId, userId));
       await db.delete(users).where(eq(users.id, userId));
+      await db.delete(users).where(eq(users.id, adminId));
     } finally { await closeDb(); }
   }
 });
