@@ -4,10 +4,11 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
-import { mediaAssets, postMedia, publications, socialAccounts, users } from '../db/schema.ts';
+import { mediaAssets, postMedia, publications, socialAccounts, users, vkCredentials } from '../db/schema.ts';
 import { ensureOwnerSocialAccounts, listSocialAccounts } from '../lib/server/social-accounts.ts';
 import { createPost, listPlannerPosts } from '../lib/server/posts.ts';
 import { processPublication } from '../lib/server/scheduler/processor.ts';
+import { sealVkPayload } from '../lib/server/vk/crypto.ts';
 import { resetServerEnvForTests } from '../lib/server/env.ts';
 import { blankPost, toPublishNowInput } from '../lib/planner.ts';
 import type { SavePostInput } from '../lib/contracts/planner.ts';
@@ -120,6 +121,48 @@ test('VK Publish Now uses the existing input/create/processor path for three ind
   const publicPosts = await listPlannerPosts(owner);
   assert.equal(publicPosts[0].targets.length, 3);
   assertSecretFree(publicPosts);
+});
+
+test('registered VK worker sends a personal agent post once using its own credential', async () => {
+  const flag = 'LENTARO_VK_AGENT_CONNECTIONS_ENABLED';
+  const env = {
+    [flag]: 'true', VK_CLIENT_ID: '123456', VK_SERVICE_TOKEN: 'synthetic-service-token',
+    VK_REDIRECT_URI: 'https://planly.example.test/api/social-accounts/vk/callback',
+    VK_CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('base64'), VK_CREDENTIAL_KEY_VERSION: '1',
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  const previousFetch = globalThis.fetch;
+  Object.assign(process.env, env);
+  try {
+    await getDb().update(users).set({role: 'USER', authInitialized: true, accessState: 'ACTIVE'}).where(eq(users.id, owner));
+    await seedConnected();
+    const accountId = 'vk-product-VK';
+    const envelope = sealVkPayload({accessToken: token, refreshToken: 'synthetic-refresh', deviceId: 'synthetic-device',
+      scopes: ['wall', 'photos']}, {accountId, provider: 'VK', purpose: 'CREDENTIALS'},
+    {encryptionKey: env.VK_CREDENTIAL_ENCRYPTION_KEY, keyVersion: '1'});
+    await getDb().insert(vkCredentials).values({...envelope, accountId, expiresAt: new Date(Date.now() + 3600000)});
+    const post = await createPost(owner, scheduledInput(['vk']), {mirrorQueue});
+    const [row] = await publicationRows(post.id);
+    const calls: string[] = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push(new URL(String(url)).pathname);
+      const body = new URLSearchParams(String(init?.body));
+      assert.equal(body.get('owner_id'), '-123');
+      assert.equal(body.get('access_token'), token);
+      return api({post_id: 44});
+    };
+    assert.equal((await processPublication(row.id)).status, 'PUBLISHED');
+    assert.equal((await processPublication(row.id)).skipped, true);
+    assert.deepEqual(calls, ['/method/wall.post']);
+    const [stored] = await publicationRows(post.id);
+    assert.equal(stored.providerRemoteId, '-123_44');
+    assertSecretFree(stored);
+  } finally {
+    globalThis.fetch = previousFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
 });
 
 for (const mode of ['success', 'auth', 'ambiguous'] as const) {
