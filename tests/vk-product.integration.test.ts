@@ -123,7 +123,8 @@ test('VK Publish Now uses the existing input/create/processor path for three ind
   assertSecretFree(publicPosts);
 });
 
-test('registered VK worker sends a personal agent post once using its own credential', async () => {
+for (const hasPostingRights of [true, false]) {
+test(`registered VK worker respects current agent posting rights (${hasPostingRights})`, async () => {
   const flag = 'LENTARO_VK_AGENT_CONNECTIONS_ENABLED';
   const env = {
     [flag]: 'true', VK_CLIENT_ID: '123456', VK_SERVICE_TOKEN: 'synthetic-service-token',
@@ -147,15 +148,20 @@ test('registered VK worker sends a personal agent post once using its own creden
     globalThis.fetch = async (url, init) => {
       calls.push(new URL(String(url)).pathname);
       const body = new URLSearchParams(String(init?.body));
-      assert.equal(body.get('owner_id'), '-123');
       assert.equal(body.get('access_token'), token);
+      if (calls.at(-1) === '/method/groups.getById') {
+        assert.equal(body.get('group_ids'), '123');
+        return api({groups: [{id: 123, type: 'group', name: 'Synthetic community',
+          is_admin: hasPostingRights ? 1 : 0, admin_level: hasPostingRights ? 2 : 0}]});
+      }
+      assert.equal(body.get('owner_id'), '-123');
       return api({post_id: 44});
     };
-    assert.equal((await processPublication(row.id)).status, 'PUBLISHED');
+    assert.equal((await processPublication(row.id)).status, hasPostingRights ? 'PUBLISHED' : 'REQUIRES_RECONNECT');
     assert.equal((await processPublication(row.id)).skipped, true);
-    assert.deepEqual(calls, ['/method/wall.post']);
+    assert.deepEqual(calls, hasPostingRights ? ['/method/groups.getById', '/method/wall.post'] : ['/method/groups.getById']);
     const [stored] = await publicationRows(post.id);
-    assert.equal(stored.providerRemoteId, '-123_44');
+    assert.equal(stored.providerRemoteId, hasPostingRights ? '-123_44' : null);
     assertSecretFree(stored);
   } finally {
     globalThis.fetch = previousFetch;
@@ -164,6 +170,7 @@ test('registered VK worker sends a personal agent post once using its own creden
     }
   }
 });
+}
 
 for (const mode of ['success', 'auth', 'ambiguous'] as const) {
   test(`VK scheduled ${mode} result remains independent of confirmed Telegram/MAX targets`, async () => {

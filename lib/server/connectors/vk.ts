@@ -116,6 +116,14 @@ export function createVkConnector(options: { getAccessToken: (socialAccountId: s
       if (!validToken(token)) return failure('AUTH', 'VK_RECONNECT_REQUIRED', 'Reconnect the VK account before publishing.');
       const call = createApi({ token, fetchImpl, apiVersion: options.apiVersion });
       const groupId = input.destinationId.slice(1);
+      if (input.verifyVkCommunityControl) {
+        try {
+          await validateVkCommunity({ token, fetchImpl, apiVersion: options.apiVersion, communityId: groupId });
+        } catch (error) {
+          if (error instanceof VkCommunityValidationError) return failure(error.errorType, error.code, error.message);
+          return failure('TEMPORARY', 'VK_CONTROL_UNAVAILABLE', 'VK community control could not be verified.');
+        }
+      }
       const attachments: string[] = [];
       for (const asset of media) {
         const prepared = await call('photos.getWallUploadServer', { group_id: groupId });

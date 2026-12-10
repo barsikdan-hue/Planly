@@ -232,6 +232,7 @@ export async function processPublication(
       }
       input.destinationId = destinationId;
       input.bindingRevision = revision;
+      if (personalVk) input.verifyVkCommunityControl = true;
     }
     if (row.publication.provider === 'VK' && (!row.account.enabled || row.account.connectionStatus !== 'CONNECTED')) {
       return markFailure(publicationId, 'AUTH', 'VK_DISCONNECTED', 'Reconnect and enable the VK community before publishing.', undefined, observed, ownerObserved);

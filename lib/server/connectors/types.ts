@@ -7,6 +7,7 @@ export type PublishInput = {
   provider: SocialProvider;
   destinationId: string | null;
   bindingRevision?: number;
+  verifyVkCommunityControl?: boolean;
   text: string;
   media?: Array<{ name: string; mimeType: string; bytes: Uint8Array; width?: number | null; height?: number | null }>;
 };
