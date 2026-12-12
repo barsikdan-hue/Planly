@@ -454,7 +454,7 @@
 .analytics-controls{flex-wrap:wrap;gap:12px}
 .login-shell{background:radial-gradient(ellipse at top,#e1eaff,#f6f8fc 65%)}
 .login-card{border-radius:22px;box-shadow:0 16px 54px #14274310}
-.login-card .login-brand{color:#214ed5;font-size:26px;font-weight:750}
+.login-card .login-brand{background:transparent;padding:0;color:#214ed5;font-size:26px;font-weight:750}
 .login-card .account-links{display:flex;flex-wrap:wrap;gap:12px}
 @media(max-width:767px){
  .calendar-toolbar [data-slot="tabs-trigger"]{min-height:44px;font-size:13px;padding:0 6px}

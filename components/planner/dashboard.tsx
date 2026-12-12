@@ -39,7 +39,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
         <section className="dashboard-intro week-hero" aria-labelledby="dashboard-intro-title">
             <span>{formatDate(days[0].date)} — {formatDate(days[6].date)} · МСК</span>
             <h2 id="dashboard-intro-title">{covered === 7 ? 'Вся неделя заполнена' : covered ? 'Дней с публикациями — ' + covered + ' из 7' : 'Что опубликуем?'}</h2>
-            <p>{covered === 7 ? 'Можно подобрать посты на следующие дни' : 'Без публикаций — ' + days.filter(day => !day.filled).map(day => formatDate(day.date)).join(', ')}</p>
+            <p>{covered === 7 ? 'Можно подобрать посты на следующие дни' : covered === 0 ? 'Выбери первый пост для этой недели' : covered < 4 ? 'Выбери материалы для свободных дней' : 'Без публикаций — ' + days.filter(day => !day.filled).map(day => formatDate(day.date)).join(', ')}</p>
             <div className="dashboard-actions">
                 <button className="dashboard-primary" onClick={() => navigate('feed')}>Выбрать готовый пост</button>
                 <button className="dashboard-link" onClick={createPost}>Написать свой пост</button>
