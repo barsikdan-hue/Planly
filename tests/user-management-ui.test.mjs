@@ -36,3 +36,33 @@ test('two confirmation callbacks while one mutation is pending send only once',a
   const first=confirm(),second=confirm();assert.equal(writes,1);
   release();await Promise.all([first,second]);await app.settle();assert.ok(button('Восстановить доступ'));
 });
+
+test('admin narrows the list locally by name, email and status and can recover an empty result',async()=>{
+  let reads=0;
+  globalThis.window={location:{assign(){}}};
+  globalThis.fetch=async()=>{
+    reads++;
+    return Response.json({users:[colleague,{...colleague,id:'b',displayName:'Анна',email:'anna@example.test',accessState:'BLOCKED',billing:{mode:'TEST',emailVerified:false,pending:1,confirmed:0,paidThrough:null}}]});
+  };
+  app=createHarness(()=>UserManagement());await app.settle();
+  const change=async(type,value)=>{
+    find(app.tree,node=>node.type===type).props.onChange({target:{value}});
+    await app.settle();
+  };
+  await change('input',' АННА ');
+  assert.match(text(app.tree),/anna@example/);
+  assert.doesNotMatch(text(app.tree),/colleague@example/);
+  await change('select','ACTIVE');
+  assert.match(text(app.tree),/Совпадений нет/);
+  button('Сбросить фильтры').props.onClick();await app.settle();
+  assert.match(text(app.tree),/Найдено 2 из 2/);
+  for(const filter of ['BLOCKED','unverified','pending']){
+    await change('select',filter);
+    assert.match(text(app.tree),/anna@example/);
+    assert.doesNotMatch(text(app.tree),/colleague@example/);
+  }
+  await change('select','all');await change('input','COLLEAGUE@');
+  assert.doesNotMatch(text(app.tree),/anna@example/);
+  assert.match(text(app.tree),/colleague@example/);
+  assert.equal(reads,1);
+});

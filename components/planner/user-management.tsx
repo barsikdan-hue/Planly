@@ -21,6 +21,16 @@ export function UsersEntry() {
 export function UserManagement() {
   const billingDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Moscow' });
   const [colleagues,setColleagues]=useState<Colleague[]>([]);
+  const [query,setQuery]=useState('');
+  const [filter,setFilter]=useState('all');
+  const term=query.trim().toLocaleLowerCase('ru-RU');
+  const matching=colleagues.filter(user=>{
+    const matchesName=[user.email,user.displayName].some(field=>field.toLocaleLowerCase('ru-RU').includes(term));
+    if(!matchesName)return false;
+    if(filter==='unverified')return user.billing?.emailVerified===false;
+    if(filter==='pending')return (user.billing?.pending ?? 0)>0;
+    return filter==='all'||user.accessState===filter;
+  });
   const [loading,setLoading]=useState(true);
   const [selection,setSelection]=useState<Selection|null>(null);
   const [busy,setBusy]=useState(false);
@@ -74,12 +84,31 @@ export function UserManagement() {
     finally {mutation.current=false;if(!controller.signal.aborted)setBusy(false);}
   }
   return <main className="users-shell"><section className="users-card">
-    <Link href="/admin">← Администрирование</Link><h1>Пользователи</h1>
-    <p>Управляй доступом агентов. Нажми на имя агента, чтобы открыть его календарь и публикации.</p>
+    <Link href="/admin">← Администрирование</Link><div className="agents-heading">
+      <h1>Пользователи</h1>
+      {colleagues.length>0&&<Link href="/admin/invitations">+ Пригласить агента</Link>}
+    </div>
+    <p>Открой карточку агента, чтобы посмотреть календарь и публикации.</p>
+    {colleagues.length>0&&<>
+      <div className="agents-tools">
+        <label>Поиск агента<input type="search" autoComplete="off" placeholder="Имя или почта" value={query} onChange={event=>setQuery(event.target.value)}/></label>
+        <label>Статус<select value={filter} onChange={event=>setFilter(event.target.value)}>
+          <option value="all">Все пользователи</option>
+          <option value="ACTIVE">Активные</option>
+          <option value="BLOCKED">Заблокированные</option>
+          {(colleagues.some(user=>user.billing)||filter==='unverified'||filter==='pending')&&<>
+            <option value="unverified">Почта не подтверждена</option>
+            <option value="pending">Есть неоплаченный счёт</option>
+          </>}
+        </select></label>
+        {(query||filter!=='all')&&<button type="button" onClick={()=>{setQuery('');setFilter('all');}}>Сбросить фильтры</button>}
+      </div>
+      <p aria-live="polite">{matching.length ? `Найдено ${matching.length} из ${colleagues.length}` : 'Совпадений нет. Измени поиск или сбрось фильтры.'}</p>
+    </>}
     {loading?<p>Загрузка пользователей…</p>:!colleagues.length&&!error?<p>Зарегистрированных коллег пока нет. <Link href="/admin/invitations">Пригласить коллегу</Link></p>:null}
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
-    {colleagues.length>0&&<table role="table" className="users-list"><caption className="users-visually-hidden">Доступ зарегистрированных коллег</caption><thead><tr><th scope="col">Коллега</th><th scope="col">Статус</th><th scope="col">Дата регистрации</th><th scope="col">Действие</th></tr></thead><tbody>{colleagues.map(user=><tr role="row" key={user.id}>
-      <td><strong>{user.email}</strong><span><Link href={`/admin/users/${encodeURIComponent(user.id)}`}>{user.displayName}</Link></span></td>
+    {matching.length>0&&<table role="table" className="users-list"><caption className="users-visually-hidden">Доступ зарегистрированных коллег</caption><thead><tr><th scope="col">Коллега</th><th scope="col">Статус</th><th scope="col">Дата регистрации</th><th scope="col">Действие</th></tr></thead><tbody>{matching.map(user=><tr role="row" key={user.id}>
+      <td><strong><Link href={`/admin/users/${encodeURIComponent(user.id)}`}>{user.displayName || user.email}</Link></strong><span>{user.email}</span></td>
       <td><span className={user.accessState==='ACTIVE'?'user-active':'user-blocked'}>{user.accessState==='ACTIVE'?'Активен':'Заблокирован'}</span>{user.billing && <div className="user-billing">
         <span>{user.billing.mode === 'TEST' ? 'Подписка · тест' : 'Подписка'}</span>
         {!user.billing.emailVerified && <span>Почта не подтверждена</span>}
@@ -87,7 +116,7 @@ export function UserManagement() {
         <span>Подтверждено: {user.billing.confirmed} · Ожидают оплаты: {user.billing.pending}</span>
       </div>}</td>
       <td><time dateTime={user.createdAt}>{new Date(user.createdAt).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'})}</time></td>
-      <td><button type="button" disabled={busy} onClick={()=>choose(user)}>{user.accessState==='ACTIVE'?'Заблокировать':'Восстановить доступ'}</button><ManagedUserLifecycle user={user} onChanged={updated=>setColleagues(current=>current.map(row=>row.id===updated.id?{...row,...updated}:row))} onDeleted={()=>{setColleagues(current=>current.filter(row=>row.id!==user.id));setNotice('Аккаунт удалён. Фоновая очистка файлов и очереди ещё не подтверждена.');}} /></td>
+      <td><button className={user.accessState==="ACTIVE"?"agent-block":"agent-restore"} type="button" disabled={busy} onClick={()=>choose(user)}>{user.accessState==='ACTIVE'?'Заблокировать':'Восстановить доступ'}</button><ManagedUserLifecycle user={user} onChanged={updated=>setColleagues(current=>current.map(row=>row.id===updated.id?{...row,...updated}:row))} onDeleted={()=>{setColleagues(current=>current.filter(row=>row.id!==user.id));setNotice('Аккаунт удалён. Фоновая очистка файлов и очереди ещё не подтверждена.');}} /></td>
     </tr>)}</tbody></table>}
     {selection&&<dialog ref={dialog} role="alertdialog" aria-labelledby="user-action-title" aria-describedby="user-action-description" onCancel={event=>{event.preventDefault();if(!mutation.current)setSelection(null);}}>
       <h2 id="user-action-title">{selection.action==='block'?'Заблокировать пользователя?':'Восстановить доступ?'}</h2>
