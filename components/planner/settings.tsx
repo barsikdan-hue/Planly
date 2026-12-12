@@ -60,7 +60,7 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
 }
 export function Settings({ name, saveName, accounts, toggle, connect, disconnect, release, accountBusy, logout, signingOut, showBilling }: {
     name: string;
-    saveName: (name: string) => void;
+    saveName: (name: string) => void | Promise<void>;
     accounts: SocialAccountDto[];
     toggle: (id: string, value: boolean) => void | Promise<void>;
     connect: (id: string, destinationId: string) => Promise<void>;
@@ -70,7 +70,45 @@ export function Settings({ name, saveName, accounts, toggle, connect, disconnect
     logout?: () => Promise<void>;
     signingOut?: boolean;
     showBilling?: boolean;
-}) { const [value, setValue] = useState(name); return <><div className="page-heading"><div><div className="eyebrow">ПОД ТВОЙ РИТМ</div><h1>Настройки</h1><p>Личный профиль и параметры публикаций.</p></div></div><div className="settings-layout"><Card title={<><User size={18}/> Личный профиль</>}><label className="field-label" htmlFor="profile-name">Как к тебе обращаться</label><input className="form-input" id="profile-name" value={value} onChange={e => setValue(e.target.value)} maxLength={40} placeholder="Твоё имя"/><p className="mini-note">Это имя будет видно в меню профиля.</p><Action onClick={() => { if (!value.trim()) {
-    toast.error('Укажи имя.');
-    return;
-} saveName(value.trim()); }}>Сохранить</Action>{logout && <Action secondary disabled={signingOut} onClick={() => { void logout(); }}>{signingOut ? 'Выходим…' : 'Выйти'}</Action>}</Card><Card title={<><Clock size={18}/> Публикации</>}><div className="setting-row"><span>Часовой пояс</span><b>Москва · UTC+3</b></div><div className="setting-row"><span>Язык интерфейса</span><b>Русский</b></div><div className="setting-row"><span>Формат времени</span><b>24 часа</b></div></Card>{showBilling && <Card title="Подписка"><a className="inline-link" href="/billing">Оплата и срок доступа</a></Card>}</div><section className="settings-socials" aria-label="Социальные сети"><SocialAccounts embedded accounts={accounts} toggle={toggle} connect={connect} disconnect={disconnect} release={release} accountBusy={accountBusy}/></section></>; }
+}) {
+    const [value, setValue] = useState(name);
+    const [saving, setSaving] = useState(false);
+    const changed = value.trim() !== name;
+    const save = async () => {
+        if (saving || signingOut || !changed) return;
+        if (!value.trim()) return toast.error('Укажи имя.');
+        setSaving(true);
+        try {
+            await saveName(value.trim());
+            setValue(value.trim());
+        } finally { setSaving(false); }
+    };
+    return <>
+        <div className="page-heading">
+            <h1>Настройки</h1>
+            {logout && <Action className="profile-logout" secondary disabled={signingOut || saving} onClick={() => { void logout(); }}>{signingOut ? 'Выходим…' : 'Выйти'}</Action>}
+        </div>
+        <div className="settings-layout">
+            <Card title={<><User size={18}/> Личный профиль</>}>
+                <label className="field-label" htmlFor="profile-name">Как к тебе обращаться</label>
+                <input className="form-input" id="profile-name" value={value} disabled={saving || signingOut}
+                    onChange={e => setValue(e.target.value)} maxLength={40} placeholder="Твоё имя"
+                    onKeyDown={e => {
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === 'Enter') void save();
+                        if (e.key === 'Escape') setValue(name);
+                    }}/>
+                <p className="mini-note">Это имя видно в меню профиля.</p>
+                {showBilling && <a className="profile-billing" href="/billing">Подписка и срок доступа <span aria-hidden="true">→</span></a>}
+                {changed && <div className="profile-actions">
+                    <Action disabled={saving || signingOut} onClick={() => void save()}>{saving ? 'Сохраняем…' : 'Сохранить'}</Action>
+                    <Action secondary disabled={saving || signingOut} onClick={() => setValue(name)}>Отменить</Action>
+                </div>}
+            </Card>
+            <Card title={<><Clock size={18}/> Публикации</>}>
+                <div className="setting-row"><span>Часовой пояс</span><b>Москва · UTC+3</b></div>
+                <div className="setting-row"><span>Язык интерфейса</span><b>Русский</b></div><div className="setting-row"><span>Формат времени</span><b>24 часа</b></div>
+
+            </Card>
+        </div>
+        <section className="settings-socials" aria-label="Социальные сети"><SocialAccounts embedded accounts={accounts} toggle={toggle} connect={connect} disconnect={disconnect} release={release} accountBusy={accountBusy}/></section></>; }
