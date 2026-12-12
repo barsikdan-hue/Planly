@@ -283,3 +283,29 @@ for (const width of [1200,1366,1440,1920]) test(`desktop sidebar shows complete 
     expect(await name.evaluate(element => element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
   }
 });
+
+test('reading a long post keeps date, network and actions reachable above the bottom navigation',async({page,feed})=>{
+ await page.setViewportSize({width:390,height:844});
+ feed.items[0].media=[{name:'Обложка редакции.png',mimeType:'image/png',previewUrl:'/fixture-shared.png'}];
+ await openFeed(page);
+ await begin(page);
+ await expect(page.locator('.feed-schedule')).toContainText('Telegram');
+ await expect(page.locator('.feed-schedule')).toContainText('МСК');
+ await expect(page.locator('.swipe-actions button').last()).toBeEnabled();
+ for(const scroll of [0,250,600]){
+  await page.evaluate(y=>window.scrollTo({top:y,behavior:'instant'}),scroll);
+  const dock=await page.locator('.mobile-dock').boundingBox();
+  expect(dock).not.toBeNull();
+  const bounds=await page.locator('.swipe-actions button').evaluateAll(nodes=>nodes.map(node=>{
+   const rect=node.getBoundingClientRect();
+   return {bottom:rect.bottom,hit:node.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))};
+  }));
+  expect(bounds).toHaveLength(3);
+  for(const button of bounds){
+   expect(button.bottom).toBeLessThanOrEqual(dock!.y);
+   expect(button.hit).toBe(true);
+  }
+  await expect(page.locator('.feed-schedule')).toBeInViewport();
+ }
+ expect(feed.requests).toEqual([]);
+});

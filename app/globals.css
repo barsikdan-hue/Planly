@@ -461,3 +461,54 @@
  .calendar-toolbar [data-slot="tabs-list"]{height:auto}
  .calendar-toolbar [data-slot="tabs"]{max-width:100%}
 }
+/* Editorial selection */
+.shared-feed{max-width:960px;margin-inline:auto}
+.shared-feed>.feed-refresh,.feed-heading button{width:44px;height:44px;padding:0;color:#465b7c}
+.shared-feed>.feed-refresh{float:right;position:relative;margin:0}
+.feed-heading{display:flex;align-items:center;gap:12px;margin:0 0 16px}
+.feed-heading h1{font-size:clamp(22px,2.4vw,32px);font-weight:750;line-height:1.15;letter-spacing:-.03em}
+.feed-heading span{margin-left:auto;font-size:14px;color:#425675;white-space:nowrap}
+.shared-swipe-layout .swipe-review{overflow:clip;scroll-margin-top:82px}
+.shared-swipe-layout .swipe-settings{scroll-margin-top:82px}
+.shared-swipe-layout .swipe-card:focus:not(:focus-visible){outline:none}
+.shared-swipe-layout .swipe-card{border-radius:20px;box-shadow:0 5px 20px #13274b06}
+.shared-swipe-layout .swipe-card h2{margin:0 0 12px;font-size:clamp(21px,2vw,28px);line-height:1.25;letter-spacing:-.025em}
+.shared-swipe-layout .swipe-card .swipe-text{margin:0;line-height:1.6;color:#304360}
+.shared-swipe-layout .swipe-card .library-media-preview{gap:8px}
+.feed-schedule{display:flex;gap:12px;align-items:center;text-align:left;width:100%;border-radius:14px;background:#e6eeff;color:#214dbe;padding:13px 18px;font-size:15px;line-height:1.4;cursor:pointer}
+.feed-schedule:hover{background:#dce7ff}
+.feed-schedule span{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.feed-schedule svg{flex:none}
+.feed-schedule b{margin-left:auto;font-weight:600}
+.shared-swipe-layout .swipe-actions{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:10px;padding-block:12px}
+.shared-swipe-layout .swipe-actions button{height:48px;min-width:0;font-size:16px;border-radius:12px;gap:8px}
+.shared-swipe-layout .swipe-actions button:last-child{grid-column:auto}
+.shared-swipe-layout .swipe-actions button:not(:last-child){border-color:#d5dfef;color:#304360;background:white}
+.shared-swipe-layout .swipe-actions button:not(:last-child):hover{background:#e8efff}
+@media(min-height:560px){
+ .shared-swipe-focused .swipe-actions{position:sticky;bottom:0;background:#f4f7fc;z-index:3;box-shadow:0 -8px 13px #f4f7fcbb}
+}
+@media(max-width:767px){
+ .shared-swipe-focused .swipe-actions{bottom:calc(60px + env(safe-area-inset-bottom))}
+ .feed-heading{gap:4px;margin:0 0 10px -8px}
+ .feed-heading h1{font-size:clamp(16px,5vw,22px)}
+ .feed-heading span{font-size:12px}
+ .shared-feed>.feed-refresh{margin-right:-8px}
+ .feed-schedule{padding:11px 12px;font-size:14px;gap:8px}
+ .feed-schedule span{display:grid;gap:1px}
+ .shared-swipe-layout .swipe-actions{gap:6px;grid-template-columns:1fr .85fr 1.35fr;padding:9px 0}
+ .shared-swipe-layout .swipe-actions button{padding:0 4px;gap:4px;font-size:clamp(12px,3.55vw,15px)}
+ .shared-swipe-layout .swipe-actions button svg{width:16px}
+}
+@media(max-width:365px){.shared-swipe-layout .swipe-actions button svg{display:none}}
+.shared-swipe-focused .feed-schedule{position:sticky;top:0;z-index:2}
+.feed-schedule[aria-expanded=true]{flex-wrap:wrap}
+.feed-schedule[aria-expanded=true] span{flex:1;min-width:120px}
+.feed-schedule:focus-visible,.feed-heading button:focus-visible,.agenda button:focus-visible{outline:2px solid #214ed5;outline-offset:2px}
+.shared-swipe-layout .swipe-card .swipe-text{scroll-margin:80px 0 160px}
+.dashboard-thumbnail:has(>svg),.agenda .agenda-text-icon{display:grid;place-items:center;color:#5874af;background:#edf3ff}
+.agenda .agenda-text-icon{width:clamp(66px,10vw,94px);aspect-ratio:4/5;border-radius:10px;flex:none}
+.agenda .agenda-text-icon svg{margin:0}
+@media(max-width:767px){
+ .shared-swipe-focused .swipe-actions{bottom:calc(68px + env(safe-area-inset-bottom))}
+}

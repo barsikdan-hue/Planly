@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { FileText, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Socials, dateLabel } from './common';
@@ -45,6 +45,7 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule }
             {entries.map(post => {
                 const asset = orderedPostMedia(post.mediaIds, media)[0];
                 return <button key={post.id} type="button" onClick={() => openPost(post)}>
+                    {!asset && <span className="agenda-text-icon"><FileText size={24}/></span>}
                     {asset?.type.startsWith('image/') && <img loading="lazy" src={asset.url} alt=""/>}
                     {asset?.type.startsWith('video/') && <video preload="metadata" playsInline muted src={asset.url}/>}
                     <span><small>{post.time} МСК · {statusNames[post.status]}</small>

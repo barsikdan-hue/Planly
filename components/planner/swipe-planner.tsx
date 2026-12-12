@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { Archive, CalendarPlus, ChevronLeft, Clock3, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { LibraryItemDto } from '@/lib/contracts/library';
 import {isSocialAccountUsable, type Provider, type SocialAccountDto} from '@/lib/contracts/planner';
@@ -66,6 +67,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
     const mounted = useRef(true);
     const locked = useRef(false);
     const gesture = useRef<{ id: number; x: number; y: number; direction: 'pending' | 'horizontal' } | null>(null);
+    const reviewStart = useRef<HTMLDivElement>(null);
     const cardRef = useRef<HTMLElement | null>(null);
     const [heldCard, setHeldCard] = useState<LibraryItemDto | null>(null);
     const [motion, setMotion] = useState<{ phase: 'idle' | 'dragging' | 'submitting' | 'exit'; x: number }>({ phase: 'idle', x: 0 });
@@ -82,7 +84,10 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
     const nextCard = ready.find(item => !skipped.includes(item.id) && !finished.includes(item.id));
     const current = working && heldCard ? heldCard : nextCard;
     const focusNext = useRef(Boolean(presentation));
-    useEffect(() => { if (focusNext.current && cardRef.current) { focusNext.current = false; cardRef.current.focus({ preventScroll: true }); } }, [current?.id, started]);
+    useEffect(() => { if (focusNext.current && cardRef.current) { focusNext.current = false; cardRef.current.focus({ preventScroll: true });
+        if (reviewStart.current?.closest('.shared-feed') && reviewStart.current.getBoundingClientRect().top < 0) {
+            reviewStart.current.closest('.shared-feed')?.scrollIntoView({block:'start'});
+        } } }, [current?.id, started]);
     const available = providerOptions.filter(provider => socialAccounts.some(account => account.provider === provider && isSocialAccountUsable(account)));
     const chosen = selected;
     const accountsReady = chosen.length > 0 && chosen.every(provider => available.includes(provider));
@@ -173,17 +178,51 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
         if (event.key === ' ') { event.preventDefault(); skip(); return; }
         if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); await decide(event.key === 'ArrowRight' ? 'approve' : 'reject', 'keyboard'); }
     };
+    const remaining = ready.filter(item => !skipped.includes(item.id) && !finished.includes(item.id)).length;
+    const schedulePanel = useRef<HTMLDivElement>(null);
+    const toggleSchedule = () => {
+        if (!presentation) {
+            setStarted(false);
+            refreshWindow();
+            setPreview(null);
+            setRefresh(value => value + 1);
+            setError(null);
+            return;
+        }
+        setShowSchedule(value => !value);
+        requestAnimationFrame(() => {
+            const panel = showSchedule ? reviewStart.current : schedulePanel.current;
+            if (panel && window.matchMedia('(max-width: 900px)').matches) {
+                panel.scrollIntoView({block:'start'});
+                panel.focus({preventScroll:true});
+            }
+        });
+    };
+    const timing = !chosen.length ? 'Выбрать соцсети и время'
+        : !accountsReady ? 'Проверьте подключение каналов'
+        : scheduledAt && Date.parse(scheduledAt) >= now + 60_000 ? scheduleLabel(scheduledAt) + ' МСК'
+        : mode === 'manual' ? 'Выберите будущую дату и время'
+        : !hasQuery ? 'Уточните расписание'
+        : !previewReady ? 'Ищем свободное время…'
+        : preview?.error ? 'Не удалось проверить расписание'
+        : 'Нет свободного времени. Измените расписание.';
     return <section className="swipe-planner" aria-label={presentation?.heading ?? 'Разбор заготовок'}>
         {preferences}
-        <div className="page-heading"><div><div className="eyebrow">LENTARO · КОНТЕНТ И РАСПИСАНИЕ</div><h1>{presentation?.heading ?? 'Разбор заготовок'}</h1><p>{presentation?.description ?? 'Каждую публикацию одобряешь отдельно.'}</p></div><Button variant="outline" disabled={working || busy} onClick={onClose}>{origin === 'dashboard' ? 'Назад на главную' : 'Назад в библиотеку'}</Button></div>
-        <div className="swipe-progress" role="status">Одобрено: {approved} · Отклонено: {rejected} · Пропущено: {skipped.length} · Осталось: {ready.filter(item => !skipped.includes(item.id) && !finished.includes(item.id)).length}</div>
+        {presentation ? <header className="feed-heading">
+            <Button variant="ghost" aria-label="Назад на главную" title="Назад на главную" disabled={working || busy} onClick={onClose}><ChevronLeft/></Button>
+            <h1>{presentation.heading}</h1><p className="sr-only">{presentation.description}</p>
+            <span role="status">Осталось: {remaining}</span>
+        </header> : <>
+            <div className="page-heading"><div><div className="eyebrow">LENTARO · КОНТЕНТ И РАСПИСАНИЕ</div><h1>Разбор заготовок</h1><p>Каждую публикацию одобряешь отдельно.</p></div><Button variant="outline" disabled={working || busy} onClick={onClose}>{origin === 'dashboard' ? 'Назад на главную' : 'Назад в библиотеку'}</Button></div>
+            <div className="swipe-progress" role="status">Одобрено: {approved} · Отклонено: {rejected} · Пропущено: {skipped.length} · Осталось: {remaining}</div>
+        </>}
         {pending && <p className="notice" role="alert">Предыдущее создание ещё не подтверждено. Закрой разбор и повтори исходный запрос в уведомлении восстановления.</p>}
         {error && <p className="notice error" role="alert">{error}</p>}
         {archiveResult && <p className="notice" role="status">{presentation?.rejected ?? 'Не нравится · в архиве'}</p>}
         {result && <p className="notice" role="status">{result.scheduledAt ? 'В календаре' : 'В черновиках'}{result.scheduledAt ? ` · ${scheduleLabel(result.scheduledAt)} МСК` : ''}. {onOpenPost && <Button variant="outline" disabled={blocked} onClick={() => onOpenPost(result.id)}>Открыть публикацию</Button>}</p>}
         {current ? <div className={`swipe-layout${presentation ? " shared-swipe-layout" : ""}${presentation && started && !showSchedule ? " shared-swipe-focused" : ""}`}>
-            <div id="swipe-schedule-settings" className="swipe-settings planner-card" hidden={!!presentation && started && !showSchedule}>
-                <h2>{started ? 'Расписание разбора' : 'Настрой разбор'}</h2><p className="mini-note">Время публикации указано по Москве.</p>
+            <div ref={schedulePanel} tabIndex={-1} id="swipe-schedule-settings" className="swipe-settings planner-card" hidden={!!presentation && started && !showSchedule}>
+                <h2>{presentation ? 'Где и когда опубликовать' : started ? 'Расписание разбора' : 'Настрой разбор'}</h2><p className="mini-note">Время публикации указано по Москве.</p>
                 <label htmlFor="swipe-mode">Режим одобрения</label><select id="swipe-mode" aria-label="Режим одобрения" className="form-input" value={mode} disabled={blocked} onChange={event => { refreshWindow(); setPreview(null); setMode(event.target.value as 'manual' | 'next'); setError(null); }}><option value="manual">Вручную</option><option value="next">Следующий слот</option></select>
                 <div className="network-choices" role="group" aria-label="Соцсети публикации">{providerOptions.map(provider => <Button key={provider} variant={chosen.includes(provider) ? 'default' : 'outline'} aria-pressed={chosen.includes(provider)} disabled={blocked || (!available.includes(provider) && !chosen.includes(provider))} onClick={() => { if (blocked || locked.current) return; refreshWindow(); setPreview(null); setSelected(value => value.includes(provider) ? value.filter(p => p !== provider) : [...value, provider]); }}>{networkNames[provider]}</Button>)}</div>
                 {chosen.length === 0 && <p className="mini-note">Выбери хотя бы одну подключённую соцсеть.</p>}
@@ -198,14 +237,28 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
                 </>}
                 <p className="swipe-destination" aria-live="polite">{scheduledAt ? `${scheduleLabel(scheduledAt)} МСК` : 'Дата и время пока не выбраны'}{chosen.length > 0 ? ` · ${chosen.map(provider => networkNames[provider]).join(', ')}` : ''}</p>
             </div>
-            {started ? <div className="swipe-review">
-                <Button variant="outline" disabled={blocked} aria-expanded={presentation ? showSchedule : undefined} aria-controls={presentation ? 'swipe-schedule-settings' : undefined} onClick={() => { if (presentation) { setShowSchedule(value => !value); return; } setStarted(false); refreshWindow(); setPreview(null); setRefresh(value=>value+1); setError(null); }}>{presentation && showSchedule ? 'Скрыть настройки' : presentation && chosen.length === 0 ? 'Выбрать соцсети и время' : 'Изменить расписание'}</Button>
+            {started ? <div className="swipe-review" ref={reviewStart} tabIndex={-1}>
+                {presentation ? <button className="feed-schedule" type="button" disabled={blocked}
+                    aria-expanded={showSchedule} aria-controls="swipe-schedule-settings"
+                    title={showSchedule ? "Скрыть настройки" : "Настроить публикацию"} aria-label={showSchedule ? 'Скрыть настройки' : chosen.length ? 'Изменить расписание' : 'Выбрать соцсети и время'}
+                    aria-describedby="feed-destination" onClick={toggleSchedule}>
+                    <SlidersHorizontal size={18}/>
+                    <span id="feed-destination" aria-live="polite">
+                        {chosen.length > 0 && <strong>{chosen.map(provider => networkNames[provider]).join(' · ')}</strong>}
+                        {timing}
+                    </span>
+                    {chosen.length > 0 || showSchedule ? <b>{showSchedule ? 'Скрыть настройки' : 'Изменить'}</b> : null}
+                </button> : <Button variant="outline" disabled={blocked} onClick={toggleSchedule}>Изменить расписание</Button>}
                 <article key={current.id} ref={cardRef} data-motion={motion.phase} style={{ transform: `translateX(${motion.x}px) rotate(${swipeRotation(motion.x)}deg)` }} className="content-card swipe-card" tabIndex={0} aria-label={`Заготовка: ${current.title || 'Без названия'}`} aria-describedby="swipe-instructions" aria-busy={working} onPointerDown={pointerDown} onPointerUp={pointerUp} onPointerCancel={cancelGesture} onLostPointerCapture={event => { if (event.target === event.currentTarget) cancelGesture(); }} onPointerMove={pointerMove} onKeyDown={keyDown}>
                     {current.mediaIds.length > 0 && <div className="library-media-preview" data-swipe-ignore>{orderedPostMedia(current.mediaIds, media).map(asset => asset.type.startsWith('video/') ? <video key={asset.id} src={asset.url} controls playsInline aria-label={asset.name}/> : <img key={asset.id} src={asset.url} alt={asset.name}/>)}</div>}
-                    <div className="content-card-body"><p className="swipe-destination">{scheduledAt ? `${scheduleLabel(scheduledAt)} МСК` : (chosen.length ? 'Нет свободного времени. Измените расписание.' : 'Выберите соцсеть и время, чтобы добавить пост в календарь.')}{chosen.length > 0 && ` · ${chosen.map(provider => networkNames[provider]).join(', ')}`}</p>{!presentation && <span className="pill library-status-ready">Готово</span>}<h2>{current.title || current.text.split('\n')[0] || 'Без названия'}</h2><p className="swipe-text">{current.text || 'Заготовка с медиа'}</p>{editable && <Button variant="outline" disabled={blocked} onClick={() => { if (!blocked && !locked.current) onEdit(current); }}>Открыть редактор</Button>}</div>
+                    <div className="content-card-body">{!presentation && <p className="swipe-destination">{scheduledAt ? `${scheduleLabel(scheduledAt)} МСК` : (chosen.length ? 'Нет свободного времени. Измените расписание.' : 'Выберите соцсеть и время, чтобы добавить пост в календарь.')}{chosen.length > 0 && ` · ${chosen.map(provider => networkNames[provider]).join(', ')}`}</p>}{!presentation && <span className="pill library-status-ready">Готово</span>}{(!presentation || current.title) && <h2>{current.title || current.text.split('\n')[0] || 'Без названия'}</h2>}<p className="swipe-text">{current.text || 'Заготовка с медиа'}</p>{editable && <Button variant="outline" disabled={blocked} onClick={() => { if (!blocked && !locked.current) onEdit(current); }}>Открыть редактор</Button>}</div>
                 </article>
-                <p id="swipe-instructions" className="mini-note">Свайп вправо — одобрить, влево — отклонить. Стрелки работают, когда выбрана карточка.</p>
-                <div className="swipe-actions"><Button variant="outline" disabled={blocked} onClick={() => decide('reject')}>{presentation ? 'В архив' : 'Не нравится'}</Button><Button variant="outline" disabled={blocked} onClick={skip}>{presentation ? 'Посмотреть позже' : 'Позже'}</Button><Button disabled={!canApprove} onClick={() => decide('approve')}>В календарь</Button></div>
+                <p id="swipe-instructions" className={presentation ? 'sr-only' : 'mini-note'}>Свайп вправо — одобрить, влево — отклонить. Стрелки работают, когда выбрана карточка.</p>
+                <div className="swipe-actions">
+                    <Button variant="outline" disabled={blocked} onClick={() => decide('reject')}>{presentation ? <><Archive/>В архив</> : 'Не нравится'}</Button>
+                    <Button variant="outline" aria-label={presentation ? 'Посмотреть позже' : undefined} disabled={blocked} onClick={skip}>{presentation && <Clock3/>}Позже</Button>
+                    <Button disabled={!canApprove} onClick={() => decide('approve')}>{presentation && <CalendarPlus/>}В календарь</Button>
+                </div>
                 {working && <p role="status" className="mini-note">Сохраняем решение…</p>}
             </div> : <div className="planner-card"><p>Выбери сети и расписание перед первой карточкой. Без календаря доступны «Не нравится» и «Позже».</p><Button disabled={blocked} onClick={() => { if (!blocked) { refreshWindow(); setStarted(true); setError(canStart ? null : 'Для одобрения выбери подключённые сети и корректное расписание.'); focusNext.current = true; } }}>Начать разбор</Button></div>}
         </div> : <div className="planner-card empty-state"><h2>{initialCount === 0 && finished.length === 0 && skipped.length === 0 ? presentation?.empty ?? 'Пока нет готовых заготовок' : 'Разбор завершён'}</h2>{onAddItem && <Button onClick={onAddItem}>Добавить заготовку</Button>}<p>{presentation ? 'Пропущенные материалы появятся при следующем открытии ленты. Твой выбор не меняет библиотеку других агентов.' : 'Пропущенные заготовки появятся в следующем разборе. Отклонённые можно вернуть из архива библиотеки.'}</p></div>}

@@ -1,5 +1,6 @@
 'use client';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {RefreshCw} from 'lucide-react';
 import {z} from 'zod';
 import {Button} from '@/components/ui/button';
 import {SwipePlanner,type SwipeApproval} from './swipe-planner';
@@ -75,7 +76,7 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
   {journalError&&<p className="notice error" role="alert">{journalError}</p>}
   {notice&&<p className="notice" role="status">{notice}</p>}
   {pending.map(entry=><div className="notice" key={entry.input.operationId}><p>Предыдущий выбор пока не подтверждён. Проверка использует сохранённый запрос.</p><Button disabled={working||!!journalError} onClick={()=>{void recover(entry);}}>Проверить результат выбора</Button></div>)}
-  <Button variant="outline" disabled={working||loading} onClick={()=>{setError(null);setRefresh(value=>value+1);readJournal();}}>Обновить ленту</Button>
+  <Button className="feed-refresh" title="Обновить ленту" aria-label="Обновить ленту" variant="ghost" disabled={working||loading} onClick={()=>{setError(null);setRefresh(value=>value+1);readJournal();}}><RefreshCw size={17}/></Button>
   {loading?<p role="status">Открываем готовый контент…</p>:<SwipePlanner slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||!!journalError||!!error} pending={pending.length>0} presentation={{heading:'Готовый контент',description:'Выберите материал. Перед добавлением в календарь проверьте дату и соцсети.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
  </div>;
 }

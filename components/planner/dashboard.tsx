@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { FileText } from 'lucide-react';
 import { networkNames, type Media, type Post } from '@/lib/planner';
 import { isSocialAccountConnected, isSocialAccountUsable, type SocialAccountDto } from '@/lib/contracts/planner';
 import { orderedPostMedia } from '@/lib/post-media';
@@ -63,6 +64,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                 return <li key={post.id}>
                     <button className="dashboard-post" onClick={() => openPost(post)}>
                         <span className="dashboard-thumbnail" aria-hidden="true">
+                            {!asset && <FileText size={24}/>}
                             {asset?.type.startsWith('image/') && <img src={asset.url} alt=""/>}
                             {asset?.type.startsWith('video/') && <video src={asset.url} muted playsInline preload="metadata"/>}
                         </span>
