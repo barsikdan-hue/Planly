@@ -101,7 +101,7 @@ test('ADMIN publishes explicitly; USER copies selected ordered media into indepe
     const receipt = await copyResponse.json(); expect(receipt.items).toHaveLength(2);
     expect(copyResponse.request().headers()['idempotency-key']).toMatch(/^[a-f0-9-]{36}$/i);
     expect(copyResponse.request().headers()['idempotency-key']).toBe(originalKey);
-    await expect(page.getByRole('button', { name: /Добавить выбранные/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Добавить выбранные/ })).toHaveCount(0);
     await page.getByRole('button', { name: 'Мои', exact: true }).click();
     await verifyPersonalCopies();
     await page.reload();

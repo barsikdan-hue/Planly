@@ -23,12 +23,15 @@ test('calendar navigation and day/week/month controls render real UI', async ({ 
   const writes: string[] = [];
   page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/api/') && req.method() !== 'GET') writes.push(req.method()); });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Главная', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'План на неделю', exact: true })).toBeVisible();
   if (testInfo.project.name === 'mobile') {
     await page.getByRole('button', { name: 'Toggle Sidebar', exact: true }).filter({ visible: true }).first().click();
   }
   await page.getByRole('button', { name: 'Календарь', exact: true }).filter({ visible: true }).click();
   await expect(page.getByRole('heading', { name: 'Календарь', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Список', exact: true }).click();
+  await expect(page.locator('.agenda section')).toHaveCount(7);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
   await page.getByRole('tab', { name: 'День', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'День', exact: true })).toHaveAttribute('aria-selected', 'true');
   const period = page.locator('.calendar-toolbar h2');
@@ -123,7 +126,7 @@ test('controlled bootstrap 503 exposes error and explicit reload recovers', asyn
   await expect(page.getByText('Не удалось загрузить серверные данные. Обнови страницу после восстановления соединения.')).toBeVisible();
   await testInfo.attach('controlled-503', { body: await page.screenshot(), contentType: 'image/png' });
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Главная', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'План на неделю', exact: true })).toBeVisible();
   expect(bootstrapRequests).toBe(2);
 });
 });

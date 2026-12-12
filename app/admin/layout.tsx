@@ -13,6 +13,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     .from(users).where(eq(users.id, owner.id));
   if (user?.role !== 'ADMIN' || user.accessState !== 'ACTIVE') redirect('/');
   return <div className="admin-workspace">
+    <header className="admin-brand">Lentaro <span>Управление агентами</span></header>
     <AdminTabs />
     {children}
   </div>;

@@ -105,12 +105,12 @@ export function SharedLibrary({ ownerId, onCopied }: { ownerId?: string; onCopie
             if (status === 401) { setItems([]); setSelected([]); window.location.assign('/login'); }
         } finally { lock.current = false; if (!controller.signal.aborted) setBusy(false); }
     };
-    return <section aria-label="Общая библиотека">
+    return <section className="shared-catalog" aria-label="Общая библиотека">
         <p className="mini-note">Выбери материалы администратора. Личная копия останется редактируемой и независимой.</p>
         {loading && <p role="status">Загрузка общей библиотеки…</p>}
         {error && <p className="notice error" role="alert">{error}</p>}
         {notice && <p className="notice" role="status">{notice}</p>}
-        {pending ? <Button disabled={busy || !!recovery.error} onClick={() => copy(pending.ids)}>Проверить результат копирования</Button> : <Button disabled={busy || !!recovery.error || !selected.length} onClick={() => copy(selected)}>Добавить выбранные себе · {selected.length}</Button>}
+        {pending ? <Button disabled={busy || !!recovery.error} onClick={() => copy(pending.ids)}>Проверить результат копирования</Button> : selected.length > 0 && <Button disabled={busy || !!recovery.error || !selected.length} onClick={() => copy(selected)}>Добавить выбранные себе · {selected.length}</Button>}
         {!loading && !items.length && <p className="notice">В общей библиотеке пока нет материалов.</p>}
         <div className="content-grid library-grid">{items.map(item => <article key={item.id} className="content-card library-card">
             {!!item.media.length && <div className="library-media-preview">{item.media.map((media, index) => media.mimeType.startsWith('video/') ? <video key={index} src={media.previewUrl} controls preload="metadata" aria-label={media.name}/> : <img key={index} src={media.previewUrl} alt={media.name} loading="lazy"/>)}</div>}

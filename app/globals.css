@@ -377,3 +377,87 @@
 
 .status-badge.held{background:#fff4d6;color:#825600}
 .calendar-event.held{border-color:#b7791f}
+
+/* Lentaro Design 2.0 */
+.lentaro-dashboard .dashboard-title{padding:0;min-height:0}
+.lentaro-dashboard .dashboard-title h1{font-size:clamp(25px,3vw,34px)}
+.lentaro-dashboard .week-hero{
+ background:linear-gradient(115deg,#183ab9,#395ce2);color:white;
+ padding:clamp(16px,3vw,32px);border-radius:22px
+}
+.week-hero :is(h2,p,.dashboard-link){color:white}
+.week-hero h2{margin-top:10px;font-size:clamp(22px,2.4vw,30px)}
+.week-hero .dashboard-primary{background:white;color:#234ad1;border-radius:12px}
+.week-hero .dashboard-primary:hover{background:#edf3ff}
+.week-hero button{min-height:44px}
+.week-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:clamp(3px,1vw,10px);margin:20px 0 0;padding:0;list-style:none}
+.week-days li{text-align:center;border-radius:12px;border:1px dashed #ffffffab;padding:8px 0;font-size:14px}
+.week-days .filled{background:#ffffff24;border-color:transparent}
+.week-days strong{display:block;font-size:19px}
+.lentaro-dashboard .dashboard-panel{border-radius:20px}
+.lentaro-dashboard .dashboard-panel h2{font-size:20px}
+.lentaro-dashboard .dashboard-post .dashboard-thumbnail{width:100%;max-width:76px;aspect-ratio:4/5}
+.dashboard-post .dashboard-thumbnail :is(img,video){object-fit:contain}
+.shared-catalog .library-grid{margin-top:16px}
+.shared-catalog .library-card .library-media-preview{display:flex;justify-content:safe center;height:auto;overflow:auto;align-items:center}
+.shared-catalog .library-card .library-media-preview>:is(img,video){
+ width:100%;height:auto;max-height:420px;flex:none;object-fit:contain
+}
+.shared-catalog .library-card .content-card-body p,.shared-catalog .mini-note{font-size:15px;color:#475467}
+.shared-catalog .library-card button,.shared-swipe-layout .swipe-actions button{min-height:44px}
+.shared-swipe-layout .swipe-card .swipe-text{font-size:16px;line-height:1.6}
+@media(min-width:1000px){
+ .swipe-layout.shared-swipe-focused{grid-template-columns:minmax(0,960px)}
+ .shared-swipe-focused .swipe-card:has(.library-media-preview){display:grid;grid-template-columns:40% minmax(0,1fr);align-items:center;padding:20px;border-radius:22px}
+ .shared-swipe-focused .swipe-card .library-media-preview{border-radius:12px}
+}
+.mobile-dock{display:none}
+@media(max-width:767px){
+ .app-main:has(.mobile-dock){padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+ .mobile-dock{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;inset:auto 0 0;z-index:20;background:white;border-top:1px solid #dae2ee;padding:6px 0 calc(6px + env(safe-area-inset-bottom))}
+ .mobile-dock button{display:grid;justify-items:center;gap:4px;padding:7px 0;font-size:clamp(10px,2.8vw,12px);color:#51627a;border-radius:12px}
+ .mobile-dock [aria-current]{background:#edf3ff;color:#214ed5}
+ .week-hero .dashboard-actions{justify-content:center;gap:4px}
+ .week-hero .dashboard-primary{width:100%}
+ .week-days li{font-size:12px}
+ .lentaro-dashboard .dashboard-panel h2{font-size:17px}
+ .lentaro-dashboard .dashboard-post{grid-template-columns:64px minmax(0,1fr);gap:4px 12px;padding:12px 0}
+ .lentaro-dashboard .dashboard-post .dashboard-thumbnail{grid-row:1/5}
+ .lentaro-dashboard .dashboard-post>*:not(:first-child){grid-column:2;padding:0;border:0}
+ .dashboard-post-date span{display:inline;margin-left:8px}
+}
+@media(max-width:767px){
+ .lentaro-dashboard{grid-template-columns:minmax(0,1fr)}
+ .lentaro-dashboard .dashboard-post>*:not(:first-child){grid-row:auto;text-align:left}
+ .lentaro-dashboard .dashboard-channels{flex-wrap:wrap}
+}
+.agenda{padding:clamp(14px,3vw,30px);display:grid;gap:22px}
+.agenda section{min-width:0}
+.agenda h3{font-size:17px;font-weight:650;margin-bottom:6px}
+.agenda p,.agenda button{color:#475467;font-size:14px}
+.agenda button{display:flex;align-items:center;width:100%;text-align:left;gap:14px;padding:12px 0;border-top:1px solid #e4eaf3;cursor:pointer}
+.agenda button:hover{background:#f4f7fc}
+.agenda button span{min-width:0;overflow-wrap:anywhere}
+.agenda button small{font-size:14px;color:#234ad1}
+.agenda button strong{display:block;font-size:16px;color:#142743;margin:5px 0}
+.agenda button svg{margin-left:auto;flex:none}
+.agenda :is(img,video){width:clamp(66px,10vw,94px);aspect-ratio:4/5;object-fit:contain;border-radius:10px;background:#f4f7fc}
+.publication-preview-card{border:1px solid #e4eaf3;border-radius:16px;background:white}
+.publication-preview-networks button{min-height:44px}
+.publication-preview-card .detail-text{font-size:16px;line-height:1.55;padding:14px}
+.app-main .page-heading .eyebrow{display:none}
+.app-main .page-heading h1{font-size:clamp(26px,3vw,34px);letter-spacing:-.03em}
+.app-main .page-heading p,.app-main .mini-note{color:#475467;font-size:14px;line-height:1.55}
+.app-main :is(.account-card,.analytics-real-summary,.calendar-shell,.settings-layout>.planner-card){border-radius:20px;border:1px solid #e0e7f2;background:#fff}
+.account-card .account-profile{overflow-wrap:anywhere}
+.analytics-real-summary strong{color:#234ad1;font-variant-numeric:tabular-nums}
+.analytics-controls{flex-wrap:wrap;gap:12px}
+.login-shell{background:radial-gradient(ellipse at top,#e1eaff,#f6f8fc 65%)}
+.login-card{border-radius:22px;box-shadow:0 16px 54px #14274310}
+.login-card .login-brand{color:#214ed5;font-size:26px;font-weight:750}
+.login-card .account-links{display:flex;flex-wrap:wrap;gap:12px}
+@media(max-width:767px){
+ .calendar-toolbar [data-slot="tabs-trigger"]{min-height:44px;font-size:13px;padding:0 6px}
+ .calendar-toolbar [data-slot="tabs-list"]{height:auto}
+ .calendar-toolbar [data-slot="tabs"]{max-width:100%}
+}
