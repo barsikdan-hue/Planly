@@ -512,3 +512,15 @@
 @media(max-width:767px){
  .shared-swipe-focused .swipe-actions{bottom:calc(68px + env(safe-area-inset-bottom))}
 }
+
+.network-help {margin:0 0 20px;color:#425675;font-size:14px;line-height:1.55}
+.network-help summary {cursor:pointer;color:#2852c6;padding:12px 0;font-weight:600;width:fit-content}
+.network-help p {max-width:70ch;margin:4px 0 12px}
+.accounts-grid {align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr))}
+.account-card>.row-between {flex-wrap:wrap;justify-content:flex-start;gap:10px}
+.account-card>.row-between :is(h2,h3) {font-size:19px;font-weight:650;margin-right:auto}
+.account-card .account-profile {overflow-wrap:anywhere}
+.account-card :is(.mini-note,.account-profile small) {color:#51637e;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.account-card .account-switch {margin:12px 0;padding:14px 0;border-block:1px solid #e4ebf6}
+.account-card .field-label {display:block;margin-top:16px}
+.account-card button:not([role=switch]) {min-height:44px;white-space:normal;height:auto}

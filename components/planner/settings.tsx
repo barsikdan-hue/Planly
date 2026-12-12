@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { CheckCircle2, ShieldCheck, Clock, User, Info } from 'lucide-react';
+import { ShieldCheck, Clock, User } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
 import { Card, SocialIcon, Action } from './common';
@@ -26,8 +26,11 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
         setConnecting(values => ({ ...values, [id]: true }));
         try { await operation(); } finally { setConnecting(values => ({ ...values, [id]: false })); }
     };
-    return <><div className="page-heading"><div><div className="eyebrow">ТВОИ ПЛОЩАДКИ</div><Heading>Социальные сети</Heading><p>Подключи Telegram, MAX или сообщество VK для публикаций.</p></div><span className="pill neutral">{connected} из {accounts.length} подключены</span></div>
-        <div className="notice"><Info size={19}/><p>Для Telegram и MAX нужны права бота и администратора канала. Если доступно подтверждение через Mini App, заверши его в исходном браузере Lentaro, затем отдельно включи публикации. Для VK используй VK ID.</p></div>
+    return <><div className="page-heading"><div><Heading>Социальные сети</Heading><p>Подключи канал и включи для него публикации.</p></div><span className="pill neutral">{connected} из {accounts.length} подключены</span></div>
+        <details className="network-help"><summary>Как подключить соцсеть?</summary>
+          <p><strong>Telegram и MAX.</strong> Добавь бота в администраторы канала с правом писать посты. Подтверди канал через Mini App, если эта кнопка доступна. Вернись в тот же браузер и включи публикации.</p>
+          <p><strong>VK.</strong> Укажи номер сообщества и разреши публикацию текстов и фото через VK ID.</p>
+        </details>
         <div className="accounts-grid">{accounts.map(account => {
             const n = account.provider as Network;
             const connection=account.connection;
@@ -39,18 +42,16 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
                 <p className="mini-note">Подключение VK пока недоступно для твоего аккаунта.</p>
             </Card>;
             return <Card key={account.id} className="account-card">
-                <div className="row-between"><SocialIcon network={n}/><span className={`pill ${connection ? connection.state==='enabled'?'success':'neutral' : isConnected ? 'success' : 'neutral'}`}>{connection ? {unverified:'Не подтверждено',pending:'Ожидает подтверждения','verified-disabled':'Подтверждено · выключено',enabled:'Включено',stale:'Нужна повторная проверка'}[connection.state] : isConnected ? 'Подключено' : 'Не подключено'}</span></div>
-                <AccountHeading>{networkNames[n]}</AccountHeading>
-                <div className="account-profile"><span className="account-avatar">А</span><div><strong>{account.displayName}</strong><small>{account.providerAccountId ?? 'Аккаунт ещё не подтверждён'}</small></div></div>
-                <div className="account-features"><span><CheckCircle2 size={15}/>{n === 'vk' ? 'Текст и фото' : 'Текст и медиа'}</span><span><Clock size={15}/>Планирование</span></div>
-                {connection && <div className="mini-note" role="status"><p>{connection.accountHint} — сверь этот код в Mini App.</p>{!connection.ready && <p>Подключение пока недоступно. {connection.reason==='SETUP_REQUIRED'?'Администратору нужно настроить Mini App и бота.':'Нужен активный доступ к Lentaro.'}</p>}{connection.state==='pending' && <p>Продолжи подтверждение в исходном браузере Lentaro. Запуск Mini App ещё не даёт права публикации.</p>}{connection.state==='stale' && <p>Права или состояние изменились. Подтверди подключение заново.</p>}{connection.checkedAt && <p>Проверено: {new Date(connection.checkedAt).toLocaleString('ru-RU')}. Права повторно проверяются при включении и отправке.</p>}</div>}
-                <div><label className="field-label" htmlFor={`destination-${account.id}`}>{n === 'vk' ? 'Числовой ID сообщества VK' : `Канал или группа ${networkNames[n]}`}</label>
+                <div className="row-between"><SocialIcon network={n}/><AccountHeading>{networkNames[n]}</AccountHeading><span className={`pill ${connection ? connection.state==='enabled'?'success':'neutral' : isConnected ? 'success' : 'neutral'}`}>{connection ? {unverified:'Не подтверждено',pending:'Ожидает подтверждения','verified-disabled':'Подтверждено · выключено',enabled:'Включено',stale:'Нужна повторная проверка'}[connection.state] : isConnected ? 'Подключено' : 'Не подключено'}</span></div>
+                <div className="account-profile"><div><strong>{account.displayName}</strong><small>{account.providerAccountId ?? 'Аккаунт ещё не подтверждён'}</small></div></div>
+                <div className="account-switch"><label htmlFor={`account-${account.id}`}>Использовать для публикаций</label><Switch id={`account-${account.id}`} checked={connection ? connection.state==='enabled' : account.enabled} disabled={busy || (connection ? !connection.actions.includes(account.enabled?'pause':'enable') : !isConnected)} onCheckedChange={value => {void toggle(account.id,connection && account.enabled ? false : value);}}/></div>
+                {connection && <div className="mini-note" role="status"><p>{connection.accountHint} — {connection.state==='enabled' || connection.state==='verified-disabled' ? 'код подключения' : 'сверь этот код в Mini App'}.</p>{!connection.ready && <p>Подключение пока недоступно. {connection.reason==='SETUP_REQUIRED'?'Администратору нужно настроить Mini App и бота.':'Нужен активный доступ к Lentaro.'}</p>}{connection.state==='pending' && <p>Продолжи подтверждение в исходном браузере Lentaro. Запуск Mini App ещё не даёт права публикации.</p>}{connection.state==='stale' && <p>Права или состояние изменились. Подтверди подключение заново.</p>}{connection.checkedAt && <p>Проверено: {new Date(connection.checkedAt).toLocaleString('ru-RU')}. Права повторно проверяются при включении и отправке.</p>}</div>}
+                {(!connection || connection.actions.includes('begin') || !connection.ready) && <div><label className="field-label" htmlFor={`destination-${account.id}`}>{n === 'vk' ? 'Числовой ID сообщества VK' : `Канал или группа ${networkNames[n]}`}</label>
                     <input id={`destination-${account.id}`} className="form-input" placeholder={n === 'vk' ? 'Например, 123456' : n === 'telegram' ? '@your_chat или отрицательный ID' : 'Числовой chat_id MAX'} value={value} onChange={event => setDestination(values => ({ ...values, [account.id]: event.target.value }))} disabled={busy || !!connection && !connection.actions.includes('begin')}/>
                     <Action secondary disabled={busy || !value.trim() || !!connection && !connection.actions.includes('begin')} onClick={() => { if(connection)void connect(account.id,value.trim());else void run(account.id, () => connect(account.id, value.trim())); }}>{busy ? 'Подождите…' : connection ? 'Подтвердить через Mini App' : n === 'vk' ? (isConnected ? 'Переподключить через VK ID' : 'Подключить через VK ID') : 'Проверить и подключить'}</Action>
                     {n === 'vk' && account.connectionStatus !== 'DISCONNECTED' && disconnect && <Action secondary disabled={busy} onClick={() => { void run(account.id, () => disconnect(account.id)); }}>Отключить VK</Action>}
                     {n === 'vk' && <p className="mini-note">Нужны разрешения на публикацию и фото. Видео VK пока не поддерживается.</p>}
-                </div>
-                <div className="account-switch"><label htmlFor={`account-${account.id}`}>Использовать для публикаций</label><Switch id={`account-${account.id}`} checked={connection ? connection.state==='enabled' : account.enabled} disabled={busy || (connection ? !connection.actions.includes(account.enabled?'pause':'enable') : !isConnected)} onCheckedChange={value => {void toggle(account.id,connection && account.enabled ? false : value);}}/></div>
+                </div>}
                 {connection && <><p className="mini-note">Пауза сохраняет резервирование канала и не отменяет уже начатую отправку.</p>{connection.actions.includes('pause') && connection.state!=='enabled' && <Action secondary disabled={busy} onClick={()=>{void toggle(account.id,false);}}>Приостановить публикации</Action>}{connection.actions.includes('release') && release && <Action secondary disabled={busy} onClick={()=>setReleaseId(account.id)}>Снять резервирование</Action>}</>}
             </Card>;
         })}</div>

@@ -61,6 +61,12 @@ for(const width of [1366,390,320])test(`Settings verified lifecycle and release 
  const max=page.locator('.account-card').filter({has:page.getByRole('heading',{name:'MAX',exact:true})});
  await expect(telegram).toContainText('Подтверждено · выключено');await expect(telegram).toContainText('Lentaro • 0123456789');
  await expect(max).toContainText('Администратору нужно настроить Mini App');await expect(max.getByRole('button',{name:'Подтвердить через Mini App'})).toBeDisabled();
+ const help=page.locator('.network-help');
+ await expect(help.locator('p').first()).toBeHidden();
+ await help.locator('summary').press('Enter');
+ await expect(help.locator('p').first()).toBeVisible();
+ await health(page);
+ await help.locator('summary').press('Enter');
  await health(page);await screenshot(page,testInfo,`settings-${width}`);
  await telegram.getByRole('switch').press('Space');await expect(telegram).toContainText('Включено');
  await telegram.getByRole('switch').press('Space');await expect(telegram).toContainText('Подтверждено · выключено');
