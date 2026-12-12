@@ -1,0 +1,14 @@
+.billing-shell { grid-template-columns: minmax(0,1fr); align-content: start; padding: clamp(12px,4vw,48px); }
+.billing-panel { width: min(100%,560px); box-sizing: border-box; padding: clamp(18px,4vw,34px); overflow-wrap: anywhere; }
+.billing-back { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 12px; color: #234fc4; }
+.billing-back:hover { text-decoration: underline; }
+.billing-panel h2 { font-size: 17px; line-height: 1.4; margin: 0; }
+.billing-status { margin: 18px 0; border-radius: 14px; padding: 18px; background: #eff4fc; color: #253e65; }
+.billing-status[data-enabled=true] { background: #ecf9f2; color: #125637; }
+.billing-status p { margin: 6px 0 0; line-height: 1.55; }
+.billing-test { margin-top: 12px; font-weight: 600; color: #884712; }
+.billing-panel form[method=get] button[type=submit] { background: white; color: #234fc4; border: 1px solid #bacbf0; }
+.billing-panel form[method=get] button[type=submit]:hover:not(:disabled) { background: #edf3ff; }
+.billing-panel section[aria-labelledby=billing-history] { margin-top: 28px; }
+.billing-panel .billing-history { margin-top: 12px; }
+.billing-panel .billing-history span { color: #465b77; }
