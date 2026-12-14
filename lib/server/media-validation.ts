@@ -1,16 +1,16 @@
 import { createHash } from 'node:crypto';
 
-const MAX_BYTES = 20 * 1024 * 1024;
+import { EXTENSIONS, mediaFileProblem } from '../contracts/media-upload.ts';
+
+export class MediaInputError extends Error {
+  readonly publicMessage: string;
+  constructor(reason: string, message: string) {
+    super(reason);
+    this.publicMessage = message;
+  }
+}
 const MAX_SIDE = 10_000;
 const MAX_PIXELS = 40_000_000;
-
-const EXTENSIONS = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'video/mp4': 'mp4',
-  'video/webm': 'webm',
-} as const;
 
 type AllowedMime = keyof typeof EXTENSIONS;
 
@@ -70,13 +70,12 @@ function matchesSignature(type: AllowedMime, bytes: Uint8Array): boolean {
 }
 
 export async function validateMediaUpload(file: File): Promise<ValidatedMedia> {
-  if (file.size === 0) throw new Error('Media file is empty');
-  if (file.size > MAX_BYTES) throw new Error('Media file exceeds 20 MiB');
-  if (!(file.type in EXTENSIONS)) throw new Error('Unsupported media type');
+  const problem = mediaFileProblem(file);
+  if (problem) throw new MediaInputError(problem.reason, problem.message);
 
   const mimeType = file.type as AllowedMime;
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (!matchesSignature(mimeType, bytes)) throw new Error('Media signature does not match MIME type');
+  if (!matchesSignature(mimeType, bytes)) throw new MediaInputError('Media signature does not match MIME type', 'Содержимое файла не соответствует формату. Выбери другой файл.');
 
   let width: number | null = null;
   let height: number | null = null;
@@ -86,10 +85,10 @@ export async function validateMediaUpload(file: File): Promise<ValidatedMedia> {
       : mimeType === 'image/jpeg'
         ? jpegDimensions(bytes)
         : webpDimensions(bytes);
-    if (!dimensions) throw new Error('Unable to read image dimensions');
+    if (!dimensions) throw new MediaInputError('Unable to read image dimensions', 'Не удалось прочитать изображение. Проверь файл.');
     ({ width, height } = dimensions);
     if (width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS) {
-      throw new Error('Image dimensions exceed safe limits');
+      throw new MediaInputError('Image dimensions exceed safe limits', 'Уменьши изображение до 10 000 пикселей по стороне и 40 мегапикселей.');
     }
   }
 

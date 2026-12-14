@@ -13,11 +13,11 @@ import type {SharedFeedDecisionInput} from '@/lib/contracts/shared-feed';
 import type {Media} from '@/lib/planner';
 
 type Owner={id:string;generation:object};
-type Props={ownerContext:Owner;isOwnerCurrent:(owner:Owner)=>boolean;accounts:SocialAccountDto[];onPreview:(query:SlotQuery)=>Promise<{scheduledAt:string|null}>;onSaved:()=>Promise<void>;onClose:()=>void;onOpenPost:(id:string)=>void};
+type Props={ownerContext:Owner;isOwnerCurrent:(owner:Owner)=>boolean;accounts:SocialAccountDto[];onPreview:(query:SlotQuery)=>Promise<{scheduledAt:string|null}>;onSaved:()=>Promise<void>;onClose:()=>void;onWrite:()=>void;onOpenPost:(id:string)=>void};
 const feedSchema=z.object({items:z.array(z.object({id:z.string().uuid(),title:z.string().nullable(),text:z.string(),updatedAt:z.string().datetime({offset:true}),media:z.array(z.object({name:z.string(),mimeType:z.string(),previewUrl:z.string()}))}))});
 const failure=(error:unknown)=>error instanceof Error?error.message:'Не удалось проверить результат. Повтори исходный запрос.';
 
-export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSaved,onClose,onOpenPost}:Props){
+export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSaved,onClose,onWrite,onOpenPost}:Props){
  const [initialJournal]=useState(()=>{try{return {pending:typeof window==='undefined'?[]:readSharedJournal(window.localStorage,ownerContext.id).pending,error:null};}catch(cause){return {pending:[],error:failure(cause)};}});
  const [items,setItems]=useState<SharedLibraryItemDto[]>([]),[loading,setLoading]=useState(true),[working,setWorking]=useState(false),[pending,setPending]=useState<SharedJournalEntry[]>(initialJournal.pending),[error,setError]=useState<string|null>(null),[journalError,setJournalError]=useState<string|null>(initialJournal.error),[notice,setNotice]=useState<string|null>(null),[refresh,setRefresh]=useState(0);
  const mounted=useRef(false),locked=useRef(false);
@@ -77,6 +77,6 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
   {notice&&<p className="notice" role="status">{notice}</p>}
   {pending.map(entry=><div className="notice" key={entry.input.operationId}><p>Предыдущий выбор пока не подтверждён. Проверка использует сохранённый запрос.</p><Button disabled={working||!!journalError} onClick={()=>{void recover(entry);}}>Проверить результат выбора</Button></div>)}
   <Button className="feed-refresh" title="Обновить ленту" aria-label="Обновить ленту" variant="ghost" disabled={working||loading} onClick={()=>{setError(null);setRefresh(value=>value+1);readJournal();}}><RefreshCw size={17}/></Button>
-  {loading?<p role="status">Открываем готовый контент…</p>:<SwipePlanner slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||!!journalError||!!error} pending={pending.length>0} presentation={{heading:'Готовый контент',description:'Выберите материал. Перед добавлением в календарь проверьте дату и соцсети.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
+  {loading?<p role="status">Открываем готовый контент…</p>:<SwipePlanner onAddItem={onWrite} slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||!!journalError||!!error} pending={pending.length>0} presentation={{heading:'Готовые посты',description:cards.length ? 'Проверь дату и соцсети перед добавлением в календарь.' : 'Можно написать свой пост.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
  </div>;
 }

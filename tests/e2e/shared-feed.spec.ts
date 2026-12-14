@@ -15,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -34,6 +34,10 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
   if(request.method()==='GET'&&url.search===''&&(path==='/fixture-shared.png'||path===`/fixture-private-${f.owner}.png`)){
    if(path.startsWith('/fixture-private-')){expect(f.privateMedia.get(f.owner)!.length).toBeGreaterThan(0);f.privateImageReads++;}
    return route.fulfill({status:200,contentType:'image/png',body:await readFile(new URL('./assets/swipe-photo.png',import.meta.url))});
+  }
+  if(f.storageFailures!==undefined && path==='/api/media' && request.method()==='POST'){
+   f.storageFailures++;
+   return reply({code:'MEDIA_STORAGE_UNAVAILABLE',error:'Хранилище временно недоступно. Проверь медиатеку перед повторной загрузкой.'},503);
   }
   if(f.deniedKeys && path==='/api/posts' && request.method()==='POST'){
    const body=request.postDataJSON();
@@ -127,14 +131,14 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  },{auto:true}]});
 test.use({trace:'off',screenshot:'off',video:'off'});
 
-async function openFeed(page:Page){await page.goto('/');await expect(page.locator('.profile-button')).toBeVisible();await page.evaluate(()=>{window.location.hash='feed';});await expect(page.getByRole('region',{name:'Готовый контент',exact:true})).toBeVisible();}
-async function begin(page:Page){const feed=page.getByRole('region',{name:'Готовый контент',exact:true}),telegram=feed.locator('.network-choices button').filter({hasText:/^Telegram$/});if(await telegram.getAttribute('aria-pressed')!=='true'){const settings=feed.getByRole('button',{name:/^(Изменить расписание|Выбрать соцсети и время)$/});if(await settings.isVisible())await settings.click();await expect(telegram).toBeEnabled();await telegram.click();await feed.getByRole('button',{name:'Скрыть настройки',exact:true}).click();}const start=feed.getByRole('button',{name:'Начать разбор',exact:true});if(await start.isVisible())await start.click();await expect(feed.locator('.swipe-card')).toBeVisible();}
+async function openFeed(page:Page){await page.goto('/');await expect(page.locator('.profile-button')).toBeVisible();await page.evaluate(()=>{window.location.hash='feed';});await expect(page.getByRole('region',{name:'Готовые посты',exact:true})).toBeVisible();}
+async function begin(page:Page){const feed=page.getByRole('region',{name:'Готовые посты',exact:true}),telegram=feed.locator('.network-choices button').filter({hasText:/^Telegram$/});if(await telegram.getAttribute('aria-pressed')!=='true'){const settings=feed.getByRole('button',{name:/^(Изменить расписание|Выбрать соцсети и время)$/});if(await settings.isVisible())await settings.click();await expect(telegram).toBeEnabled();await telegram.click();await feed.getByRole('button',{name:'Скрыть настройки',exact:true}).click();}const start=feed.getByRole('button',{name:'Начать разбор',exact:true});if(await start.isVisible())await start.click();await expect(feed.locator('.swipe-card')).toBeVisible();}
 async function journal(page:Page,owner='feed-a'){return page.evaluate(owner=>Object.keys(localStorage).filter(key=>key.startsWith(`lentaro:shared-decision:v1:${owner}:`)).map(key=>JSON.parse(localStorage.getItem(key)!)),owner);}
 async function noOverflow(page:Page){expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await expect(page.locator('nextjs-portal,vite-error-overlay')).toHaveCount(0);}
 async function captureEvidence(page:Page,name:string){const directory=process.env.PLANLY_SHARED_FEED_EVIDENCE_DIR;if(!directory)return;await mkdir(directory,{recursive:true});await page.screenshot({path:join(directory,name+'.png'),fullPage:true});}
 
 test('feed deep link opens ready shared content after profile hydration',async({page,feed})=>{
- await page.goto('/');await expect(page.locator('.profile-button')).toContainText('Агент А');await page.getByRole('button',{name:'Выбрать готовый пост',exact:true}).click();await expect(page.getByRole('heading',{name:'Готовый контент',exact:true})).toBeVisible();await begin(page);await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');expect(feed.requests).toHaveLength(0);
+ await page.goto('/');await expect(page.locator('.profile-button')).toContainText('Агент А');await page.getByRole('button',{name:'Выбрать готовый пост',exact:true}).click();await expect(page.getByRole('heading',{name:'Готовые посты',exact:true})).toBeVisible();await begin(page);await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');expect(feed.requests).toHaveLength(0);
 });
 
 test('direct shared LIKE waits for acknowledgement and creates exactly one personal calendar post without copy POST',async({page,feed})=>{
@@ -427,4 +431,29 @@ test('dense week exposes all 42 posts in readable groups and list',async({page,f
  await expect(page.locator('.agenda strong')).toHaveText(titles);
  await expect(page.locator('.calendar-footer')).not.toContainText('Перетащи');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+});
+
+test('empty catalog leads directly to a private editor without decisions',async({page,feed})=>{
+ feed.items=[];
+ await openFeed(page);
+ await expect(page.getByText('Пока нет новых материалов редакции')).toBeVisible();
+ await page.getByRole('button',{name:'Написать свой пост',exact:true}).click();
+ await expect(page.locator('textarea').first()).toBeVisible();
+ expect(feed.requests).toEqual([]);
+});
+
+test('invalid file stays local and storage failure preserves the editor',async({page,feed})=>{
+ feed.storageFailures=0;
+ await page.goto('/');
+ await page.getByRole('button',{name:'Написать свой пост',exact:true}).click();
+ const editor=page.locator('textarea').first();
+ await editor.fill('Текст сохранён в редакторе');
+ const file=page.locator('input[type=file]').first();
+ await file.setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('test')});
+ await expect(page.getByText(/invalid.txt: Поддерживаются JPG/)).toBeVisible();
+ expect(feed.storageFailures).toBe(0);
+ await file.setInputFiles({name:'photo.png',mimeType:'image/png',buffer:await readFile(new URL('./assets/swipe-photo.png',import.meta.url))});
+ await expect(page.getByText(/photo.png: Хранилище временно недоступно/)).toBeVisible();
+ expect(feed.storageFailures).toBe(1);
+ await expect(editor).toHaveValue('Текст сохранён в редакторе');
 });

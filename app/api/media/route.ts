@@ -1,6 +1,7 @@
 import { requireApiOwner } from '../../../lib/server/auth/owner.ts';
 import { apiError, json } from '../../../lib/server/http.ts';
-import { createMediaAsset, listMediaAssetsWithPreview } from '../../../lib/server/media.ts';
+import { MediaInputError } from '../../../lib/server/media-validation.ts';
+import { MediaStorageUnavailable, createMediaAsset, listMediaAssetsWithPreview } from '../../../lib/server/media.ts';
 
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -19,8 +20,9 @@ export async function POST(request: Request): Promise<Response> {
     if (!(file instanceof File)) return json({ error: 'A media file is required' }, 400);
     return json(await createMediaAsset(owner.id, file), 201);
   } catch (error) {
-    if (error instanceof Error && /media|image|unsupported|20 MiB|signature|empty/i.test(error.message)) {
-      return json({ error: error.message }, 422);
+    if (error instanceof MediaInputError) return json({ error: error.publicMessage, code: 'MEDIA_INVALID' }, 422);
+    if (error instanceof MediaStorageUnavailable) {
+      return json({ error: 'Хранилище временно недоступно. Проверь медиатеку перед повторной загрузкой.', code: 'MEDIA_STORAGE_UNAVAILABLE' }, 503);
     }
     return apiError(error);
   }
