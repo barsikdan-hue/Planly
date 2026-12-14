@@ -15,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -34,6 +34,16 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
   if(request.method()==='GET'&&url.search===''&&(path==='/fixture-shared.png'||path===`/fixture-private-${f.owner}.png`)){
    if(path.startsWith('/fixture-private-')){expect(f.privateMedia.get(f.owner)!.length).toBeGreaterThan(0);f.privateImageReads++;}
    return route.fulfill({status:200,contentType:'image/png',body:await readFile(new URL('./assets/swipe-photo.png',import.meta.url))});
+  }
+  if(f.deniedKeys && path==='/api/posts' && request.method()==='POST'){
+   const body=request.postDataJSON();
+   f.deniedKeys.push(request.headers()['idempotency-key']);
+   if(body.status==='READY')return reply({code:'POST_DESTINATION_DENIED',error:'Проверь подключение и права канала. Можно сохранить текст как черновик.'},403);
+   expect(body.status).toBe('DRAFT');
+   expect(body.baseText).toBe('Проверка черновика после отказа');
+   const saved={...sentinel(),id:'draft-after-denial',status:'DRAFT' as const,baseText:body.baseText,title:null,targets:[]};
+   f.posts.get(f.owner)!.push(saved);
+   return reply(saved,201);
   }
   if(!path.startsWith('/api/')&&request.method()==='GET')return route.continue();
   if(request.method()==='GET'&&url.search===''){
@@ -353,4 +363,26 @@ for(const hour of [9,15]) test('seven consecutive Moscow mornings from '+hour+'h
  expect(feed.requests).toHaveLength(7);
  expect(feed.posts.get('feed-b')).toHaveLength(0);
  console.log('weekly fixture',info.project.name,hour,Date.now()-start,'ms');
+});
+
+test('channel denial allows a separate draft without losing the text',async({page,feed})=>{
+ feed.deniedKeys=[];
+ await page.goto('/');
+ await page.getByRole('button',{name:'Написать свой пост',exact:true}).click();
+ const preview=page.locator('.social-preview');
+ await expect(preview.locator('.preview-account strong')).toHaveText('Telegram');
+ await expect(preview).not.toContainText('10:00');
+ const text='Проверка черновика после отказа';
+ await page.locator('textarea').first().fill(text);
+ await page.getByRole('tab',{name:'Запланировать',exact:true}).click();
+ await expect(preview).toContainText('МСК');
+ await page.getByRole('button',{name:'Запланировать',exact:true}).click();
+ await expect(page.getByText('Проверь подключение и права канала. Можно сохранить текст как черновик.',{exact:true})).toBeVisible();
+ await expect(page.locator('textarea').first()).toHaveValue(text);
+ await page.getByRole('button',{name:'Сохранить черновик',exact:true}).click();
+ await expect(page.locator('#publications-panel')).toContainText(text);
+ expect(feed.deniedKeys).toHaveLength(2);
+ expect(feed.deniedKeys.every(Boolean)).toBe(true);
+ expect(new Set(feed.deniedKeys).size).toBe(2);
+ expect(feed.posts.get(feed.owner)).toHaveLength(1);
 });

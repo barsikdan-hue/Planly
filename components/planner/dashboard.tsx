@@ -20,6 +20,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
         .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)).slice(0, 3);
     const connected = accounts.filter(isSocialAccountConnected);
 
+    const firstVisit = connected.length === 0 && posts.length === 0;
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
         const timer = setInterval(() => setNow(Date.now()), 60000);
@@ -40,10 +41,15 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
         <section className="dashboard-intro week-hero" aria-labelledby="dashboard-intro-title">
             <span>{formatDate(days[0].date)} — {formatDate(days[6].date)} · МСК</span>
             <h2 id="dashboard-intro-title">{covered === 7 ? 'Вся неделя заполнена' : covered ? 'Дней с публикациями — ' + covered + ' из 7' : 'Что опубликуем?'}</h2>
-            <p>{covered === 7 ? 'Можно подобрать посты на следующие дни' : covered === 0 ? 'Выбери первый пост для этой недели' : covered < 4 ? 'Выбери материалы для свободных дней' : 'Без публикаций — ' + days.filter(day => !day.filled).map(day => formatDate(day.date)).join(', ')}</p>
+            <p>{firstVisit ? 'Сохрани первый пост в черновиках. Для публикации подключи канал.' : covered === 7 ? 'Можно подобрать посты на следующие дни' : covered === 0 ? 'Выбери первый пост для этой недели' : covered < 4 ? 'Выбери материалы для свободных дней' : 'Без публикаций — ' + days.filter(day => !day.filled).map(day => formatDate(day.date)).join(', ')}</p>
             <div className="dashboard-actions">
+                {firstVisit ? <>
+                    <button className="dashboard-primary" onClick={createPost}>Написать свой пост</button>
+                    <button className="dashboard-link" onClick={() => navigate('connections')}>Подключить канал</button>
+                </> : <>
                 <button className="dashboard-primary" onClick={() => navigate('feed')}>Выбрать готовый пост</button>
                 <button className="dashboard-link" onClick={createPost}>Написать свой пост</button>
+                </>}
             </div>
             <ol className="week-days">{days.map(day => <li key={day.key} className={day.filled ? 'filled' : ''}>
                 {day.date.toLocaleDateString('ru-RU', { weekday: 'short', timeZone: 'Europe/Moscow' })}
@@ -78,7 +84,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                 </li>;
             })}</ul> : <p className="dashboard-empty">Пока нет запланированных публикаций.</p>}
         </section>
-        <section className="dashboard-panel dashboard-channels" aria-labelledby="dashboard-channels-title">
+        {!firstVisit && <section className="dashboard-panel dashboard-channels" aria-labelledby="dashboard-channels-title">
             <div>
                 <h2 id="dashboard-channels-title">Подключённые каналы</h2>
                 {connected.length
@@ -91,6 +97,6 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                     : <p>Каналы пока не подключены.</p>}
             </div>
             <button className="dashboard-link" onClick={() => navigate('connections')}>{connected.length ? 'Настроить' : 'Подключить канал'}</button>
-        </section>
+        </section>}
     </div>;
 }

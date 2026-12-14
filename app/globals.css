@@ -531,3 +531,8 @@
 .settings-layout .profile-actions button {margin:0;min-height:44px}
 .network-help summary {scroll-margin-block:100px}
 .page-heading>.action.profile-logout {font-size:14px;width:auto;min-height:44px;padding:0 14px;margin:0}
+
+.bootstrap-failure { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+.bootstrap-failure section { max-width: 28rem; display: grid; justify-items: start; gap: 16px; }
+.bootstrap-failure h1 { font-size: 1.5rem; line-height: 1.25; font-weight: 700; }
+.bootstrap-failure p { color: #475569; line-height: 1.5; }
