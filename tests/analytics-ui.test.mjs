@@ -14,7 +14,7 @@ function mount(owner={id:'a',generation:{}}){const state={owner};const h=createH
 test('summary distinguishes observed zero and unavailable coverage without demo trends',()=>{
   const data={...empty(),eligibleCount:2,observedCount:1,total:0};const html=renderToStaticMarkup(AnalyticsSummary({data,loading:false,error:null}));
   assert.match(html,/0/);assert.match(html,/1 из 2/);assert.doesNotMatch(html,/12 840|Демонстрац|Сохранения|\+12,4/);
-  const missing=renderToStaticMarkup(AnalyticsSummary({data:empty('telegram'),loading:false,error:null}));assert.match(missing,/нет данных/);
+  const missing=renderToStaticMarkup(AnalyticsSummary({data:{...empty('telegram'),eligibleCount:1},loading:false,error:null}));assert.match(missing,/нет данных/);
 });
 test('analytics loads then performs one bounded refresh, with explicit empty state',async()=>{
   const requests=[];globalThis.fetch=async(url,init)=>{requests.push({url,init});return Response.json(init?.method==='POST'?{checked:0,observed:0,unavailable:0,skipped:0,busy:false,nextPage:null}:empty());};
@@ -24,7 +24,7 @@ test('analytics loads then performs one bounded refresh, with explicit empty sta
 });
 test('late MAX reply after provider switch cannot replace Telegram selection',async()=>{
   let release;const pending=new Promise(resolve=>{release=resolve;});
-  globalThis.fetch=async url=>String(url).includes('provider=max')?pending:Response.json(empty('telegram'));
+  globalThis.fetch=async url=>String(url).includes('provider=max')?pending:Response.json({...empty('telegram'),eligibleCount:1});
   const {h}=mount();find(h.tree,'Telegram').props.onClick();h.render();await h.settle();release(Response.json({...empty(),total:999,observedCount:1,eligibleCount:1}));await h.settle();
   const html=renderToStaticMarkup(h.tree);assert.doesNotMatch(html,/999/);assert.match(html,/сбор реакций ещё не дал данных/);
 });
@@ -69,4 +69,27 @@ test('owner metrics are hidden during the first replacement render before effect
   let fresh=false;globalThis.fetch=async(_url,init)=>init?.method==='POST'?Response.json({nextPage:null,busy:false}):fresh?new Promise(()=>{}):Response.json({...empty(),total:67890,eligibleCount:1,observedCount:1});
   const {h,state}=mount();await h.settle();assert.match(renderToStaticMarkup(h.tree),/67.?890/);
   fresh=true;state.owner={id:'b',generation:{}};h.render();assert.doesNotMatch(renderToStaticMarkup(h.tree),/67.?890/);
+});
+
+test('empty publication period has no fabricated zero coverage or stale caption',()=>{
+ const html=renderToStaticMarkup(AnalyticsSummary({data:empty(),loading:false,error:null}));
+ assert.match(html,/Опубликованных постов/);
+ assert.doesNotMatch(html,/0 из 0|Отчёт на/);
+});
+test('failed initial load offers retry without claiming an earlier report',async()=>{
+ let offline=true;
+ globalThis.fetch=async()=>offline?Response.json({}, {status:503}):Response.json(empty());
+ const {h}=mount();await h.settle();
+ const html=renderToStaticMarkup(h.tree);
+ assert.match(html,/Повтори загрузку/);
+ assert.doesNotMatch(html,/предыдущий отчёт|0 из 0/);
+ offline=false;find(h.tree,'Повторить загрузку').props.onClick();h.render();await h.settle();
+ assert.match(renderToStaticMarkup(h.tree),/Опубликованных постов/);
+});
+test('failed refresh retains measured zero and report date',async()=>{
+ globalThis.fetch=async(_url,init)=>init?.method==='POST'?Response.json({}, {status:503}):Response.json({...empty(),total:0,observedCount:1,eligibleCount:2});
+ const {h}=mount();await h.settle();
+ const html=renderToStaticMarkup(h.tree);
+ assert.match(html,/предыдущий отчёт/);assert.match(html,/<strong>0<.strong>/);
+ assert.match(html,/1 из 2/);assert.match(html,/Отчёт на/);
 });

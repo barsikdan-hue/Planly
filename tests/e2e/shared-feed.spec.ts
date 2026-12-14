@@ -15,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -35,6 +35,14 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
    if(path.startsWith('/fixture-private-')){expect(f.privateMedia.get(f.owner)!.length).toBeGreaterThan(0);f.privateImageReads++;}
    return route.fulfill({status:200,contentType:'image/png',body:await readFile(new URL('./assets/swipe-photo.png',import.meta.url))});
   }
+  if(f.analyticsReads!==undefined && path==='/api/analytics' && request.method()==='GET'){
+   const provider=url.searchParams.get('provider');
+   const empty={provider,period:7,page:0,pageSize:20,eligibleCount:0,observedCount:0,total:null,totalOverflow:false,rows:[],asOf:stamp};
+   if(provider==='telegram')return reply(empty);
+   if(++f.analyticsReads===1)return reply({error:'offline'},503);
+   return reply({...empty,eligibleCount:2,observedCount:1,total:0});
+  }
+  if(f.analyticsReads!==undefined && path==='/api/analytics/refresh' && request.method()==='POST')return reply({error:'offline'},503);
   if(f.storageFailures!==undefined && path==='/api/media' && request.method()==='POST'){
    f.storageFailures++;
    return reply({code:'MEDIA_STORAGE_UNAVAILABLE',error:'Хранилище временно недоступно. Проверь медиатеку перед повторной загрузкой.'},503);
@@ -456,4 +464,21 @@ test('invalid file stays local and storage failure preserves the editor',async({
  await expect(page.getByText(/photo.png: Хранилище временно недоступно/)).toBeVisible();
  expect(feed.storageFailures).toBe(1);
  await expect(editor).toHaveValue('Текст сохранён в редакторе');
+});
+
+test('analytics distinguishes failed load, retained zero and empty Telegram',async({page,feed})=>{
+ feed.analyticsReads=0;
+ await page.goto('/#analytics');
+ const summary=page.locator('.analytics-real-summary');
+ await expect(summary.getByRole('alert')).toContainText('Повтори загрузку');
+ await expect(summary.locator('strong')).toHaveCount(0);
+ await page.getByRole('button',{name:'Повторить загрузку'}).click();
+ await expect(summary.getByRole('alert')).toContainText('предыдущий отчёт');
+ await expect(summary.locator('strong')).toHaveText('0');
+ await expect(summary).toContainText('1 из 2');
+ await page.getByRole('group',{name:'Площадка'}).getByRole('button',{name:'Telegram'}).click();
+ await expect(summary).toContainText('Опубликованных постов за этот период нет');
+ await expect(summary).not.toContainText('0 из 0');
+ await expect(summary.getByRole('alert')).toHaveCount(0);
+ expect(feed.analyticsReads).toBe(2);
 });

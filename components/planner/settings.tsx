@@ -111,4 +111,6 @@ export function Settings({ name, saveName, accounts, toggle, connect, disconnect
 
             </Card>
         </div>
-        <section className="settings-socials" aria-label="Социальные сети"><SocialAccounts embedded accounts={accounts} toggle={toggle} connect={connect} disconnect={disconnect} release={release} accountBusy={accountBusy}/></section></>; }
+        <details className="settings-socials">
+            <summary>Социальные сети <span>Подключено каналов · {accounts.filter(isSocialAccountConnected).length} из {accounts.length}</span></summary>
+            <SocialAccounts embedded accounts={accounts} toggle={toggle} connect={connect} disconnect={disconnect} release={release} accountBusy={accountBusy}/></details></>; }

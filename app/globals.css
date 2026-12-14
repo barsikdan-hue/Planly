@@ -556,3 +556,8 @@
 .calendar-shell .calendar-toolbar [role="tab"][aria-selected="false"], .calendar-shell .calendar-toolbar button[data-slot="button"] { color:#465876; }
 .calendar-shell .week-head .is-today>span { color:#1e47b8; }
 .calendar-shell .timezone, .calendar-shell .hour-labels span { font-size:12px; }
+
+.settings-socials > summary { cursor:pointer; padding:16px 18px; background:white; border:1px solid #dbe3ee; border-radius:12px; color:#162c50; font-size:16px; font-weight:600; }
+.settings-socials > summary span { display:inline-block; margin-left:12px; font-size:14px; font-weight:400; color:#465876; }
+.settings-socials[open] > summary { margin-bottom:18px; }
+.settings-socials > summary:focus-visible { outline:2px solid #174bce; outline-offset:2px; }

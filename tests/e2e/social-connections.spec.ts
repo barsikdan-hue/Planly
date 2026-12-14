@@ -56,6 +56,9 @@ async function health(page:Page){const expectedBrand=new URL(page.url()).pathnam
 for(const width of [1366,390,320])test(`Settings verified lifecycle and release confirmation ${width}`,async({context,page},testInfo)=>{
  test.skip(testInfo.project.name==='mobile','Explicit viewports cover mobile once');
  await page.setViewportSize({width,height:900});const f=await fixture(context,page);await page.goto('/#settings');
+ await expect(page.locator('.settings-socials > summary')).toContainText('Подключено каналов');
+ await expect(page.locator('.account-card').first()).not.toBeVisible();
+ await page.locator('.settings-socials > summary').click();
  await expect(page.getByRole('heading',{name:'Настройки',exact:true})).toBeVisible();
  const telegram=page.locator('.account-card').filter({has:page.getByRole('heading',{name:'Telegram',exact:true})});
  const max=page.locator('.account-card').filter({has:page.getByRole('heading',{name:'MAX',exact:true})});
@@ -93,6 +96,9 @@ for(const width of [1366,390,320])test(`Settings verified lifecycle and release 
 
 test('Settings start rejects unsafe launch and release409 retains reservation with truthful recovery',async({context,page},testInfo)=>{
  const f=await fixture(context,page);f.flags.launch='https://untrusted.invalid/';await page.goto('/#settings');
+ await expect(page.locator('.settings-socials > summary')).toContainText('Подключено каналов');
+ await expect(page.locator('.account-card').first()).not.toBeVisible();
+ await page.locator('.settings-socials > summary').click();
  const telegram=page.locator('.account-card').filter({has:page.getByRole('heading',{name:'Telegram',exact:true})});await telegram.getByRole('textbox').fill('-55555');await telegram.getByRole('button',{name:'Подтвердить через Mini App'}).click();
  await expect(page.getByText('Не удалось подтвердить действие.',{exact:false})).toBeVisible();expect(page.url()).toBe(origin+'/#settings');
  f.flags.conflict=true;await telegram.getByRole('button',{name:'Снять резервирование'}).click();await page.getByRole('alertdialog').getByRole('button',{name:'Снять резервирование',exact:true}).click();
@@ -102,6 +108,9 @@ test('Settings start rejects unsafe launch and release409 retains reservation wi
 test('Settings channel heading keeps its count inside 320px with increased text spacing',async({context,page},testInfo)=>{
  test.skip(testInfo.project.name==='mobile','Explicit narrow viewport covers the boundary once');
  await page.setViewportSize({width:320,height:900});const f=await fixture(context,page);await page.goto('/#settings');
+ await expect(page.locator('.settings-socials > summary')).toContainText('Подключено каналов');
+ await expect(page.locator('.account-card').first()).not.toBeVisible();
+ await page.locator('.settings-socials > summary').click();
  const heading=page.locator('.settings-socials > .page-heading');await expect(heading).toContainText('1 из 2 подключены');
  // A user text-spacing override exercises wider text metrics on every host font.
  await page.addStyleTag({content:'.settings-socials > .page-heading, .settings-socials > .page-heading * { letter-spacing: .12em !important; }'});

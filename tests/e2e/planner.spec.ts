@@ -111,6 +111,9 @@ for (const available of [false, true]) {
       }] } });
     });
     await page.goto('/#settings');
+ await expect(page.locator('.settings-socials > summary')).toContainText('Подключено каналов');
+ await expect(page.locator('.account-card').first()).not.toBeVisible();
+ await page.locator('.settings-socials > summary').click();
     await expect(page.getByRole('heading', { name: 'VK', exact: true })).toBeVisible();
     const connect = page.getByRole('button', { name: 'Подключить через VK ID', exact: true });
     if (available) {
