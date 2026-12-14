@@ -1,4 +1,5 @@
 'use client';
+import { redirectUnauthorized } from '../../lib/client/session-notice.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/button';
 import type { LibraryItemDto } from '../../lib/contracts/library';
@@ -71,7 +72,7 @@ export function SharedLibrary({ ownerId, onCopied }: { ownerId?: string; onCopie
     useEffect(() => {
         const controller = new AbortController(); lifetime.current = controller;
         void fetch('/api/shared-library', { cache: 'no-store', signal: controller.signal }).then(readResponse<{ items: SharedItem[] }>).then(result => { if (!controller.signal.aborted) setItems(result.items); }).catch(error => {
-            if (!controller.signal.aborted) { setError(failure(error)); if ((error as { status?: number }).status === 401) window.location.assign('/login'); }
+            if (!controller.signal.aborted) { setError(failure(error)); if ((error as { status?: number }).status === 401) redirectUnauthorized(); }
         }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
         return () => controller.abort();
     }, [storageKey]);
@@ -102,7 +103,7 @@ export function SharedLibrary({ ownerId, onCopied }: { ownerId?: string; onCopie
             // after concurrent deletion). It cannot invalidate a committed
             // copy's receipt or authorize a new idempotency key.
             if (!copyConfirmed && status && [400, 403, 404, 409, 410, 422].includes(status)) { if (storageKey) window.sessionStorage.removeItem(storageKey); setPending(null); }
-            if (status === 401) { setItems([]); setSelected([]); window.location.assign('/login'); }
+            if (status === 401) { setItems([]); setSelected([]); redirectUnauthorized(); }
         } finally { lock.current = false; if (!controller.signal.aborted) setBusy(false); }
     };
     return <section className="shared-catalog" aria-label="Общая библиотека">

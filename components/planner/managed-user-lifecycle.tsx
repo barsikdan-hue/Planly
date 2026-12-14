@@ -1,4 +1,5 @@
 'use client';
+import { redirectUnauthorized } from '../../lib/client/session-notice.ts';
 import { useEffect, useRef, useState } from 'react';
 type User = { id: string; email: string; accessExpiresAt?: string | null };
 export function ManagedUserLifecycle({ user, onChanged, onDeleted }: { user: User; onChanged: (value: User) => void; onDeleted: () => void }) {
@@ -19,7 +20,8 @@ export function ManagedUserLifecycle({ user, onChanged, onDeleted }: { user: Use
     try {
       const response = await fetch(`/api/admin/users/${encodeURIComponent(user.id)}`, { method: 'POST', cache: 'no-store', signal: controller.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (controller.signal.aborted) return;
-      if (response.status === 401 || response.status === 403) { window.location.assign(response.status === 401 ? '/login' : '/'); return; }
+      if (response.status === 401) { redirectUnauthorized(); return; }
+      if (response.status === 403) { window.location.assign('/'); return; }
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Не удалось подтвердить действие. Обновите список перед повтором.');
       if (result.resetToken) { setResetLink(`${window.location.origin}/reset-password#token=${encodeURIComponent(result.resetToken)}`); setNotice('Одноразовая ссылка действует 30 минут. Передайте её агенту безопасным способом.'); }

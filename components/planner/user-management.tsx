@@ -1,5 +1,6 @@
 'use client';
 
+import { redirectUnauthorized } from '../../lib/client/session-notice.ts';
 import {useEffect, useRef, useState} from 'react';
 import Link from 'next/link.js';
 import { ManagedUserLifecycle } from './managed-user-lifecycle';
@@ -43,7 +44,7 @@ export function UserManagement() {
   function denied(status:number) {
     if(status!==401&&status!==403)return false;
     setColleagues([]);setSelection(null);setNotice('');
-    window.location.assign(status===401?'/login':'/');return true;
+    if (status === 401) redirectUnauthorized(); else window.location.assign('/');return true;
   }
   useEffect(()=>{
     const controller=new AbortController();lifetime.current=controller;

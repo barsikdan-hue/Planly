@@ -3,9 +3,14 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import Link from 'next/link.js';
+import { consumeSessionNotice } from '../../lib/client/session-notice.ts';
 import './login.css';
 
 export default function LoginForm({ accountEnrollment = false }: { accountEnrollment?: boolean }) {
+  const [sessionEnded, setSessionEnded] = useState(false);
+  useLayoutEffect(() => {
+    if (consumeSessionNotice()) setSessionEnded(true);
+  }, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -61,7 +66,9 @@ export default function LoginForm({ accountEnrollment = false }: { accountEnroll
       <section className="login-card">
         <div className="login-brand">Lentaro</div>
         <h1>Личное пространство</h1>
-        <p>Вход в личный кабинет.</p>
+        <p role={sessionEnded ? 'status' : undefined}>
+          {sessionEnded ? 'Сессия завершена. Войдите снова, чтобы продолжить.' : 'Вход в личный кабинет.'}
+        </p>
         <form onSubmit={submit}>
           <label htmlFor="login-email">Email</label>
           <input id="login-email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />

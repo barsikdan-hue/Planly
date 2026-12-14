@@ -1,3 +1,4 @@
+import { redirectUnauthorized } from './session-notice.ts';
 import { mediaFileProblem, withUploadType } from '../contracts/media-upload.ts';
 import type {
   MediaAssetDto,
@@ -35,9 +36,6 @@ export class PlanlyApiError extends Error {
   }
 }
 
-function redirectUnauthorized(): void {
-  if (typeof window !== 'undefined') window.location.assign('/login');
-}
 // UI lifetime only. This never supplies identity to the server; cookies remain
 // its sole authority. A departed request must not navigate a newer workspace.
 let clientSessionLifetime = {};
