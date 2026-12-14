@@ -1,3 +1,5 @@
+import {findNextSlot,slotMinuteKey} from '../../lib/planner-slots';
+import {slotQuerySchema} from '../../lib/contracts/swipe-planner';
 import {test as base,expect,type Page} from '@playwright/test';
 import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -13,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -46,6 +48,16 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
   }
   if(request.method()==='GET'&&path==='/api/planner-slots'&&url.searchParams.get('swipeReview')==='true'){
    expect([...url.searchParams.keys()].sort()).toEqual(['endDate','providers','startDate','swipeReview','times','weekdays'].sort());
+   if(f.plannerNow){
+    const params=url.searchParams;
+    const providers=params.get('providers')!.split(',');
+    const occupied=f.posts.get(f.owner)!.flatMap(post=>post.targets
+      .filter(target=>providers.includes(target.provider)&&target.scheduledAt)
+      .map(target=>slotMinuteKey(target.scheduledAt!)));
+    const query=slotQuerySchema.parse({swipeReview:true,providers,startDate:params.get('startDate'),
+      endDate:params.get('endDate'),weekdays:params.get('weekdays')!.split(',').map(Number),times:params.get('times')!.split(',')});
+    return reply({scheduledAt:findNextSlot(query,new Set(occupied),new Date(f.plannerNow.getTime()+59_999))});
+   }
    return reply({scheduledAt:f.slot});
   }
   if(request.method()==='GET'&&path==='/api/analytics'&&['telegram','max'].includes(url.searchParams.get('provider')??'')&&url.searchParams.get('period')==='7'&&url.searchParams.get('page')==='0')return reply({provider:url.searchParams.get('provider'),period:'7',page:0,pageSize:20,eligibleCount:0,observedCount:0,total:null,totalOverflow:false,rows:[],asOf:stamp});
@@ -308,4 +320,35 @@ test('reading a long post keeps date, network and actions reachable above the bo
   await expect(page.locator('.feed-schedule')).toBeInViewport();
  }
  expect(feed.requests).toEqual([]);
+});
+
+for(const hour of [9,15]) test('seven consecutive Moscow mornings from '+hour+'h',async({page,feed},info)=>{
+ const day=new Date(Date.now()+86400000);
+ day.setUTCHours(hour-3,0,0,0);
+ feed.plannerNow=day;
+ await page.clock.setFixedTime(day);
+ feed.items=Array.from({length:7},(_,i)=>({...makeItems()[1],id:'10000000-1111-4111-8111-11111111111'+i,title:'Материал '+(i+1),text:'Текст недели '+(i+1)}));
+ const start=Date.now();
+ await openFeed(page);await begin(page);
+ const approve=page.getByRole('button',{name:'В календарь',exact:true});
+ for(let i=0;i<7;i++){
+  await expect(page.locator('.swipe-card')).toContainText('Материал '+(i+1));
+  if(i===6&&hour===15){
+   await expect(page.locator('#feed-destination')).toContainText('В ближайшие 7 дней нет свободного времени.');
+   await expect(approve).toBeDisabled();
+   await page.getByRole('button',{name:'Найти время в пределах 30 дней'}).click();
+   await expect(approve).toBeEnabled();
+   expect(feed.requests).toHaveLength(6);
+   await expect(page.locator('#feed-destination')).toContainText('10:00 МСК');
+  }
+  await approve.click();
+  await expect.poll(()=>feed.posts.get('feed-a')!.length).toBe(i+1);
+ }
+ const first=new Date(day);first.setUTCHours(7);
+ const dates=Array.from({length:7},(_,i)=>new Date(first.getTime()+86400000*(i+Number(hour>10))).toISOString());
+ expect(feed.posts.get('feed-a')!.map(post=>post.targets[0].scheduledAt)).toEqual(dates);
+ expect(new Set(feed.requests.map(row=>row.input.shareId)).size).toBe(7);
+ expect(feed.requests).toHaveLength(7);
+ expect(feed.posts.get('feed-b')).toHaveLength(0);
+ console.log('weekly fixture',info.project.name,hour,Date.now()-start,'ms');
 });

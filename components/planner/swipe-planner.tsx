@@ -198,6 +198,8 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
             }
         });
     };
+    const canExtend = presentation && accountsReady && mode === 'next' && days === 7 &&
+        previewReady && !preview?.error && !scheduledAt;
     const timing = !chosen.length ? 'Выбрать соцсети и время'
         : !accountsReady ? 'Проверьте подключение каналов'
         : scheduledAt && Date.parse(scheduledAt) >= now + 60_000 ? scheduleLabel(scheduledAt) + ' МСК'
@@ -205,6 +207,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
         : !hasQuery ? 'Уточните расписание'
         : !previewReady ? 'Ищем свободное время…'
         : preview?.error ? 'Не удалось проверить расписание'
+        : canExtend ? 'В ближайшие 7 дней нет свободного времени.'
         : 'Нет свободного времени. Измените расписание.';
     return <section className="swipe-planner" aria-label={presentation?.heading ?? 'Разбор заготовок'}>
         {preferences}
@@ -249,6 +252,10 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
                     </span>
                     {chosen.length > 0 || showSchedule ? <b>{showSchedule ? 'Скрыть настройки' : 'Изменить'}</b> : null}
                 </button> : <Button variant="outline" disabled={blocked} onClick={toggleSchedule}>Изменить расписание</Button>}
+                {canExtend && !showSchedule && <Button variant="outline" disabled={blocked}
+                    onClick={() => { refreshWindow(); setPreview(null); setDays(30); reviewStart.current?.focus({preventScroll:true}); }}>
+                    Найти время в пределах 30 дней
+                </Button>}
                 <article key={current.id} ref={cardRef} data-motion={motion.phase} style={{ transform: `translateX(${motion.x}px) rotate(${swipeRotation(motion.x)}deg)` }} className="content-card swipe-card" tabIndex={0} aria-label={`Заготовка: ${current.title || 'Без названия'}`} aria-describedby="swipe-instructions" aria-busy={working} onPointerDown={pointerDown} onPointerUp={pointerUp} onPointerCancel={cancelGesture} onLostPointerCapture={event => { if (event.target === event.currentTarget) cancelGesture(); }} onPointerMove={pointerMove} onKeyDown={keyDown}>
                     {current.mediaIds.length > 0 && <div className="library-media-preview" data-swipe-ignore>{orderedPostMedia(current.mediaIds, media).map(asset => asset.type.startsWith('video/') ? <video key={asset.id} src={asset.url} controls playsInline aria-label={asset.name}/> : <img key={asset.id} src={asset.url} alt={asset.name}/>)}</div>}
                     <div className="content-card-body">{!presentation && <p className="swipe-destination">{scheduledAt ? `${scheduleLabel(scheduledAt)} МСК` : (chosen.length ? 'Нет свободного времени. Измените расписание.' : 'Выберите соцсеть и время, чтобы добавить пост в календарь.')}{chosen.length > 0 && ` · ${chosen.map(provider => networkNames[provider]).join(', ')}`}</p>}{!presentation && <span className="pill library-status-ready">Готово</span>}{(!presentation || current.title) && <h2>{current.title || current.text.split('\n')[0] || 'Без названия'}</h2>}<p className="swipe-text">{current.text || 'Заготовка с медиа'}</p>{editable && <Button variant="outline" disabled={blocked} onClick={() => { if (!blocked && !locked.current) onEdit(current); }}>Открыть редактор</Button>}</div>
