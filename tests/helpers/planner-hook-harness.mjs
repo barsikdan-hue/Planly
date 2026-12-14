@@ -16,6 +16,8 @@ export function useState(initial) {
   });
   return [state.value, state.set];
 }
+let nextId = 0;
+export function useId() { return slot(() => 'fixture-' + ++nextId); }
 export function useRef(value) { return slot(() => ({ current: value })); }
 function memoValue(callback, deps) {
   const item = slot(() => ({}));

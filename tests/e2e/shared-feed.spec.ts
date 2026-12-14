@@ -488,3 +488,39 @@ test('analytics distinguishes failed load, retained zero and empty Telegram',asy
  await expect(summary.getByRole('alert')).toHaveCount(0);
  expect(feed.analyticsReads).toBe(2);
 });
+
+test('workspace tabs label visible panels and retain draft text across keyboard changes', async ({page,feed})=>{
+ expect(feed.requests).toEqual([]);
+ for(const [route,names] of [
+  ['create',['Текст для соцсети','Когда публиковать','Предпросмотр публикации']],
+  ['content',['Библиотека','Статус публикаций']],
+  ['media',['Тип медиа']],
+  ['calendar',['Вид календаря']],
+ ] as const){
+  await page.goto('/#'+route);
+  if(route==='content') await page.getByRole('tab',{name:'Публикации',exact:true}).click();
+  if(route==='create') await page.locator('.editor-box textarea').fill('Сохранить при переключении');
+  for(const name of names){
+   const list=page.getByRole('tablist',{name,exact:true});
+   await expect(list).toBeVisible();
+   const selected=list.getByRole('tab',{selected:true});
+   const valid=()=>list.evaluate(el=>Array.from(el.querySelectorAll('[role=tab]')).every(tab=>{
+    const panel=document.getElementById(tab.getAttribute('aria-controls')??'');
+    return panel?.getAttribute('role')==='tabpanel' && (tab.getAttribute('aria-selected')!=='true' ||
+      (panel.getClientRects().length>0 && panel.getAttribute('aria-labelledby')===tab.id && !!tab.id));
+   }));
+   await expect.poll(valid).toBe(true);
+   if(await list.getByRole('tab').count()>1){
+    const first=await selected.getAttribute('id');
+    await selected.press('ArrowRight');
+    await expect(selected).not.toHaveAttribute('id',first!);
+    await expect.poll(valid).toBe(true);
+    await selected.press('ArrowLeft');
+    await expect(selected).toHaveAttribute('id',first!);
+    await expect.poll(valid).toBe(true);
+   }
+  }
+  if(route==='create') await expect(page.locator('.editor-box textarea')).toHaveValue('Сохранить при переключении');
+ }
+ expect(feed.requests).toEqual([]);
+});

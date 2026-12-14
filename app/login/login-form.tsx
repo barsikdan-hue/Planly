@@ -9,7 +9,11 @@ import './login.css';
 export default function LoginForm({ accountEnrollment = false }: { accountEnrollment?: boolean }) {
   const [sessionEnded, setSessionEnded] = useState(false);
   useLayoutEffect(() => {
-    if (consumeSessionNotice()) setSessionEnded(true);
+    let active = true;
+    queueMicrotask(() => {
+      if (active && consumeSessionNotice()) setSessionEnded(true);
+    });
+    return () => { active = false; };
   }, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
