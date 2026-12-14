@@ -328,6 +328,12 @@ test('reading a long post keeps date, network and actions reachable above the bo
  await expect(page.locator('.feed-schedule')).toContainText('Telegram');
  await expect(page.locator('.feed-schedule')).toContainText('МСК');
  await expect(page.locator('.swipe-actions button').last()).toBeEnabled();
+ // Reproduce the two-line label seen with Linux font metrics.
+ await page.addStyleTag({content:'.mobile-dock button:nth-child(2){white-space:pre-line}'});
+ await page.locator('.mobile-dock button').nth(1).evaluate(button=>{
+  const label=button.lastChild;
+  if(label?.nodeType===Node.TEXT_NODE) label.textContent='Готовые\nпосты';
+ });
  for(const scroll of [0,250,600]){
   await page.evaluate(y=>window.scrollTo({top:y,behavior:'instant'}),scroll);
   const dock=await page.locator('.mobile-dock').boundingBox();
