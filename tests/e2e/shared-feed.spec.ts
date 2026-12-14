@@ -285,6 +285,23 @@ test('horizontal gesture approves once and late response after owner switch cann
  await expect(page.getByText('Выбор подтверждён. Публикация в личном календаре.',{exact:true})).toHaveCount(0);expect((await journal(page))[0].state).toBe('pending');expect(await journal(page,'feed-b')).toEqual([]);expect(feed.requests).toHaveLength(1);expect(feed.posts.get('feed-b')).toHaveLength(0);
 });
 
+test('removal describes external copies and cancellation keeps the calendar entry', async ({page,feed}) => {
+ await openFeed(page);
+ await begin(page);
+ await page.getByRole('button',{name:'В календарь',exact:true}).click();
+ await expect(page.getByText('Выбор подтверждён. Публикация в личном календаре.',{exact:true})).toBeVisible();
+
+ await page.evaluate(()=>{window.location.hash='calendar';});
+ await page.getByRole('tab',{name:'Месяц',exact:true}).click();
+ await page.locator('.calendar-event').click();
+ await page.getByRole('button',{name:'Удалить пост',exact:true}).click();
+ const dialog=page.getByRole('alertdialog');
+ await expect(dialog).toContainText('не удалит уже опубликованные посты в Telegram, MAX и VK');
+ await dialog.getByRole('button',{name:'Отмена',exact:true}).click();
+ await expect(dialog).toHaveCount(0);
+ await expect(page.locator('.calendar-event')).toHaveCount(1);
+});
+
 test('scheduled catalog post can be returned from the calendar to available drafts', async ({page,feed}) => {
  await openFeed(page);
  await begin(page);
@@ -499,7 +516,11 @@ test('workspace tabs label visible panels and retain draft text across keyboard 
  ] as const){
   await page.goto('/#'+route);
   if(route==='content') await page.getByRole('tab',{name:'Публикации',exact:true}).click();
-  if(route==='create') await page.locator('.editor-box textarea').fill('Сохранить при переключении');
+  if(route==='create'){
+   const vk=page.locator('.network-choice').filter({has:page.getByRole('checkbox',{name:'VK',exact:true})});
+   await expect(vk).toHaveText('VK');
+   await page.locator('.editor-box textarea').fill('Сохранить при переключении');
+  }
   for(const name of names){
    const list=page.getByRole('tablist',{name,exact:true});
    await expect(list).toBeVisible();

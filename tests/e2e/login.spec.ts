@@ -184,3 +184,11 @@ test('expired workspace explains sign-in once without submitting credentials', a
   await expect(page.getByText(/Сессия завершена/)).toHaveCount(0);
   expect(loginFixture.requests).toEqual([]);
 });
+
+test('invite-only sign-in offers local help without sending credentials', async ({page,loginFixture})=>{
+  await page.goto('/login');
+  await page.getByText('Не получается войти?').click();
+  await expect(page.getByText(/обратись к администратору/)).toBeVisible();
+  await expect(page.getByRole('link',{name:'Забыли пароль?'})).toHaveCount(0);
+  expect(loginFixture.requests).toEqual([]);
+});

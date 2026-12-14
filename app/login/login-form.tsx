@@ -94,6 +94,10 @@ export default function LoginForm({ accountEnrollment = false }: { accountEnroll
           {error ? <p role="alert" className="login-error">{error}</p> : null}
           <button type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
         </form>
+        {!accountEnrollment && <details className="login-help">
+          <summary>Не получается войти?</summary>
+          <p>Проверь адрес почты, на который пришло приглашение. Если забыл пароль, обратись к администратору, который тебя пригласил. Пароль отправлять не нужно.</p>
+        </details>}
         {accountEnrollment && <nav className="account-links" aria-label="Действия с аккаунтом">
           <Link href="/register">Создать аккаунт</Link>
           <Link href="/forgot-password">Забыли пароль?</Link>
