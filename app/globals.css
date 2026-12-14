@@ -517,9 +517,9 @@
  .shared-swipe-focused .swipe-actions{bottom:var(--dock-height,0px)}
 }
 
-.network-help {margin:0 0 20px;color:#425675;font-size:14px;line-height:1.55}
-.network-help summary {cursor:pointer;color:#2852c6;padding:12px 0;font-weight:600;width:fit-content}
-.network-help p {max-width:70ch;margin:4px 0 12px}
+:is(.network-help,.connection-help) {margin:0 0 20px;color:#425675;font-size:14px;line-height:1.55}
+:is(.network-help,.connection-help) summary {cursor:pointer;color:#2852c6;padding:12px 0;font-weight:600;width:fit-content}
+:is(.network-help,.connection-help) p {max-width:70ch;margin:4px 0 12px}
 .accounts-grid {align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr))}
 .account-card>.row-between {flex-wrap:wrap;justify-content:flex-start;gap:10px}
 .account-card>.row-between :is(h2,h3) {font-size:19px;font-weight:650;margin-right:auto}
@@ -533,7 +533,7 @@
 .profile-billing {display:flex;align-items:center;justify-content:space-between;color:#2252ce;min-height:44px;font-weight:600;font-size:14px}
 .profile-billing:hover {text-decoration:underline}
 .settings-layout .profile-actions button {margin:0;min-height:44px}
-.network-help summary {scroll-margin-block:100px}
+:is(.network-help,.connection-help) summary {scroll-margin-block:100px}
 .page-heading>.action.profile-logout {font-size:14px;width:auto;min-height:44px;padding:0 14px;margin:0}
 
 .bootstrap-failure { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
@@ -565,3 +565,7 @@
 .settings-socials > summary span { display:inline-block; margin-left:12px; font-size:14px; font-weight:400; color:#465876; }
 .settings-socials[open] > summary { margin-bottom:18px; }
 .settings-socials > summary:focus-visible { outline:2px solid #174bce; outline-offset:2px; }
+
+.connection-help summary { max-width:100%; overflow-wrap:anywhere; }
+.app-main .field-label, .app-main .subtle-label, .app-main .mini-note,
+.app-main .pill.neutral, .app-main .page-heading p { color:#465876; }

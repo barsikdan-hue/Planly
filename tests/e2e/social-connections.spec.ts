@@ -63,6 +63,11 @@ for(const width of [1366,390,320])test(`Settings verified lifecycle and release 
  const telegram=page.locator('.account-card').filter({has:page.getByRole('heading',{name:'Telegram',exact:true})});
  const max=page.locator('.account-card').filter({has:page.getByRole('heading',{name:'MAX',exact:true})});
  await expect(telegram).toContainText('Подтверждено · выключено');await expect(telegram).toContainText('Lentaro • 0123456789');
+ await expect(max.getByText('Подключение MAX временно недоступно.')).toBeVisible();
+ await expect(max.getByText(/сохранить пост как черновик/)).toBeVisible();
+ await expect(max.getByText(/сверь этот код/)).toHaveCount(0);
+ await max.getByText('Как получить помощь?').click();
+ await expect(max.getByText(/Администратору нужно настроить Mini App/)).toBeVisible();
  await expect(max).toContainText('Администратору нужно настроить Mini App');await expect(max.getByRole('button',{name:'Подтвердить через Mini App'})).toBeDisabled();
  const exitButton=page.getByRole('button',{name:'Выйти',exact:true});
  await expect(exitButton).toHaveCSS('font-size','14px');

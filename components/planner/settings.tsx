@@ -7,8 +7,9 @@ import { Card, SocialIcon, Action } from './common';
 import { networkNames, type Network } from '@/lib/planner';
 import { isSocialAccountConnected, type SocialAccountDto } from '@/lib/contracts/planner';
 import { toast } from 'sonner';
-export function SocialAccounts({ accounts, toggle, connect, disconnect, release, accountBusy = {}, embedded = false }: {
+export function SocialAccounts({ accounts, toggle, connect, disconnect, release, accountBusy = {}, embedded = false, showAdmin = false }: {
     embedded?: boolean;
+    showAdmin?: boolean;
     accounts: SocialAccountDto[];
     toggle: (id: string, value: boolean) => void | Promise<void>;
     connect: (id: string, destinationId: string) => Promise<void>;
@@ -45,7 +46,19 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
                 <div className="row-between"><SocialIcon network={n}/><AccountHeading>{networkNames[n]}</AccountHeading><span className={`pill ${connection ? connection.state==='enabled'?'success':'neutral' : isConnected ? 'success' : 'neutral'}`}>{connection ? {unverified:'Не подтверждено',pending:'Ожидает подтверждения','verified-disabled':'Подтверждено · выключено',enabled:'Включено',stale:'Нужна повторная проверка'}[connection.state] : isConnected ? 'Подключено' : 'Не подключено'}</span></div>
                 <div className="account-profile"><div><strong>{account.displayName}</strong><small>{account.providerAccountId ?? 'Аккаунт ещё не подтверждён'}</small></div></div>
                 <div className="account-switch"><label htmlFor={`account-${account.id}`}>Использовать для публикаций</label><Switch id={`account-${account.id}`} checked={connection ? connection.state==='enabled' : account.enabled} disabled={busy || (connection ? !connection.actions.includes(account.enabled?'pause':'enable') : !isConnected)} onCheckedChange={value => {void toggle(account.id,connection && account.enabled ? false : value);}}/></div>
-                {connection && <div className="mini-note" role="status"><p>{connection.accountHint} — {connection.state==='enabled' || connection.state==='verified-disabled' ? 'код подключения' : 'сверь этот код в Mini App'}.</p>{!connection.ready && <p>Подключение пока недоступно. {connection.reason==='SETUP_REQUIRED'?'Администратору нужно настроить Mini App и бота.':'Нужен активный доступ к Lentaro.'}</p>}{connection.state==='pending' && <p>Продолжи подтверждение в исходном браузере Lentaro. Запуск Mini App ещё не даёт права публикации.</p>}{connection.state==='stale' && <p>Права или состояние изменились. Подтверди подключение заново.</p>}{connection.checkedAt && <p>Проверено: {new Date(connection.checkedAt).toLocaleString('ru-RU')}. Права повторно проверяются при включении и отправке.</p>}</div>}
+                {connection && <div className="mini-note" role="status">{
+                    !connection.ready && connection.reason === 'SETUP_REQUIRED' ? <>
+                        <p>Подключение {networkNames[n]} временно недоступно.</p>
+                        <details className="connection-help">
+                            <summary>{showAdmin ? 'Что проверить администратору?' : 'Как получить помощь?'}</summary>
+                            {showAdmin
+                                ? <p>Проверь настройки бота и адрес Mini App для {networkNames[n]}. После исправления обнови страницу.</p>
+                                : <p>Администратору нужно настроить Mini App и бота. Сообщи тому, кто тебя пригласил, что в Lentaro недоступно подключение {networkNames[n]}. Пароли и ключи отправлять не нужно.</p>}
+                        </details>
+                        <p>Пока можно сохранить пост как черновик или выбрать другую подключённую соцсеть.</p>
+                    </> : !connection.ready ? <p>Для подключения нужен активный доступ к Lentaro.</p> :
+                    <p>{connection.accountHint} — {connection.state==='enabled' || connection.state==='verified-disabled' ? 'код подключения' : 'сверь этот код в Mini App'}.</p>
+                }{connection.state==='pending' && <p>Продолжи подтверждение в исходном браузере Lentaro. Запуск Mini App ещё не даёт права публикации.</p>}{connection.state==='stale' && <p>Права или состояние изменились. Подтверди подключение заново.</p>}{connection.checkedAt && <p>Проверено: {new Date(connection.checkedAt).toLocaleString('ru-RU')}. Права повторно проверяются при включении и отправке.</p>}</div>}
                 {(!connection || connection.actions.includes('begin') || !connection.ready) && <div><label className="field-label" htmlFor={`destination-${account.id}`}>{n === 'vk' ? 'Числовой ID сообщества VK' : `Канал или группа ${networkNames[n]}`}</label>
                     <input id={`destination-${account.id}`} className="form-input" placeholder={n === 'vk' ? 'Например, 123456' : n === 'telegram' ? '@your_chat или отрицательный ID' : 'Числовой chat_id MAX'} value={value} onChange={event => setDestination(values => ({ ...values, [account.id]: event.target.value }))} disabled={busy || !!connection && !connection.actions.includes('begin')}/>
                     <Action secondary disabled={busy || !value.trim() || !!connection && !connection.actions.includes('begin')} onClick={() => { if(connection)void connect(account.id,value.trim());else void run(account.id, () => connect(account.id, value.trim())); }}>{busy ? 'Подождите…' : connection ? 'Подтвердить через Mini App' : n === 'vk' ? (isConnected ? 'Переподключить через VK ID' : 'Подключить через VK ID') : 'Проверить и подключить'}</Action>
@@ -58,7 +71,7 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
         <Card title={<><ShieldCheck size={19}/> Безопасное подключение</>} className="connection-info"><p>Lentaro не запрашивает пароль VK. Разрешения подтверждаются на странице VK ID. Отключение VK удаляет его подключение из Lentaro.</p></Card>
         <AlertDialog open={!!releaseId} onOpenChange={open=>{if(!open)setReleaseId(null);}}><AlertDialogContent><AlertDialogTitle>Снять резервирование канала?</AlertDialogTitle><AlertDialogDescription>Черновики, медиа и история сохранятся. Подключение будет выключено, резервирование канала снято, если нет нерешённых публикаций. Автоматической передачи канала другому аккаунту не будет.</AlertDialogDescription><AlertDialogFooter><AlertDialogCancel>Оставить подключение</AlertDialogCancel><AlertDialogAction disabled={!releaseId || !!accountBusy[releaseId]} onClick={()=>{const id=releaseId;setReleaseId(null);if(id && release)void release(id);}}>Снять резервирование</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></>;
 }
-export function Settings({ name, saveName, accounts, toggle, connect, disconnect, release, accountBusy, logout, signingOut, showBilling }: {
+export function Settings({ name, saveName, accounts, toggle, connect, disconnect, release, accountBusy, logout, signingOut, showBilling, showAdmin }: {
     name: string;
     saveName: (name: string) => void | Promise<void>;
     accounts: SocialAccountDto[];
@@ -70,6 +83,7 @@ export function Settings({ name, saveName, accounts, toggle, connect, disconnect
     logout?: () => Promise<void>;
     signingOut?: boolean;
     showBilling?: boolean;
+    showAdmin?: boolean;
 }) {
     const [value, setValue] = useState(name);
     const [saving, setSaving] = useState(false);
@@ -113,4 +127,4 @@ export function Settings({ name, saveName, accounts, toggle, connect, disconnect
         </div>
         <details className="settings-socials">
             <summary>Социальные сети <span>Подключено каналов · {accounts.filter(isSocialAccountConnected).length} из {accounts.length}</span></summary>
-            <SocialAccounts embedded accounts={accounts} toggle={toggle} connect={connect} disconnect={disconnect} release={release} accountBusy={accountBusy}/></details></>; }
+            <SocialAccounts embedded showAdmin={showAdmin} accounts={accounts} toggle={toggle} connect={connect} disconnect={disconnect} release={release} accountBusy={accountBusy}/></details></>; }
