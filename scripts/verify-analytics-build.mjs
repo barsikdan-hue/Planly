@@ -24,7 +24,7 @@ try{
     const match=/globalThis\.__RSC_MANIFEST\["\/page"\]\s*=\s*({[\s\S]*})\s*;\s*$/.exec(text);
     if(!match)throw new BuildCheckError('ANALYTICS_CSS_ASSET_INVALID');
     const manifest=JSON.parse(match[1]);
-    urls=[...new Set(Object.entries(manifest.entryCSSFiles??{}).filter(([entry])=>/\/app\/(?:layout|page)(?:\.[cm]?[jt]sx?)?$/.test(entry)).flatMap(([,assets])=>assets.map(asset=>`/_next/${asset.path}`)))];
+    urls=[...new Set(Object.entries(manifest.entryCSSFiles??{}).filter(([entry])=>/\/app\/(?:layout|page)(?:\.[cm]?[jt]sx?)?$/.test(entry.replaceAll('\\','/'))).flatMap(([,assets])=>assets.map(asset=>`/_next/${asset.path}`)))];
   }
   if(!urls.length||urls.some(u=>!u||!/^\/_next\/static\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.css$/.test(u)))throw new BuildCheckError('ANALYTICS_CSS_ASSET_INVALID');
   const staticRoot=await realpath(path.join(root,'.next/static'));

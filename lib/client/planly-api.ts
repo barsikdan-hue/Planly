@@ -1,4 +1,4 @@
-import { mediaFileProblem } from '../contracts/media-upload.ts';
+import { mediaFileProblem, withUploadType } from '../contracts/media-upload.ts';
 import type {
   MediaAssetDto,
   PostDto,
@@ -165,7 +165,8 @@ export function loadMedia(): Promise<MediaAssetWithPreview[]> {
   return request('/api/media');
 }
 
-export async function uploadMedia(file: File): Promise<MediaAssetWithPreview> {
+export async function uploadMedia(source: File): Promise<MediaAssetWithPreview> {
+  const file = withUploadType(source);
   const problem = mediaFileProblem(file);
   if (problem) throw new PlanlyApiError(problem.message,422);
   const form = new FormData();

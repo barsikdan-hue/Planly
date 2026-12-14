@@ -39,7 +39,7 @@ export function Composer({ draft, publishMode: controlledMode, onPublishModeChan
     const destination = previewAccounts?.find(account => account.provider === preview);
     const previewLabel = !draft.networks.includes(preview) ? 'Канал не выбран'
         : !accounts[preview] ? 'Канал недоступен'
-        : destination?.displayName.trim() || networkNames[preview];
+        : destination?.displayName?.trim() || networkNames[preview];
     const [variant, setVariant] = useState<Network | 'common'>('common');
     const [picker, setPicker] = useState(false);
     const [pendingUploads, setPendingUploads] = useState(0);

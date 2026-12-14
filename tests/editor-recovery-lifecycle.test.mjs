@@ -195,7 +195,7 @@ test('owner bootstrap failure does not hydrate cache into the unauthenticated fa
   harness.unmount(); fixture({ cache });
   globalThis.fetch = async () => Response.json({ error: 'Unauthorized' }, { status: 401 });
   await harness.settle();
-  assert.equal(harness.composer().draft.text, '');
+  assert.equal(harness.composer(), undefined, 'Unauthenticated users must not receive any editor');
   assert.equal(cache.items.size, 1);
 });
 

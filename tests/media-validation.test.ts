@@ -71,3 +71,13 @@ test('media input validation precedes storage configuration and keeps config det
     else process.env.S3_ENDPOINT = old;
   }
 });
+
+test('missing browser MIME uses an extension hint but still requires matching bytes', async () => {
+  const {withUploadType} = await import('../lib/contracts/media-upload.ts');
+  const valid = withUploadType(new File([asBlobPart(png())],'a.PNG'));
+  assert.equal((await validateMediaUpload(valid)).mimeType, 'image/png');
+  await assert.rejects(validateMediaUpload(withUploadType(new File(['x'],'bad.png'))), /signature/);
+  await assert.rejects(validateMediaUpload(withUploadType(new File(['x'],'a.txt'))), /Unsupported/);
+  const mismatch = new File(['x'],'bad.png',{type:'text/plain'});
+  assert.equal(withUploadType(mismatch),mismatch);
+});
