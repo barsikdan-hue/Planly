@@ -386,3 +386,45 @@ test('channel denial allows a separate draft without losing the text',async({pag
  expect(new Set(feed.deniedKeys).size).toBe(2);
  expect(feed.posts.get(feed.owner)).toHaveLength(1);
 });
+
+test('dense week exposes all 42 posts in readable groups and list',async({page,feed},info)=>{
+ const monday=new Date(Date.now()+3*3600000);
+ monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+ monday.setUTCHours(7,0,0,0);
+ const posts=Array.from({length:42},(_,i):PostDto=>{
+   const at=new Date(monday.getTime()+Math.floor(i/6)*86400000+(i%6)*300000).toISOString();
+   return {id:'dense-'+i,title:null,baseText:'Проверка №'+String(i).padStart(2,'0'),status:'READY',mediaIds:[],createdAt:stamp,updatedAt:stamp,
+    targets:[{id:'slot-'+i,socialAccountId:'feed-a-telegram',provider:'telegram',textOverride:null,scheduledAt:at,
+    publication:{status:'SCHEDULED',remoteId:null,remoteUrl:null,error:null}}]};
+ });
+ feed.posts.set(feed.owner,[...posts].reverse());
+ await page.goto('/#calendar');
+ const groups=page.locator('.calendar-group');
+ await expect(groups).toHaveCount(7);
+ expect(await groups.evaluateAll(nodes=>nodes.every(el=>el.clientWidth>=92 && el.scrollWidth<=el.clientWidth))).toBe(true);
+ const titles:string[]=[];
+ for(let d=0;d<7;d++){
+   const group=groups.nth(d);
+   if(d===0)await group.press('Enter');
+   else if(info.project.name==='mobile')await group.tap();
+   else await group.click();
+   const panel=page.locator('.calendar-cluster[open]');
+   await expect(panel.locator('.cluster-post')).toHaveCount(6);
+   titles.push(...await panel.locator('.cluster-post span').evaluateAll(nodes=>nodes.map(el=>el.firstChild!.textContent!)));
+   if(d===0)await info.attach('dense-week',{body:await page.screenshot(),contentType:'image/png'});
+   if(d===6){
+     await panel.locator('.cluster-post').last().click();
+     await expect(page.locator('.post-sheet')).toContainText('Проверка №41');
+     await page.keyboard.press('Escape');
+   }else{
+     await page.keyboard.press('Escape');
+     await expect(group).toBeFocused();
+   }
+ }
+ expect(titles).toEqual(posts.map(post=>post.baseText));
+ await page.getByRole('tab',{name:'Список',exact:true}).click();
+ await expect(page.locator('.agenda button')).toHaveCount(42);
+ await expect(page.locator('.agenda strong')).toHaveText(titles);
+ await expect(page.locator('.calendar-footer')).not.toContainText('Перетащи');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+});

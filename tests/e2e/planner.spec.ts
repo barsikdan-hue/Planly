@@ -34,6 +34,12 @@ test('calendar navigation and day/week/month controls render real UI', async ({ 
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
   await page.getByRole('tab', { name: 'День', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'День', exact: true })).toHaveAttribute('aria-selected', 'true');
+  const tabs=page.locator('.calendar-shell [role="tab"]');
+  await expect(tabs).toHaveCount(4);
+  expect(await tabs.evaluateAll(items=>items.every(tab=>{
+    const panel=document.getElementById(tab.getAttribute('aria-controls')!);
+    return panel?.getAttribute('aria-labelledby')===tab.id;
+  }))).toBe(true);
   const period = page.locator('.calendar-toolbar h2');
   const previous = await period.textContent();
   await page.getByRole('button', { name: 'Следующий период', exact: true }).click();

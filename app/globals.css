@@ -536,3 +536,23 @@
 .bootstrap-failure section { max-width: 28rem; display: grid; justify-items: start; gap: 16px; }
 .bootstrap-failure h1 { font-size: 1.5rem; line-height: 1.25; font-weight: 700; }
 .bootstrap-failure p { color: #475569; line-height: 1.5; }
+
+.calendar-group { display:grid; align-content:center; gap:3px; width:100%; height:52px; border-left:3px solid #3867f4; border-radius:7px; padding:0 6px; background:#e8efff; color:#20428b; text-align:left; font-size:12px; font-variant-numeric:tabular-nums; cursor:pointer; }
+.calendar-group:hover, .cluster-post:hover { background:#dbe7ff; }
+.calendar-cluster { margin:auto; padding:0 18px 12px; width:min(460px,94vw); max-height:80dvh; overflow:auto; border:0; border-radius:16px; background:white; color:#142748; box-shadow:0 18px 60px #10285530; }
+.calendar-cluster::backdrop { background:#12244266; }
+.calendar-cluster header { position:sticky; top:0; display:flex; align-items:center; justify-content:space-between; background:white; padding:8px 0; }
+.calendar-cluster h2 { font-size:16px; font-weight:650; }
+.calendar-cluster header button { min-width:44px; height:44px; font-size:24px; cursor:pointer; }
+.cluster-post { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:12px; align-items:center; text-align:left; width:100%; border-top:1px solid #dbe3ee; padding:14px 4px; cursor:pointer; overflow-wrap:anywhere; }
+.cluster-post small { display:block; font-size:13px; color:#415575; }
+.calendar-group:focus-visible, .calendar-cluster button:focus-visible { outline:2px solid #174bce; outline-offset:-2px; }
+.calendar-shell .calendar-footer, .calendar-shell .calendar-footer small { color:#465876; font-size:13px; }
+
+.calendar-shell[data-slot="tabs"] { gap:0; min-width:0; }
+.calendar-shell [role="tabpanel"] { min-width:0; }
+.calendar-shell [role="tabpanel"]:focus-visible { outline:2px solid #174bce; outline-offset:-2px; }
+.calendar-shell .week-head>div, .calendar-shell .timezone, .calendar-shell .hour-labels span,
+.calendar-shell .calendar-toolbar [role="tab"][aria-selected="false"], .calendar-shell .calendar-toolbar button[data-slot="button"] { color:#465876; }
+.calendar-shell .week-head .is-today>span { color:#1e47b8; }
+.calendar-shell .timezone, .calendar-shell .hour-labels span { font-size:12px; }
