@@ -277,6 +277,8 @@ test('scheduled catalog post can be returned from the calendar to available draf
  const libraryReads = feed.libraryReads;
  await page.getByRole('button',{name:'Снять с расписания и сохранить черновик',exact:true}).click();
  await expect(page.getByText('Черновик сохранён',{exact:true})).toBeVisible();
+ await expect(page.getByRole('tab',{name:'Публикации',exact:true})).toHaveAttribute('aria-selected','true');
+ await expect(page.locator('#publications-panel')).toContainText('Черновик');
  await expect.poll(()=>feed.libraryReads).toBeGreaterThan(libraryReads);
  expect(feed.privateItems.get('feed-a')?.[0]?.status).toBe('READY');
 

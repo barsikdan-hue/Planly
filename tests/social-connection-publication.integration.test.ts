@@ -1,4 +1,4 @@
-import { createPost } from '../lib/server/posts.ts';
+import { CreationDestinationDenied, createPost } from '../lib/server/posts.ts';
 import { Client } from 'pg';
 import { reconcilePostPublications } from '../lib/server/publications.ts';
 import { processPublication } from '../lib/server/scheduler/processor.ts';
@@ -185,7 +185,7 @@ test('final real user lock wait enforces control freshness after lock acquisitio
 test('real post creation rolls back failed USER admission while private draft remains allowed',async()=>{
  const a=await actor('rollback');
  const input={baseText:'private',status:'READY' as const,mediaIds:[],targets:[{provider:'telegram' as const,textOverride:null,scheduledAt:'2030-01-01T09:00:00.000Z'}]};
- await assert.rejects(()=>createPost(a.id,input),(error:unknown)=>apiError(error).status===403);
+ await assert.rejects(()=>createPost(a.id,input,{creationKey:randomUUID()}),(error:unknown)=>error instanceof CreationDestinationDenied && apiError(error).status===403);
  assert.equal((await getDb().select().from(schema.posts).where(eq(schema.posts.userId,a.id))).length,0);
  assert.equal((await getDb().select().from(schema.publications).where(eq(schema.publications.userId,a.id))).length,0);
  const draft=await createPost(a.id,{...input,status:'DRAFT'},{mirrorQueue:async()=>{}});assert.equal(draft.status,'DRAFT');assert.equal(draft.baseText,'private');

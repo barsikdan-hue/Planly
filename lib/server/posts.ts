@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
+import { ForbiddenError } from './auth/access.ts';
 import { ZodError } from 'zod';
 import { getDb } from '../../db/index.ts';
 import { libraryItems, mediaAssets, postMedia, posts, postTargets, publications, socialAccounts } from '../../db/schema.ts';
@@ -116,6 +117,8 @@ export async function listPlannerPosts(userId: string): Promise<PostDto[]> {
   return Promise.all(rows.map(row => readOwnedPost(userId, row.id)));
 }
 
+export class CreationDestinationDenied extends ForbiddenError {}
+
 export async function createPost(
   userId: string,
   rawInput: SavePostInput,
@@ -207,7 +210,12 @@ export async function createPost(
 
     await insertPostRelations(tx, postId, input, accounts, now);
 
-    const changes = await reconcilePostPublicationsInTx(tx, userId, postId);
+    // Only the fresh insert path can assert rollback. Never classify a replay
+    // or a post-commit delivery failure as a rejected creation.
+    const changes = await reconcilePostPublicationsInTx(tx, userId, postId).catch(error => {
+      if (!swipeReview && error instanceof ForbiddenError) throw new CreationDestinationDenied();
+      throw error;
+    });
     if (sourceLibraryItemId) {
       await tx.update(libraryItems).set({ status: 'USED', updatedAt: now })
         .where(and(eq(libraryItems.id, sourceLibraryItemId), eq(libraryItems.userId, userId)));

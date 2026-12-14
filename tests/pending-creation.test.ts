@@ -148,3 +148,22 @@ for (const scenario of [
   await submitPendingCreation(cache, 'owner', editorToken, editor, () => { throw Error('Frozen input must be replayed'); }, 'draft');
   assert.deepEqual(requests[1], requests[0]);
 });
+
+test('only a typed destination rollback frees the composer for a separate draft', async () => {
+  for (const code of [undefined, 'POST_DESTINATION_DENIED']) {
+    const cache = storage();
+    const editor = {...blankPost(), text:'Once'};
+    const keys: string[] = [];
+    globalThis.fetch = async (_, init) => {
+      keys.push(new Headers(init?.headers).get('idempotency-key')!);
+      return Response.json({error:'Forbidden',code}, {status:403});
+    };
+    const plan = {...input,status:'READY' as const,targets:[{provider:'telegram' as const,textOverride:null,scheduledAt:'2099-01-01T10:00:00Z'}]};
+    await assert.rejects(submitPendingCreation(cache,'owner',editorToken,editor,()=>plan,'scheduled'));
+    assert.equal(!!readPendingCreation(cache,'owner'), !code);
+    await assert.rejects(submitPendingCreation(cache,'owner',editorToken,editor,()=>input,'draft'));
+    assert.equal(keys.length,2);
+    assert.ok(keys[0] && keys[1]);
+    assert.equal(keys[0] === keys[1], !code);
+  }
+});

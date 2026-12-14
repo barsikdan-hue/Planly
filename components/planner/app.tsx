@@ -692,7 +692,11 @@ export default function PlannerApp({ showAdmin = false, showBilling = false }: {
             await refreshSourceLibrary(post, result);
             if(!isOwnerCurrent(context))return;
             if (result.updateError) throw result.updateError;
-            if (cleared && view !== 'dashboard') navigate('content');
+            if (cleared && view !== 'dashboard') {
+                setQuery('');
+                navigate('content');
+                setContentTab('publications');
+            }
             toast.success(result.belongsToEditor ? (status === 'draft' ? 'Черновик сохранён' : 'Расписание сохранено') : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
         } catch (error) {
             if(!isOwnerCurrent(context))return;
