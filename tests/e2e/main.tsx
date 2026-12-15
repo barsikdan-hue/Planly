@@ -7,6 +7,7 @@ import { VerifyEmailForm } from '../../components/account/verify-email-form';
 import { BillingCheckout } from '../../components/account/billing-checkout';
 
 const routes = new Map([
+  ['/pilot-billing', <PlannerApp key="pilot-billing" showBilling />],
   ['/login', <LoginForm key="login" />],
   ['/register', <PublicAccountForm key={window.location.pathname} mode="register" />],
   ['/forgot-password', <PublicAccountForm key={window.location.pathname} mode="reset" />],

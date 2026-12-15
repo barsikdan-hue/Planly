@@ -115,6 +115,13 @@
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 .time-calendar.mode-day .week-head,.time-calendar.mode-day .week-scroll{min-width:0}.positioned-event .calendar-event{height:52px;min-height:52px;gap:3px;padding:5px 6px}.positioned-event .calendar-event>small{display:none}.group[data-state="collapsed"] .nav-item>span{display:none}
 
+.pilot-guide { margin-top:24px; background:white; border:1px solid #dbe3ee; border-radius:12px; color:#334968; font-size:15px; line-height:1.55; }
+.pilot-guide > summary { cursor:pointer; padding:16px 18px; color:#162c50; font-size:16px; font-weight:600; }
+.pilot-guide :focus-visible { outline:2px solid #174bce; outline-offset:2px; }
+.pilot-guide ol { list-style:decimal; padding:0 20px 0 40px; margin:0; }
+.pilot-guide li + li { margin-top:10px; }
+.pilot-guide p { margin:14px 18px 18px; }
+.pilot-guide a { color:#174bce; text-decoration:underline; text-underline-offset:3px; }
 .settings-socials{margin-top:32px}
 .settings-socials > .page-heading, .view-connections > .page-heading { flex-wrap:wrap; }
 
