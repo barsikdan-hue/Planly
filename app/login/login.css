@@ -158,3 +158,7 @@
 .billing-history { list-style: none; margin: 0; padding: 0; }
 .billing-history li { display: grid; gap: 4px; padding: 12px 0; border-top: 1px solid #e4eaf3; }
 .billing-history span { font-size: 0.875rem; }
+
+.login-help { margin-top: 16px; font-size: 14px; }
+.login-help summary { color: #234cbf; cursor: pointer; padding: 12px 0; }
+.login-help p { margin: 0; line-height: 1.5; color: #415575; }

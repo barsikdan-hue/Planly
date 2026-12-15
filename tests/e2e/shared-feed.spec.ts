@@ -1,3 +1,5 @@
+import {findNextSlot,slotMinuteKey} from '../../lib/planner-slots';
+import {slotQuerySchema} from '../../lib/contracts/swipe-planner';
 import {test as base,expect,type Page} from '@playwright/test';
 import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -13,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -33,6 +35,28 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
    if(path.startsWith('/fixture-private-')){expect(f.privateMedia.get(f.owner)!.length).toBeGreaterThan(0);f.privateImageReads++;}
    return route.fulfill({status:200,contentType:'image/png',body:await readFile(new URL('./assets/swipe-photo.png',import.meta.url))});
   }
+  if(f.analyticsReads!==undefined && path==='/api/analytics' && request.method()==='GET'){
+   const provider=url.searchParams.get('provider');
+   const empty={provider,period:7,page:0,pageSize:20,eligibleCount:0,observedCount:0,total:null,totalOverflow:false,rows:[],asOf:stamp};
+   if(provider==='telegram')return reply(empty);
+   if(++f.analyticsReads===1)return reply({error:'offline'},503);
+   return reply({...empty,eligibleCount:2,observedCount:1,total:0});
+  }
+  if(f.analyticsReads!==undefined && path==='/api/analytics/refresh' && request.method()==='POST')return reply({error:'offline'},503);
+  if(f.storageFailures!==undefined && path==='/api/media' && request.method()==='POST'){
+   f.storageFailures++;
+   return reply({code:'MEDIA_STORAGE_UNAVAILABLE',error:'Хранилище временно недоступно. Проверь медиатеку перед повторной загрузкой.'},503);
+  }
+  if(f.deniedKeys && path==='/api/posts' && request.method()==='POST'){
+   const body=request.postDataJSON();
+   f.deniedKeys.push(request.headers()['idempotency-key']);
+   if(body.status==='READY')return reply({code:'POST_DESTINATION_DENIED',error:'Проверь подключение и права канала. Можно сохранить текст как черновик.'},403);
+   expect(body.status).toBe('DRAFT');
+   expect(body.baseText).toBe('Проверка черновика после отказа');
+   const saved={...sentinel(),id:'draft-after-denial',status:'DRAFT' as const,baseText:body.baseText,title:null,targets:[]};
+   f.posts.get(f.owner)!.push(saved);
+   return reply(saved,201);
+  }
   if(!path.startsWith('/api/')&&request.method()==='GET')return route.continue();
   if(request.method()==='GET'&&url.search===''){
    if(path==='/api/bootstrap')return reply({profile:profile(),posts:[...(f.posts.get(f.owner)??[]),...(f.pollSentinel?[sentinel()]:[])],media:f.privateMedia.get(f.owner)??[],socialAccounts:accounts(),libraryItems:f.privateItems.get(f.owner)??[]});
@@ -46,6 +70,16 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
   }
   if(request.method()==='GET'&&path==='/api/planner-slots'&&url.searchParams.get('swipeReview')==='true'){
    expect([...url.searchParams.keys()].sort()).toEqual(['endDate','providers','startDate','swipeReview','times','weekdays'].sort());
+   if(f.plannerNow){
+    const params=url.searchParams;
+    const providers=params.get('providers')!.split(',');
+    const occupied=f.posts.get(f.owner)!.flatMap(post=>post.targets
+      .filter(target=>providers.includes(target.provider)&&target.scheduledAt)
+      .map(target=>slotMinuteKey(target.scheduledAt!)));
+    const query=slotQuerySchema.parse({swipeReview:true,providers,startDate:params.get('startDate'),
+      endDate:params.get('endDate'),weekdays:params.get('weekdays')!.split(',').map(Number),times:params.get('times')!.split(',')});
+    return reply({scheduledAt:findNextSlot(query,new Set(occupied),new Date(f.plannerNow.getTime()+59_999))});
+   }
    return reply({scheduledAt:f.slot});
   }
   if(request.method()==='GET'&&path==='/api/analytics'&&['telegram','max'].includes(url.searchParams.get('provider')??'')&&url.searchParams.get('period')==='7'&&url.searchParams.get('page')==='0')return reply({provider:url.searchParams.get('provider'),period:'7',page:0,pageSize:20,eligibleCount:0,observedCount:0,total:null,totalOverflow:false,rows:[],asOf:stamp});
@@ -105,14 +139,14 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  },{auto:true}]});
 test.use({trace:'off',screenshot:'off',video:'off'});
 
-async function openFeed(page:Page){await page.goto('/');await expect(page.locator('.profile-button')).toBeVisible();await page.evaluate(()=>{window.location.hash='feed';});await expect(page.getByRole('region',{name:'Готовый контент',exact:true})).toBeVisible();}
-async function begin(page:Page){const feed=page.getByRole('region',{name:'Готовый контент',exact:true}),telegram=feed.locator('.network-choices button').filter({hasText:/^Telegram$/});if(await telegram.getAttribute('aria-pressed')!=='true'){const settings=feed.getByRole('button',{name:/^(Изменить расписание|Выбрать соцсети и время)$/});if(await settings.isVisible())await settings.click();await expect(telegram).toBeEnabled();await telegram.click();await feed.getByRole('button',{name:'Скрыть настройки',exact:true}).click();}const start=feed.getByRole('button',{name:'Начать разбор',exact:true});if(await start.isVisible())await start.click();await expect(feed.locator('.swipe-card')).toBeVisible();}
+async function openFeed(page:Page){await page.goto('/');await expect(page.locator('.profile-button')).toBeVisible();await page.evaluate(()=>{window.location.hash='feed';});await expect(page.getByRole('region',{name:'Готовые посты',exact:true})).toBeVisible();}
+async function begin(page:Page){const feed=page.getByRole('region',{name:'Готовые посты',exact:true}),telegram=feed.locator('.network-choices button').filter({hasText:/^Telegram$/});if(await telegram.getAttribute('aria-pressed')!=='true'){const settings=feed.getByRole('button',{name:/^(Изменить расписание|Выбрать соцсети и время)$/});if(await settings.isVisible())await settings.click();await expect(telegram).toBeEnabled();await telegram.click();await feed.getByRole('button',{name:'Скрыть настройки',exact:true}).click();}const start=feed.getByRole('button',{name:'Начать разбор',exact:true});if(await start.isVisible())await start.click();await expect(feed.locator('.swipe-card')).toBeVisible();}
 async function journal(page:Page,owner='feed-a'){return page.evaluate(owner=>Object.keys(localStorage).filter(key=>key.startsWith(`lentaro:shared-decision:v1:${owner}:`)).map(key=>JSON.parse(localStorage.getItem(key)!)),owner);}
 async function noOverflow(page:Page){expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await expect(page.locator('nextjs-portal,vite-error-overlay')).toHaveCount(0);}
 async function captureEvidence(page:Page,name:string){const directory=process.env.PLANLY_SHARED_FEED_EVIDENCE_DIR;if(!directory)return;await mkdir(directory,{recursive:true});await page.screenshot({path:join(directory,name+'.png'),fullPage:true});}
 
 test('feed deep link opens ready shared content after profile hydration',async({page,feed})=>{
- await page.goto('/');await expect(page.locator('.profile-button')).toContainText('Агент А');await page.getByRole('button',{name:'Выбрать готовый пост',exact:true}).click();await expect(page.getByRole('heading',{name:'Готовый контент',exact:true})).toBeVisible();await begin(page);await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');expect(feed.requests).toHaveLength(0);
+ await page.goto('/');await expect(page.locator('.profile-button')).toContainText('Агент А');await page.getByRole('button',{name:'Выбрать готовый пост',exact:true}).click();await expect(page.getByRole('heading',{name:'Готовые посты',exact:true})).toBeVisible();await begin(page);await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');expect(feed.requests).toHaveLength(0);
 });
 
 test('direct shared LIKE waits for acknowledgement and creates exactly one personal calendar post without copy POST',async({page,feed})=>{
@@ -251,6 +285,23 @@ test('horizontal gesture approves once and late response after owner switch cann
  await expect(page.getByText('Выбор подтверждён. Публикация в личном календаре.',{exact:true})).toHaveCount(0);expect((await journal(page))[0].state).toBe('pending');expect(await journal(page,'feed-b')).toEqual([]);expect(feed.requests).toHaveLength(1);expect(feed.posts.get('feed-b')).toHaveLength(0);
 });
 
+test('removal describes external copies and cancellation keeps the calendar entry', async ({page,feed}) => {
+ await openFeed(page);
+ await begin(page);
+ await page.getByRole('button',{name:'В календарь',exact:true}).click();
+ await expect(page.getByText('Выбор подтверждён. Публикация в личном календаре.',{exact:true})).toBeVisible();
+
+ await page.evaluate(()=>{window.location.hash='calendar';});
+ await page.getByRole('tab',{name:'Месяц',exact:true}).click();
+ await page.locator('.calendar-event').click();
+ await page.getByRole('button',{name:'Удалить пост',exact:true}).click();
+ const dialog=page.getByRole('alertdialog');
+ await expect(dialog).toContainText('не удалит уже опубликованные посты в Telegram, MAX и VK');
+ await dialog.getByRole('button',{name:'Отмена',exact:true}).click();
+ await expect(dialog).toHaveCount(0);
+ await expect(page.locator('.calendar-event')).toHaveCount(1);
+});
+
 test('scheduled catalog post can be returned from the calendar to available drafts', async ({page,feed}) => {
  await openFeed(page);
  await begin(page);
@@ -265,6 +316,8 @@ test('scheduled catalog post can be returned from the calendar to available draf
  const libraryReads = feed.libraryReads;
  await page.getByRole('button',{name:'Снять с расписания и сохранить черновик',exact:true}).click();
  await expect(page.getByText('Черновик сохранён',{exact:true})).toBeVisible();
+ await expect(page.getByRole('tab',{name:'Публикации',exact:true})).toHaveAttribute('aria-selected','true');
+ await expect(page.locator('#publications-panel')).toContainText('Черновик');
  await expect.poll(()=>feed.libraryReads).toBeGreaterThan(libraryReads);
  expect(feed.privateItems.get('feed-a')?.[0]?.status).toBe('READY');
 
@@ -282,4 +335,248 @@ for (const width of [1200,1366,1440,1920]) test(`desktop sidebar shows complete 
     await expect(name).toBeVisible();
     expect(await name.evaluate(element => element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
   }
+});
+
+test('reading a long post keeps date, network and actions reachable above the bottom navigation',async({page,feed})=>{
+ await page.setViewportSize({width:390,height:844});
+ feed.items[0].media=[{name:'Обложка редакции.png',mimeType:'image/png',previewUrl:'/fixture-shared.png'}];
+ await openFeed(page);
+ await begin(page);
+ await expect(page.locator('.feed-schedule')).toContainText('Telegram');
+ await expect(page.locator('.feed-schedule')).toContainText('МСК');
+ await expect(page.locator('.swipe-actions button').last()).toBeEnabled();
+ // Reproduce the two-line label seen with Linux font metrics.
+ await page.addStyleTag({content:'.mobile-dock button:nth-child(2){white-space:pre-line}'});
+ await page.locator('.mobile-dock button').nth(1).evaluate(button=>{
+  const label=button.lastChild;
+  if(label?.nodeType===Node.TEXT_NODE) label.textContent='Готовые\nпосты';
+ });
+ for(const scroll of [0,250,600]){
+  await page.evaluate(y=>window.scrollTo({top:y,behavior:'instant'}),scroll);
+  const dock=await page.locator('.mobile-dock').boundingBox();
+  expect(dock).not.toBeNull();
+  const bounds=await page.locator('.swipe-actions button').evaluateAll(nodes=>nodes.map(node=>{
+   const rect=node.getBoundingClientRect();
+   return {bottom:rect.bottom,hit:node.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))};
+  }));
+  expect(bounds).toHaveLength(3);
+  for(const button of bounds){
+   expect(button.bottom).toBeLessThanOrEqual(dock!.y);
+   expect(button.hit).toBe(true);
+  }
+  await expect(page.locator('.feed-schedule')).toBeInViewport();
+ }
+ expect(feed.requests).toEqual([]);
+});
+
+for(const hour of [9,15]) test('seven consecutive Moscow mornings from '+hour+'h',async({page,feed},info)=>{
+ const day=new Date(Date.now()+86400000);
+ day.setUTCHours(hour-3,0,0,0);
+ feed.plannerNow=day;
+ await page.clock.setFixedTime(day);
+ feed.items=Array.from({length:7},(_,i)=>({...makeItems()[1],id:'10000000-1111-4111-8111-11111111111'+i,title:'Материал '+(i+1),text:'Текст недели '+(i+1)}));
+ const start=Date.now();
+ await openFeed(page);await begin(page);
+ const approve=page.getByRole('button',{name:'В календарь',exact:true});
+ for(let i=0;i<7;i++){
+  await expect(page.locator('.swipe-card')).toContainText('Материал '+(i+1));
+  if(i===6&&hour===15){
+   await expect(page.locator('#feed-destination')).toContainText('В ближайшие 7 дней нет свободного времени.');
+   await expect(approve).toBeDisabled();
+   await page.getByRole('button',{name:'Найти время в пределах 30 дней'}).click();
+   await expect(approve).toBeEnabled();
+   expect(feed.requests).toHaveLength(6);
+   await expect(page.locator('#feed-destination')).toContainText('10:00 МСК');
+  }
+  await approve.click();
+  await expect.poll(()=>feed.posts.get('feed-a')!.length).toBe(i+1);
+ }
+ const first=new Date(day);first.setUTCHours(7);
+ const dates=Array.from({length:7},(_,i)=>new Date(first.getTime()+86400000*(i+Number(hour>10))).toISOString());
+ expect(feed.posts.get('feed-a')!.map(post=>post.targets[0].scheduledAt)).toEqual(dates);
+ expect(new Set(feed.requests.map(row=>row.input.shareId)).size).toBe(7);
+ expect(feed.requests).toHaveLength(7);
+ expect(feed.posts.get('feed-b')).toHaveLength(0);
+ console.log('weekly fixture',info.project.name,hour,Date.now()-start,'ms');
+});
+
+test('channel denial allows a separate draft without losing the text',async({page,feed})=>{
+ feed.deniedKeys=[];
+ await page.goto('/');
+ await page.getByRole('button',{name:'Написать свой пост',exact:true}).click();
+ const preview=page.locator('.social-preview');
+ await expect(preview.locator('.preview-account strong')).toHaveText('Telegram');
+ await expect(preview).not.toContainText('10:00');
+ const text='Проверка черновика после отказа';
+ await page.locator('textarea').first().fill(text);
+ await page.getByRole('tab',{name:'Запланировать',exact:true}).click();
+ await expect(preview).toContainText('МСК');
+ await page.getByRole('button',{name:'Запланировать',exact:true}).click();
+ await expect(page.getByText('Проверь подключение и права канала. Можно сохранить текст как черновик.',{exact:true})).toBeVisible();
+ await expect(page.locator('textarea').first()).toHaveValue(text);
+ await page.getByRole('button',{name:'Сохранить черновик',exact:true}).click();
+ await expect(page.locator('#publications-panel')).toContainText(text);
+ expect(feed.deniedKeys).toHaveLength(2);
+ expect(feed.deniedKeys.every(Boolean)).toBe(true);
+ expect(new Set(feed.deniedKeys).size).toBe(2);
+ expect(feed.posts.get(feed.owner)).toHaveLength(1);
+});
+
+test('dense week exposes all 42 posts in readable groups and list',async({page,feed},info)=>{
+ const monday=new Date(Date.now()+3*3600000);
+ monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+ monday.setUTCHours(7,0,0,0);
+ const posts=Array.from({length:42},(_,i):PostDto=>{
+   const at=new Date(monday.getTime()+Math.floor(i/6)*86400000+(i%6)*300000).toISOString();
+   return {id:'dense-'+i,title:null,baseText:'Проверка №'+String(i).padStart(2,'0'),status:'READY',mediaIds:[],createdAt:stamp,updatedAt:stamp,
+    targets:[{id:'slot-'+i,socialAccountId:'feed-a-telegram',provider:'telegram',textOverride:null,scheduledAt:at,
+    publication:{status:'SCHEDULED',remoteId:null,remoteUrl:null,error:null}}]};
+ });
+ feed.posts.set(feed.owner,[...posts].reverse());
+ await page.goto('/#calendar');
+ const groups=page.locator('.calendar-group');
+ await expect(groups).toHaveCount(7);
+ expect(await groups.evaluateAll(nodes=>nodes.every(el=>el.clientWidth>=92 && el.scrollWidth<=el.clientWidth))).toBe(true);
+ const titles:string[]=[];
+ for(let d=0;d<7;d++){
+   const group=groups.nth(d);
+   if(d===0)await group.press('Enter');
+   else if(info.project.name==='mobile')await group.tap();
+   else await group.click();
+   const panel=page.locator('.calendar-cluster[open]');
+   await expect(panel.locator('.cluster-post')).toHaveCount(6);
+   titles.push(...await panel.locator('.cluster-post span').evaluateAll(nodes=>nodes.map(el=>el.firstChild!.textContent!)));
+   if(d===0)await info.attach('dense-week',{body:await page.screenshot(),contentType:'image/png'});
+   if(d===6){
+     await panel.locator('.cluster-post').last().click();
+     await expect(page.locator('.post-sheet')).toContainText('Проверка №41');
+     await page.keyboard.press('Escape');
+   }else{
+     await page.keyboard.press('Escape');
+     await expect(group).toBeFocused();
+   }
+ }
+ expect(titles).toEqual(posts.map(post=>post.baseText));
+ await page.getByRole('tab',{name:'Список',exact:true}).click();
+ await expect(page.locator('.agenda button')).toHaveCount(42);
+ await expect(page.locator('.agenda strong')).toHaveText(titles);
+ await expect(page.locator('.calendar-footer')).not.toContainText('Перетащи');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+});
+
+test('empty catalog leads directly to a private editor without decisions',async({page,feed})=>{
+ feed.items=[];
+ await openFeed(page);
+ await expect(page.getByText('Пока нет новых материалов редакции')).toBeVisible();
+ await page.getByRole('button',{name:'Написать свой пост',exact:true}).click();
+ await expect(page.locator('textarea').first()).toBeVisible();
+ expect(feed.requests).toEqual([]);
+});
+
+test('invalid file stays local and storage failure preserves the editor',async({page,feed})=>{
+ feed.storageFailures=0;
+ await page.goto('/');
+ await page.getByRole('button',{name:'Написать свой пост',exact:true}).click();
+ const editor=page.locator('textarea').first();
+ await editor.fill('Текст сохранён в редакторе');
+ const file=page.locator('input[type=file]').first();
+ await file.setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('test')});
+ await expect(page.getByText(/invalid.txt: Поддерживаются JPG/)).toBeVisible();
+ expect(feed.storageFailures).toBe(0);
+ await file.setInputFiles({name:'photo.png',mimeType:'image/png',buffer:await readFile(new URL('./assets/swipe-photo.png',import.meta.url))});
+ await expect(page.getByText(/photo.png: Хранилище временно недоступно/)).toBeVisible();
+ expect(feed.storageFailures).toBe(1);
+ await expect(editor).toHaveValue('Текст сохранён в редакторе');
+});
+
+test('analytics distinguishes failed load, retained zero and empty Telegram',async({page,feed})=>{
+ feed.analyticsReads=0;
+ await page.goto('/#analytics');
+ const summary=page.locator('.analytics-real-summary');
+ await expect(summary.getByRole('alert')).toContainText('Повтори загрузку');
+ await expect(summary.locator('strong')).toHaveCount(0);
+ await page.getByRole('button',{name:'Повторить загрузку'}).click();
+ await expect(summary.getByRole('alert')).toContainText('предыдущий отчёт');
+ await expect(summary.locator('strong')).toHaveText('0');
+ await expect(summary).toContainText('1 из 2');
+ await page.getByRole('group',{name:'Площадка'}).getByRole('button',{name:'Telegram'}).click();
+ await expect(summary).toContainText('Опубликованных постов за этот период нет');
+ await expect(summary).not.toContainText('0 из 0');
+ await expect(summary.getByRole('alert')).toHaveCount(0);
+ expect(feed.analyticsReads).toBe(2);
+});
+
+test('workspace tabs label visible panels and retain draft text across keyboard changes', async ({page,feed})=>{
+ expect(feed.requests).toEqual([]);
+ for(const [route,names] of [
+  ['create',['Текст для соцсети','Когда публиковать','Предпросмотр публикации']],
+  ['content',['Библиотека','Статус публикаций']],
+  ['media',['Тип медиа']],
+  ['calendar',['Вид календаря']],
+ ] as const){
+  await page.goto('/#'+route);
+  if(route==='content') await page.getByRole('tab',{name:'Публикации',exact:true}).click();
+  if(route==='create'){
+   const vk=page.locator('.network-choice').filter({has:page.getByRole('checkbox',{name:'VK',exact:true})});
+   await expect(vk).toHaveText('VK');
+   await page.locator('.editor-box textarea').fill('Сохранить при переключении');
+  }
+  for(const name of names){
+   const list=page.getByRole('tablist',{name,exact:true});
+   await expect(list).toBeVisible();
+   const selected=list.getByRole('tab',{selected:true});
+   const valid=()=>list.evaluate(el=>Array.from(el.querySelectorAll('[role=tab]')).every(tab=>{
+    const panel=document.getElementById(tab.getAttribute('aria-controls')??'');
+    return panel?.getAttribute('role')==='tabpanel' && (tab.getAttribute('aria-selected')!=='true' ||
+      (panel.getClientRects().length>0 && panel.getAttribute('aria-labelledby')===tab.id && !!tab.id));
+   }));
+   await expect.poll(valid).toBe(true);
+   if(await list.getByRole('tab').count()>1){
+    const first=await selected.getAttribute('id');
+    await selected.press('ArrowRight');
+    await expect(selected).not.toHaveAttribute('id',first!);
+    await expect.poll(valid).toBe(true);
+    await selected.press('ArrowLeft');
+    await expect(selected).toHaveAttribute('id',first!);
+    await expect.poll(valid).toBe(true);
+   }
+  }
+  if(route==='create') await expect(page.locator('.editor-box textarea')).toHaveValue('Сохранить при переключении');
+ }
+ expect(feed.requests).toEqual([]);
+});
+
+test('draft search stays usable alongside archive filters on narrow screens', async ({page,feed})=>{
+  expect(feed.requests).toEqual([]);
+  await page.goto('/#content');
+  const search=page.getByLabel('Поиск заготовок',{exact:true});
+  await page.getByLabel('Статус заготовок').selectOption('ARCHIVED');
+  for(const width of [320,375,390,412,480,640,767]){
+    await page.setViewportSize({width,height:844});
+    await expect(search).toBeVisible();
+    expect(await search.evaluate(el=>el.clientWidth),String(width)).toBeGreaterThanOrEqual(180);
+    await search.fill('Материал '+width);
+    await expect(search).toHaveValue('Материал '+width);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  }
+});
+
+test('access notice rechecks expiry in an open tab and clears after renewal on focus',async({page,feed})=>{
+ const start=new Date('2030-01-02T09:00:00Z');
+ await page.clock.install({time:start});
+ const expiresAt='2030-01-02T09:02:00Z';
+ let phase='enabled';
+ await page.route('**/api/access',route=>route.fulfill({
+  headers:{date:start.toUTCString()},
+  json:{expiresAt:phase==='renewed'?null:expiresAt,canPublish:phase!=='expired'},
+ }));
+ await page.goto('/');
+ await expect(page.getByText(/^Доступ до /)).toBeVisible();
+ phase='expired';
+ await page.clock.fastForward(125000);
+ await expect(page.getByText(/^Срок доступа истёк/)).toBeVisible();
+ phase='renewed';
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await expect(page.getByText(/^Срок доступа истёк/)).toHaveCount(0);
+ expect(feed.requests).toHaveLength(0);
 });

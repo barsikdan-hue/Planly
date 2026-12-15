@@ -1,3 +1,5 @@
+import { redirectUnauthorized } from './session-notice.ts';
+import { mediaFileProblem, withUploadType } from '../contracts/media-upload.ts';
 import type {
   MediaAssetDto,
   PostDto,
@@ -34,9 +36,6 @@ export class PlanlyApiError extends Error {
   }
 }
 
-function redirectUnauthorized(): void {
-  if (typeof window !== 'undefined') window.location.assign('/login');
-}
 // UI lifetime only. This never supplies identity to the server; cookies remain
 // its sole authority. A departed request must not navigate a newer workspace.
 let clientSessionLifetime = {};
@@ -164,7 +163,10 @@ export function loadMedia(): Promise<MediaAssetWithPreview[]> {
   return request('/api/media');
 }
 
-export async function uploadMedia(file: File): Promise<MediaAssetWithPreview> {
+export async function uploadMedia(source: File): Promise<MediaAssetWithPreview> {
+  const file = withUploadType(source);
+  const problem = mediaFileProblem(file);
+  if (problem) throw new PlanlyApiError(problem.message,422);
   const form = new FormData();
   form.set('file', file);
   const created = await request<MediaAssetDto>('/api/media', { method: 'POST', body: form });

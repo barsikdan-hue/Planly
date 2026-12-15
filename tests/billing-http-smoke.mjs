@@ -1,19 +1,23 @@
 // Compiled checkout, signed callback and private billing history with synthetic credentials.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
-import { accountEmailVerifications, billingEntitlements, billingInvoices, billingPayments, billingPeriods, users } from '../db/schema.ts';
+import { openAccountMail } from "../lib/server/auth/mail-envelope.ts";
+import { accountMailOutbox, accountEmailVerifications, billingEntitlements, billingInvoices, billingPayments, billingPeriods, users } from '../db/schema.ts';
 import { createOwnerSession, SESSION_COOKIE_NAME } from '../lib/server/auth/session.ts';
 
 const database = new URL(process.env.DATABASE_URL || '');
 assert.ok(['localhost', '127.0.0.1'].includes(database.hostname) && database.pathname === '/planly_test');
 assert.ok(process.env.OWNER_EMAIL?.endsWith('@example.test'));
 const origin = 'http://127.0.0.1:4334';
-const env = { ...process.env, NODE_ENV: 'production',
+const mailKey = randomBytes(32);
+const publicOrigin = 'https://billing.example.test';
+const env = { ...process.env, PLANLY_PUBLIC_ORIGIN: publicOrigin,
+  ACCOUNT_MAIL_ENCRYPTION_KEY: mailKey.toString('base64'), ACCOUNT_MAIL_KEY_VERSION: 'fixture', NODE_ENV: 'production',
   LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true',
   LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_MERCHANT_LOGIN: 'lentaro-fixture',
   ROBOKASSA_TEST_PASSWORD1: 'fixture-checkout-secret', ROBOKASSA_TEST_PASSWORD2: 'fixture-result-secret',
@@ -22,10 +26,10 @@ const db = getDb(), ids = [randomUUID(), randomUUID()];
 const request = (path, options = {}) => fetch(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(7000), ...options });
 let server, exited;
 try {
-  await db.insert(users).values(ids.map(id => ({ id, email: id + '@example.test', displayName: 'Billing user',
+  await db.insert(users).values(ids.slice(1).map(id => ({ id, email: id + '@example.test', displayName: 'Billing user',
     accessState: 'ACTIVE', authInitialized: true })));
-  await db.insert(accountEmailVerifications).values(ids.map(userId => ({ userId, verifiedAt: new Date() })));
-  const cookies = await Promise.all(ids.map(async id => SESSION_COOKIE_NAME + '=' + await createOwnerSession(id)));
+  await db.insert(accountEmailVerifications).values(ids.slice(1).map(userId => ({ userId, verifiedAt: new Date() })));
+
   server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', '4334'],
     { env, stdio: 'ignore', windowsHide: true });
   exited = once(server, 'exit');
@@ -37,6 +41,58 @@ try {
     await delay(200);
   }
   assert.ok(ready, 'Compiled server startup');
+  // Exercise enrollment through the compiled routes. Only the second tenant is pre-seeded.
+  const credentials = { email: ids[0] + '@example.test', password: randomBytes(24).toString('hex') };
+  const auth = (action, body) => request('/api/auth/' + action, {
+    method: 'POST', headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const signup = await auth('register', credentials);
+  assert.equal(signup.status, 202, 'registration');
+  const [agent] = await db.select({ id: users.id }).from(users).where(eq(users.email, credentials.email));
+  assert.ok(agent, 'registration persisted');
+  ids[0] = agent.id;
+  const denied = await auth('login', credentials);
+  assert.equal(denied.status, 403, 'unverified login');
+  assert.ok(!denied.headers.has('set-cookie'));
+  const [mail] = await db.select().from(accountMailOutbox).where(eq(accountMailOutbox.userId, agent.id));
+  assert.ok(mail?.envelope, 'verification mail queued');
+  const content = openAccountMail(mail.envelope, { userId: agent.id, tokenId: mail.tokenId,
+    purpose: mail.purpose, recipientHash: mail.recipientHash, expiresAt: mail.expiresAt.toISOString() }, mailKey);
+  const link = new URL(content.text.split('\n')[1]);
+  assert.ok(link.origin === publicOrigin && !link.search);
+  const token = new URLSearchParams(link.hash.slice(1)).get('token');
+  assert.ok(token);
+  assert.equal((await auth('verify-email', { token })).status, 200);
+  assert.equal((await auth('verify-email', { token })).status, 410);
+  const login = await auth('login', credentials);
+  assert.equal(login.status, 200, 'verified login');
+  const cookie = login.headers.get('set-cookie');
+  assert.ok(cookie?.startsWith(SESSION_COOKIE_NAME + '=') && /HttpOnly/i.test(cookie));
+  const cookies = [cookie.split(';')[0], SESSION_COOKIE_NAME + '=' + await createOwnerSession(ids[1])];
+  const before = await request('/billing', { headers: { cookie: cookies[0] } });
+  assert.equal(before.status, 200);
+  assert.ok((await before.text()).includes('Оплаченный доступ не действует'));
+  for (const [index, cookie] of cookies.entries()) {
+    const bootstrap = await request('/api/bootstrap', { headers: { cookie } });
+    assert.equal(bootstrap.status, 200);
+    const workspace = await bootstrap.json();
+    assert.equal(workspace.profile.id, ids[index]);
+    assert.equal(workspace.socialAccounts.length, 3);
+    assert.ok(workspace.socialAccounts.every(account => !account.enabled && account.connectionStatus === 'DISCONNECTED'));
+  }
+  const draft = cookie => request('/api/posts', {
+    method: 'POST', headers: { cookie, origin, 'sec-fetch-site': 'same-origin',
+      'content-type': 'application/json', 'idempotency-key': randomUUID() },
+    body: JSON.stringify({ baseText: 'Private fixture', status: 'DRAFT', mediaIds: [],
+      targets: [{ provider: 'telegram', textOverride: null, scheduledAt: null }] }),
+  });
+  const deniedDraft = async cookie => {
+    const response = await draft(cookie);
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, 'SUBSCRIPTION_REQUIRED');
+  };
+  await deniedDraft(cookies[0]);
   const operationId = randomUUID();
   const invoiceResponse = () => request('/api/billing/invoices', {
     method: 'POST', headers: { cookie: cookies[0], origin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
@@ -71,6 +127,8 @@ try {
   assert.equal(paid.status, 'PAID');
   assert.equal(paid.checkout, null);
 
+  assert.equal((await draft(cookies[0])).status, 201, 'paid agent can save a draft');
+  await deniedDraft(cookies[1]);
   const billingPages = await Promise.all(cookies.map(cookie => request('/billing', { headers: { cookie } })));
   assert.ok(billingPages.every(page => page.status === 200));
   const [payer, other] = await Promise.all(billingPages.map(page => page.text()));
@@ -79,7 +137,7 @@ try {
   const periods = await db.select().from(billingPeriods).where(inArray(billingPeriods.userId, ids));
   assert.equal(periods.length, 1);
   assert.equal(periods[0].userId, ids[0]);
-  console.log('M2 compiled HTTP checkout, callback replay and private history passed');
+  console.log('M2 enrollment, verified login, draft gating, compiled HTTP checkout, callback replay and private history passed');
 } finally {
   if (server?.exitCode === null && server.pid) { server.kill(); await exited; }
   try {

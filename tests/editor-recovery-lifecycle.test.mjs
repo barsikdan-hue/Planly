@@ -192,11 +192,17 @@ test('owner bootstrap failure does not hydrate cache into the unauthenticated fa
   const cache = storage();
   fixture({ cache }); await harness.settle();
   harness.composer().setDraft(current => ({ ...current, text: 'Private recovery' })); await harness.settle();
-  harness.unmount(); fixture({ cache });
+  harness.unmount();
+  const originalDraft = new Map(cache.items);
+  assert.equal(originalDraft.size, 1);
+  fixture({ cache });
   globalThis.fetch = async () => Response.json({ error: 'Unauthorized' }, { status: 401 });
   await harness.settle();
-  assert.equal(harness.composer().draft.text, '');
-  assert.equal(cache.items.size, 1);
+  assert.equal(harness.composer(), undefined, 'Unauthenticated users must not receive any editor');
+  const afterFailure = new Map(cache.items);
+  assert.match(afterFailure.get('lentaro:session-ended'), /^\d{13}$/);
+  afterFailure.delete('lentaro:session-ended');
+  assert.deepEqual(afterFailure, originalDraft, 'Only the expiry timestamp may change');
 });
 
 test('existing-post recovery retains current publication metadata and fresh signed media URLs', async () => {

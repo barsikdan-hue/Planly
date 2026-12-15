@@ -45,7 +45,8 @@ export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
         disabled={busy} onChange={event => setEmail(event.target.value)} />
       {form.password && <>
         <label htmlFor="account-password">Пароль</label>
-        <input id="account-password" type="password" autoComplete={form.password} required minLength={12}
+        <small id="account-password-rule">От 12 до 128 символов</small>
+        <input id="account-password" aria-describedby="account-password-rule" type="password" autoComplete={form.password} required minLength={12}
           maxLength={128} value={password} disabled={busy} onChange={event => setPassword(event.target.value)} />
       </>}
       {error && <p role="alert" className="login-error">{error}</p>}

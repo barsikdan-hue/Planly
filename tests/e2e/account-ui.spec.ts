@@ -13,7 +13,9 @@ test('checkout reuses the same operation after a lost response and waits for exp
   const prepare = page.getByRole('button', { name: 'Подготовить счёт' });
   await prepare.click();
   await expect(page.getByRole('alert')).toContainText('этого же счёта');
-  await prepare.click();
+  await expect(prepare).toHaveCount(0);
+  await expect(page.getByRole('button')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Повторить запрос счёта' }).click();
   const pay = page.getByRole('button', { name: 'Перейти к оплате' });
   await expect(pay).toBeVisible();
   await expect(page.locator('form[method="post" i]')).toHaveAttribute('action', 'https://auth.robokassa.ru/Merchant/Index.aspx');
@@ -39,4 +41,10 @@ test('email verification clears the fragment before explicit confirmation', asyn
   await confirm.click();
   await expect(page.getByRole('status')).toContainText('Email подтверждён');
   expect(submissions).toEqual([{ token }]);
+});
+
+test('registration explains password length before typing', async ({page})=>{
+  await page.goto('/register');
+  await expect(page.getByText('От 12 до 128 символов')).toBeVisible();
+  await expect(page.getByLabel('Пароль',{exact:true})).toHaveAccessibleDescription('От 12 до 128 символов');
 });

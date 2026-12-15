@@ -159,7 +159,36 @@ for (const trigger of ['button', 'Enter'] as const) {
     await expect(submit).toBeDisabled(); await expect(submit).toHaveText('Входим…');
     loginFixture.release();
     await expect(page).toHaveURL(ORIGIN + '/');
-    await expect(page.getByRole('heading', { name: 'Главная', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'План на неделю', exact: true })).toBeVisible();
     expect(loginFixture.requests).toHaveLength(1);
   });
 }
+
+test('expired workspace explains sign-in once without submitting credentials', async ({ page, loginFixture }) => {
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if (url.origin === location.origin && url.pathname === '/api/bootstrap' &&
+          (init?.method ?? (input instanceof Request ? input.method : 'GET')) === 'GET') {
+        return Promise.resolve(Response.json({ error: 'Unauthorized' }, { status: 401 }));
+      }
+      return original(input, init);
+    };
+  });
+  await page.goto('/#dashboard');
+  await expect(page).toHaveURL(ORIGIN + '/login');
+  await expect(page.getByRole('status')).toHaveText('Сессия завершена. Войдите снова, чтобы продолжить.');
+  await page.reload();
+  await expect(page.getByText('Вход в личный кабинет.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Сессия завершена/)).toHaveCount(0);
+  expect(loginFixture.requests).toEqual([]);
+});
+
+test('invite-only sign-in offers local help without sending credentials', async ({page,loginFixture})=>{
+  await page.goto('/login');
+  await page.getByText('Не получается войти?').click();
+  await expect(page.getByText(/обратись к администратору/)).toBeVisible();
+  await expect(page.getByRole('link',{name:'Забыли пароль?'})).toHaveCount(0);
+  expect(loginFixture.requests).toEqual([]);
+});

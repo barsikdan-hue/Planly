@@ -1,4 +1,6 @@
 'use client';
+import { useEffect, useState } from 'react';
+import { FileText } from 'lucide-react';
 import { networkNames, type Media, type Post } from '@/lib/planner';
 import { isSocialAccountConnected, isSocialAccountUsable, type SocialAccountDto } from '@/lib/contracts/planner';
 import { orderedPostMedia } from '@/lib/post-media';
@@ -18,18 +20,43 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
         .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)).slice(0, 3);
     const connected = accounts.filter(isSocialAccountConnected);
 
+    const firstVisit = connected.length === 0 && posts.length === 0;
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), 60000);
+        return () => clearInterval(timer);
+    }, []);
+    const planned = new Set(posts.filter(post => ['scheduled', 'published'].includes(post.status)).map(post => post.date));
+    const days = Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(now + index * 86400000);
+        const key = date.toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
+        return { date, key, filled: planned.has(key) };
+    });
+    const covered = days.filter(day => day.filled).length;
+
     return <div className="lentaro-dashboard">
         <header className="dashboard-title">
-            <h1>Главная</h1>
-            <p>{formatDate(new Date())}</p>
+            <h1>План на неделю</h1>
         </header>
-        <section className="dashboard-intro" aria-labelledby="dashboard-intro-title">
-            <h2 id="dashboard-intro-title">Что опубликуем?</h2>
-            <p>Выберите готовый материал или напишите свой пост</p>
+        <section className="dashboard-intro week-hero" aria-labelledby="dashboard-intro-title">
+            <span>{formatDate(days[0].date)} — {formatDate(days[6].date)} · МСК</span>
+            <h2 id="dashboard-intro-title">{covered === 7 ? 'Вся неделя заполнена' : covered ? 'Дней с публикациями — ' + covered + ' из 7' : 'Что опубликуем?'}</h2>
+            <p>{firstVisit ? 'Сохрани первый пост в черновиках. Для публикации подключи канал.' : covered === 7 ? 'Можно подобрать посты на следующие дни' : covered === 0 ? 'Выбери первый пост для этой недели' : covered < 4 ? 'Выбери материалы для свободных дней' : 'Без публикаций — ' + days.filter(day => !day.filled).map(day => formatDate(day.date)).join(', ')}</p>
             <div className="dashboard-actions">
+                {firstVisit ? <>
+                    <button className="dashboard-primary" onClick={createPost}>Написать свой пост</button>
+                    <button className="dashboard-link" onClick={() => navigate('connections')}>Подключить канал</button>
+                </> : <>
                 <button className="dashboard-primary" onClick={() => navigate('feed')}>Выбрать готовый пост</button>
                 <button className="dashboard-link" onClick={createPost}>Написать свой пост</button>
+                </>}
             </div>
+            <ol className="week-days">{days.map(day => <li key={day.key} className={day.filled ? 'filled' : ''}>
+                {day.date.toLocaleDateString('ru-RU', { weekday: 'short', timeZone: 'Europe/Moscow' })}
+                <strong>{Number(day.key.slice(-2))}</strong>
+                <span aria-hidden="true">{day.filled ? '✓' : '—'}</span>
+                <span className="sr-only">{day.filled ? 'Есть публикация' : 'Нет публикаций'}</span>
+            </li>)}</ol>
         </section>
         <section className="dashboard-panel" aria-labelledby="dashboard-upcoming-title">
             <div className="dashboard-panel-heading">
@@ -43,6 +70,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                 return <li key={post.id}>
                     <button className="dashboard-post" onClick={() => openPost(post)}>
                         <span className="dashboard-thumbnail" aria-hidden="true">
+                            {!asset && <FileText size={24}/>}
                             {asset?.type.startsWith('image/') && <img src={asset.url} alt=""/>}
                             {asset?.type.startsWith('video/') && <video src={asset.url} muted playsInline preload="metadata"/>}
                         </span>
@@ -56,7 +84,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                 </li>;
             })}</ul> : <p className="dashboard-empty">Пока нет запланированных публикаций.</p>}
         </section>
-        <section className="dashboard-panel dashboard-channels" aria-labelledby="dashboard-channels-title">
+        {!firstVisit && <section className="dashboard-panel dashboard-channels" aria-labelledby="dashboard-channels-title">
             <div>
                 <h2 id="dashboard-channels-title">Подключённые каналы</h2>
                 {connected.length
@@ -69,6 +97,6 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                     : <p>Каналы пока не подключены.</p>}
             </div>
             <button className="dashboard-link" onClick={() => navigate('connections')}>{connected.length ? 'Настроить' : 'Подключить канал'}</button>
-        </section>
+        </section>}
     </div>;
 }

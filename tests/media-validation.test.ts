@@ -56,3 +56,28 @@ test('rejects oversized image dimensions', async () => {
   await assert.rejects(() => validateMediaUpload(new File([asBlobPart(png(10001, 1))], 'huge.png', {type:'image/png'})), /dimensions/i);
   await assert.rejects(() => validateMediaUpload(new File([asBlobPart(png(7000, 7000))], 'pixels.png', {type:'image/png'})), /dimensions/i);
 });
+
+test('media input validation precedes storage configuration and keeps config details private', async () => {
+  const {createMediaAsset, MediaStorageUnavailable} = await import('../lib/server/media.ts');
+  const {MediaInputError} = await import('../lib/server/media-validation.ts');
+  const old = process.env.S3_ENDPOINT;
+  try {
+    process.env.S3_ENDPOINT = 'invalid-url';
+    await assert.rejects(createMediaAsset('fixture',new File(['test'],'bad.txt',{type:'text/plain'})),MediaInputError);
+    await assert.rejects(createMediaAsset('fixture',new File([asBlobPart(png())],'ok.png',{type:'image/png'})),
+      (error:unknown) => error instanceof MediaStorageUnavailable && !error.message.includes('S3_ENDPOINT'));
+  } finally {
+    if (old === undefined) delete process.env.S3_ENDPOINT;
+    else process.env.S3_ENDPOINT = old;
+  }
+});
+
+test('missing browser MIME uses an extension hint but still requires matching bytes', async () => {
+  const {withUploadType} = await import('../lib/contracts/media-upload.ts');
+  const valid = withUploadType(new File([asBlobPart(png())],'a.PNG'));
+  assert.equal((await validateMediaUpload(valid)).mimeType, 'image/png');
+  await assert.rejects(validateMediaUpload(withUploadType(new File(['x'],'bad.png'))), /signature/);
+  await assert.rejects(validateMediaUpload(withUploadType(new File(['x'],'a.txt'))), /Unsupported/);
+  const mismatch = new File(['x'],'bad.png',{type:'text/plain'});
+  assert.equal(withUploadType(mismatch),mismatch);
+});

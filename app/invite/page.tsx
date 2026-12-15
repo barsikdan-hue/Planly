@@ -67,9 +67,11 @@ export default function InvitePage() {
       ? <p role="status">Приглашение принято. Подтверди адрес по ссылке из письма, затем войди в Lentaro.</p>
       : <p>{checking ? 'Проверяем приглашение…' : email ? `Личный кабинет для ${email}` : 'Доступ предоставляется администратором.'}</p>}
     {email && <form onSubmit={activate}>
-      <label htmlFor="invite-password">Пароль</label><input id="invite-password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={password} onChange={event => setPassword(event.target.value)} disabled={busy}/>
-      <label htmlFor="invite-confirmation">Подтверждение пароля</label><input id="invite-confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy}/>
-      <p>От 12 до 128 символов.</p><button type="submit" disabled={busy}>{busy ? 'Активируем…' : 'Активировать аккаунт'}</button>
+      <label htmlFor="invite-password">Пароль</label>
+      <small id="invite-password-rule">От 12 до 128 символов</small>
+      <input id="invite-password" aria-describedby="invite-password-rule" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={password} onChange={event => setPassword(event.target.value)} disabled={busy}/>
+      <label htmlFor="invite-confirmation">Подтверждение пароля</label><input id="invite-confirmation" aria-describedby="invite-password-rule" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy}/>
+      <button type="submit" disabled={busy}>{busy ? 'Активируем…' : 'Активировать аккаунт'}</button>
     </form>}
     {error && <p role="alert" className="login-error">{error}</p>}<p><a href="/login">Войти в Lentaro</a></p>
   </section></main>;

@@ -62,12 +62,17 @@ export async function putMediaObject(
   return { key };
 }
 
+export class MediaStorageUnavailable extends Error {}
+
 export async function createMediaAsset(
   userId: string,
   file: File,
-  storage: ObjectStorage = getObjectStorage(),
+  suppliedStorage?: ObjectStorage,
 ): Promise<MediaAssetDto> {
   const media = await validateMediaUpload(file);
+  let storage: ObjectStorage;
+  try { storage = suppliedStorage ?? getObjectStorage(); }
+  catch { throw new MediaStorageUnavailable(); }
   const id = randomUUID();
   const key = newStorageKey(userId, media.extension);
   await getDb().transaction(async tx => {
@@ -76,7 +81,8 @@ export async function createMediaAsset(
     await tx.insert(mediaUploadIntents).values({ id, userId, storageKey: key });
   });
   // A thrown/unknown PUT leaves its intent held. Never blindly retry or clear it.
-  await storage.put(key, media.bytes, media.mimeType);
+  try { await storage.put(key, media.bytes, media.mimeType); }
+  catch { throw new MediaStorageUnavailable(); }
   try {
     const row = await getDb().transaction(async tx => {
       await requireManualWrite(tx, userId);

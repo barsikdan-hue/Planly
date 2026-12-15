@@ -1,5 +1,6 @@
 'use client';
 
+import { redirectUnauthorized } from '../../lib/client/session-notice.ts';
 import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link.js';
 
@@ -28,7 +29,7 @@ export function Invitations() {
   async function load(signal?: AbortSignal) {
     const response = await fetch('/api/admin/invitations', { cache: 'no-store', signal });
     if (signal?.aborted) return;
-    if (response.status === 401) { window.location.assign('/login'); return; }
+    if (response.status === 401) { redirectUnauthorized(); return; }
     if (response.status === 403) { window.location.assign('/'); return; }
     if (!response.ok) throw new Error('Не удалось загрузить приглашения.');
     const body = await response.json(); if (!signal?.aborted) setInvitations(body.invitations);

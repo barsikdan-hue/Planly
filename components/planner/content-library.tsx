@@ -121,9 +121,16 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
     return <div className="content-library">
         <div className="page-heading library-heading"><h1>Мои материалы</h1>{tab === 'prepared' && scope === 'mine' && !editor && <Button className="action" disabled={busy} onClick={() => edit()}><Plus size={17}/>Новая заготовка</Button>}</div>
         <div className="library-navigation">
-            <div className="library-tabs" role="tablist" aria-label="Библиотека">
-                <Button role="tab" id="prepared-tab" aria-controls="prepared-panel" aria-selected={tab === 'prepared'} variant="ghost" disabled={busy} onClick={() => setTab('prepared')}>Заготовки</Button>
-                <Button role="tab" id="publications-tab" aria-controls="publications-panel" aria-selected={tab === 'publications'} variant="ghost" disabled={busy} onClick={() => setTab('publications')}>Публикации</Button>
+            <div className="library-tabs" role="tablist" aria-label="Библиотека" onKeyDown={event => {
+                if (busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const nextTab = event.key === 'Home' ? 'prepared' : event.key === 'End' ? 'publications'
+                    : tab === 'prepared' ? 'publications' : 'prepared';
+                event.currentTarget.querySelector<HTMLButtonElement>('#' + nextTab + '-tab')?.focus();
+                setTab(nextTab);
+            }}>
+                <Button role="tab" id="prepared-tab" aria-controls={tab + '-panel'} tabIndex={tab === 'prepared' ? 0 : -1} aria-selected={tab === 'prepared'} variant="ghost" disabled={busy} onClick={() => setTab('prepared')}>Заготовки</Button>
+                <Button role="tab" id="publications-tab" aria-controls={tab + '-panel'} tabIndex={tab === 'publications' ? 0 : -1} aria-selected={tab === 'publications'} variant="ghost" disabled={busy} onClick={() => setTab('publications')}>Публикации</Button>
             </div>
             {openMedia && <Button variant="ghost" disabled={busy} onClick={openMedia}>Медиа</Button>}
         </div>

@@ -23,14 +23,23 @@ test('calendar navigation and day/week/month controls render real UI', async ({ 
   const writes: string[] = [];
   page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/api/') && req.method() !== 'GET') writes.push(req.method()); });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Главная', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'План на неделю', exact: true })).toBeVisible();
   if (testInfo.project.name === 'mobile') {
     await page.getByRole('button', { name: 'Toggle Sidebar', exact: true }).filter({ visible: true }).first().click();
   }
   await page.getByRole('button', { name: 'Календарь', exact: true }).filter({ visible: true }).click();
   await expect(page.getByRole('heading', { name: 'Календарь', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Список', exact: true }).click();
+  await expect(page.locator('.agenda section')).toHaveCount(7);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
   await page.getByRole('tab', { name: 'День', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'День', exact: true })).toHaveAttribute('aria-selected', 'true');
+  const tabs=page.locator('.calendar-shell [role="tab"]');
+  await expect(tabs).toHaveCount(4);
+  expect(await tabs.evaluateAll(items=>items.every(tab=>{
+    const panel=document.getElementById(tab.getAttribute('aria-controls')!);
+    return panel?.getAttribute('aria-labelledby')===tab.id;
+  }))).toBe(true);
   const period = page.locator('.calendar-toolbar h2');
   const previous = await period.textContent();
   await page.getByRole('button', { name: 'Следующий период', exact: true }).click();
@@ -102,6 +111,9 @@ for (const available of [false, true]) {
       }] } });
     });
     await page.goto('/#settings');
+ await expect(page.locator('.settings-socials > summary')).toContainText('Подключено каналов');
+ await expect(page.locator('.account-card').first()).not.toBeVisible();
+ await page.locator('.settings-socials > summary').click();
     await expect(page.getByRole('heading', { name: 'VK', exact: true })).toBeVisible();
     const connect = page.getByRole('button', { name: 'Подключить через VK ID', exact: true });
     if (available) {
@@ -122,8 +134,23 @@ test('controlled bootstrap 503 exposes error and explicit reload recovers', asyn
   await page.goto('/');
   await expect(page.getByText('Не удалось загрузить серверные данные. Обнови страницу после восстановления соединения.')).toBeVisible();
   await testInfo.attach('controlled-503', { body: await page.screenshot(), contentType: 'image/png' });
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Главная', exact: true })).toBeVisible();
+  await expect(page.locator('.lentaro-dashboard')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Повторить загрузку' }).click();
+  await expect(page.getByRole('heading', { name: 'План на неделю', exact: true })).toBeVisible();
   expect(bootstrapRequests).toBe(2);
 });
+});
+
+test('first visit offers writing and channel setup before picking a post',async({page})=>{
+  await page.route('**/api/bootstrap',async route=>{
+    const data=await (await route.fetch()).json();
+    await route.fulfill({json:{...data,posts:[],socialAccounts:[]}});
+  });
+  await page.goto('/');
+  await expect(page.locator('.dashboard-primary')).toHaveText('Написать свой пост');
+  await page.getByRole('button',{name:'Подключить канал',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Социальные сети',exact:true})).toBeVisible();
+  await page.goBack();
+  await page.getByRole('button',{name:'Написать свой пост',exact:true}).click();
+  await expect(page.locator('textarea').first()).toBeVisible();
 });

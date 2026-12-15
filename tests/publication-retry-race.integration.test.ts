@@ -305,3 +305,18 @@ test('safe historical row with matching timestamp cannot suppress the current re
   await runDuePublications({ userId: owner, resolveConnector: resolver });
   assert.deepEqual(delivered, ['Original']);
 });
+
+test('reconciliation preserves overdue FIFO jobs but moves a postponed job to delayed', async () => {
+  const id = 'retry-race-overdue-fifo';
+  const queue = getPublicationQueue();
+  const past = new Date(due);
+  try {
+    assert.equal(await ensurePublicationJob(id, past), true);
+    assert.equal(await (await queue.getJob(id))?.getState(), 'waiting');
+    assert.equal(await ensurePublicationJob(id, past), false);
+    assert.equal(await ensurePublicationJob(id, new Date(Date.now() + 600_000)), true);
+    assert.equal(await (await queue.getJob(id))?.getState(), 'delayed');
+  } finally {
+    await removePublicationJob(id);
+  }
+});

@@ -101,3 +101,12 @@ test('build diagnostics identify emitted public assets by SHA256 without local p
   assert.match(diagnostic.assets[0].sha256,/^[a-f0-9]{64}$/);
   assert.ok(!result.stdout.includes(root));
 });
+
+test('Windows dynamic route styles are verified through the emitted root route manifest',async t=>{
+  const root=await fixture(t,validCss);
+  await rm(path.join(root,'.next/server/app/index.html'));
+  const manifest={entryCSSFiles:{'C:\\project\\app\\layout':[{path:'static/chunks/entry.css',inlined:false}]}};
+  await writeFile(path.join(root,'.next/server/app/page_client-reference-manifest.js'),`globalThis.__RSC_MANIFEST = globalThis.__RSC_MANIFEST || {};\nglobalThis.__RSC_MANIFEST["/page"] = ${JSON.stringify(manifest)};\n`);
+  const result=run(root);assert.equal(result.status,0,result.stdout);
+  assert.equal(JSON.parse(result.stdout).code,'ANALYTICS_CSS_OK');
+});

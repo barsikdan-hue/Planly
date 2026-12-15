@@ -18,3 +18,18 @@ test('handler identifies precreate marked validation but keeps arbitrary create 
  const unknown=await handleCreatePost(new Request('http://planly.test/api/posts',{method:'POST',headers:{'content-type':'application/json','idempotency-key':'11111111-1111-4111-8111-111111111111'},body:JSON.stringify({baseText:'Body',status:'READY',targets:[{provider:'telegram',scheduledAt:'2099-01-01T00:00:00Z'}],mediaIds:[],sourceLibraryItemId:'source',sourceLibraryUpdatedAt:'2000-01-01T00:00:00Z',requireFreeSlot:true,swipeReview:{inputMethod:'button'}})}),deps);
  assert.equal(unknown.status,422);assert.equal((await unknown.json()).code,undefined);
 });
+
+test('destination rollback code is confined to creation, never a post-commit tick',async()=>{
+  const {CreationDestinationDenied}=await import('../lib/server/posts.ts');
+  for(const committed of [false,true]){
+    const response=await handleCreatePost(new Request('http://planly.test/api/posts',{method:'POST',
+      headers:{'content-type':'application/json'},body:JSON.stringify({baseText:'Body',status:'READY',
+      targets:[{provider:'telegram',scheduledAt:'2000-01-01T00:00:00Z'}],mediaIds:[]})}),{
+      requireOwner:async()=>({id:'owner'}),
+      create:async()=>{if(!committed) throw new CreationDestinationDenied();return saved;},
+      tick:async()=>{throw new CreationDestinationDenied();},list:async()=>[saved]
+    });
+    assert.equal(response.status,403);
+    assert.equal((await response.json()).code,committed ? undefined : 'POST_DESTINATION_DENIED');
+  }
+});

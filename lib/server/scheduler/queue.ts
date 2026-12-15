@@ -37,7 +37,17 @@ export async function ensurePublicationJob(publicationId: string, runAt: Date): 
   if (existing) {
     const currentRunAt = existing.timestamp + Number(existing.opts.delay ?? 0);
     if (currentRunAt === desiredRunAt) return false;
-    await existing.remove();
+    // A worker holding the lock rechecks the database deadline before sending.
+    // Replacing overdue waiting jobs on every sweep would reset their FIFO position.
+    const state = await existing.getState();
+    if (state === 'active' || (state === 'waiting' && desiredRunAt <= Date.now())) return false;
+    try {
+      await existing.remove();
+    } catch (error) {
+      // The worker can claim the job between getState and remove.
+      if (await existing.getState() === 'active') return false;
+      throw error;
+    }
   }
 
   await queue.add(
