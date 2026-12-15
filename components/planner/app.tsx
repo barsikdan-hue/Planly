@@ -776,7 +776,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false }: {
     };
     const refreshSourceLibrary = async (post: Post, result: Awaited<ReturnType<typeof submitEditor>>, context = ownerContext) => {
         if (!isOwnerCurrent(context)) return;
-        const returnedToDraft = post.status === 'scheduled' && result.saved.status === 'DRAFT';
+        const returnedToDraft = (post.status === 'scheduled' || post.status === 'held') && result.saved.status === 'DRAFT';
         if (!returnedToDraft && !post.sourceLibraryItemId && !result.pending?.input.sourceLibraryItemId) return;
         try {
             let revision = libraryRevision.current;
