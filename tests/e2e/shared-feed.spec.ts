@@ -560,3 +560,23 @@ test('draft search stays usable alongside archive filters on narrow screens', as
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   }
 });
+
+test('access notice rechecks expiry in an open tab and clears after renewal on focus',async({page,feed})=>{
+ const start=new Date('2030-01-02T09:00:00Z');
+ await page.clock.install({time:start});
+ const expiresAt='2030-01-02T09:02:00Z';
+ let phase='enabled';
+ await page.route('**/api/access',route=>route.fulfill({
+  headers:{date:start.toUTCString()},
+  json:{expiresAt:phase==='renewed'?null:expiresAt,canPublish:phase!=='expired'},
+ }));
+ await page.goto('/');
+ await expect(page.getByText(/^Доступ до /)).toBeVisible();
+ phase='expired';
+ await page.clock.fastForward(125000);
+ await expect(page.getByText(/^Срок доступа истёк/)).toBeVisible();
+ phase='renewed';
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await expect(page.getByText(/^Срок доступа истёк/)).toHaveCount(0);
+ expect(feed.requests).toHaveLength(0);
+});
