@@ -15,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -95,6 +95,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
     if(f.deleted)return reply({code:'SHARED_FEED_RESULT_DELETED',error:'Deleted synthetic personal result'},410);
     return reply({...previous,replayed:true});
    }
+   if(f.rejectMedia){f.rejectMedia=false;return reply({code:'TELEGRAM_MEDIA_FORMAT'},422);}
    if(f.stale){f.stale=false;const item=f.items.find(item=>item.id===input.shareId)!;item.updatedAt='2026-10-19T00:00:01.000Z';return reply({code:'SHARED_FEED_SOURCE_STALE',error:'Synthetic source revision changed'},409);}
    const source=f.items.find(item=>item.id===input.shareId);expect(source).toBeDefined();expect(input.sourceRevision).toBe(source!.updatedAt);
    expect(ownedResults().some(value=>value.receipt.shareId===input.shareId&&value.receipt.sourceRevision===input.sourceRevision)).toBe(false);
@@ -579,4 +580,20 @@ test('access notice rechecks expiry in an open tab and clears after renewal on f
  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
  await expect(page.getByText(/^Срок доступа истёк/)).toHaveCount(0);
  expect(feed.requests).toHaveLength(0);
+});
+
+test('unsupported media allows skipping and scheduling the next card without a retry',async({page,feed})=>{
+ feed.rejectMedia=true;
+ await openFeed(page);await begin(page);
+ const approve=page.getByRole('button',{name:'В календарь',exact:true});
+ await approve.click();
+ await expect.poll(()=>feed.requests.length).toBe(1);
+ const later=page.getByRole('button',{name:'Посмотреть позже',exact:true});
+ await expect(later).toBeEnabled();
+ await expect(page.getByText(/Telegram поддерживает JPEG, PNG и MP4/)).toBeVisible();
+ await later.click();
+ await expect(page.locator('.swipe-card')).toContainText('Общий материал 2');
+ await approve.click();
+ await expect.poll(()=>feed.posts.get('feed-a')!.length).toBe(1);
+ expect(feed.requests.map(r=>r.input.shareId)).toEqual(shareIds.slice(0,2));
 });

@@ -61,7 +61,15 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
   }else input={expectedActorId:ownerContext.id,operationId:crypto.randomUUID(),shareId:source.id,sourceRevision:source.updatedAt,decision:'DISLIKE'};
   locked.current=true;setWorking(true);setError(null);setNotice(null);
   try{return await finish(await submitSharedDecision(window.localStorage,ownerContext.id,input,current));}
-  catch(cause){if(current()){setError(failure(cause));if([404,409].includes((cause as {status?:number}).status??0))setRefresh(value=>value+1);}throw cause;}
+  catch(cause){
+   if(current()){
+    const status=(cause as {status?:number}).status;
+    // SwipePlanner displays a definitive validation refusal inline. Keep skip available.
+    if(status!==422)setError(failure(cause));
+    if(status===404||status===409)setRefresh(value=>value+1);
+   }
+   throw cause;
+  }
   finally{locked.current=false;if(current()){setWorking(false);readJournal();}}
  };
  const recover=async(entry:SharedJournalEntry)=>{
