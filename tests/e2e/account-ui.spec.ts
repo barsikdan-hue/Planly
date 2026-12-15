@@ -10,6 +10,7 @@ test('checkout reuses the same operation after a lost response and waits for exp
     } } });
   });
   await page.goto('/billing');
+  await expect(page.getByText('Тестовый тариф — 1 000 ₽ за 30 дней.', { exact: false })).toBeVisible();
   const prepare = page.getByRole('button', { name: 'Подготовить счёт' });
   await prepare.click();
   await expect(page.getByRole('alert')).toContainText('этого же счёта');

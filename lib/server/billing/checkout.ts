@@ -34,7 +34,7 @@ export function toCheckoutInvoice(invoice: typeof billingInvoices.$inferSelect, 
   return { ...data, status: 'PENDING', checkout: {
     action: 'https://auth.robokassa.ru/Merchant/Index.aspx',
     fields: {
-      MerchantLogin: config.merchantLogin, OutSum: amount, InvId: invId, Description: 'Lentaro, доступ на месяц',
+      MerchantLogin: config.merchantLogin, OutSum: amount, InvId: invId, Description: config.mode === 'TEST' ? 'Lentaro, доступ на 30 дней' : 'Lentaro, доступ на месяц',
       SignatureValue: signature, Shp_mode: config.mode, Encoding: 'utf-8',
       ...(config.mode === 'TEST' ? { IsTest: '1' } : {}),
     },

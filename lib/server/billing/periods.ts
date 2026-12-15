@@ -1,3 +1,5 @@
+import type { BillingMode } from '../../contracts/billing.ts';
+
 const moscowClock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Moscow',
   year: 'numeric', month: '2-digit', day: '2-digit',
@@ -11,10 +13,15 @@ function asMoscowWallTime(instant: Date): Date {
     number('hour'), number('minute'), number('second'), instant.getUTCMilliseconds()));
 }
 
-export function nextPaidPeriod(confirmedAt: Date, previousEnd: Date | null): { startsAt: Date; endsAt: Date } {
+export function nextPaidPeriod(confirmedAt: Date, previousEnd: Date | null, mode: BillingMode = 'LIVE'): { startsAt: Date; endsAt: Date } {
   const start = Math.max(confirmedAt.getTime(), previousEnd?.getTime() ?? -Infinity);
   if (!Number.isFinite(start)) throw new RangeError('Invalid billing period start');
   const startsAt = new Date(start);
+  if (mode === 'TEST') {
+    const endsAt = new Date(start + 30 * 86_400_000);
+    if (!Number.isFinite(endsAt.getTime())) throw new RangeError('Invalid test billing period end');
+    return { startsAt, endsAt };
+  }
   const wallTime = asMoscowWallTime(startsAt);
   const day = wallTime.getUTCDate();
   wallTime.setUTCMonth(wallTime.getUTCMonth() + 1, 1);

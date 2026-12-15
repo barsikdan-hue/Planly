@@ -12,7 +12,7 @@ const routes = new Map([
   ['/forgot-password', <PublicAccountForm key={window.location.pathname} mode="reset" />],
   ['/verify-email/resend', <PublicAccountForm key={window.location.pathname} mode="resend" />],
   ['/verify-email', <VerifyEmailForm key="verify" />],
-  ['/billing', <BillingCheckout key="billing" initialInvoice={null} />],
+  ['/billing', <BillingCheckout testMode={true} key="billing" initialInvoice={null} />],
 ]);
 
 createRoot(document.getElementById('root')!).render(routes.get(window.location.pathname) ?? <PlannerApp />);

@@ -14,6 +14,7 @@ test('checkout binds amount, invoice and mode without exposing merchant password
   const invoice = { id: 'fixture', invId: BigInt(123), userId: 'private-user-id', mode: 'TEST', operationId: 'fixture',
     requestHash: 'fixture', merchantLogin: 'lentaro-fixture', amountKopeks: 100000, currency: 'RUB', tariffVersion: 1, status: 'PENDING', createdAt: new Date() } as const;
   const dto = toCheckoutInvoice(invoice, config);
+  assert.equal(dto.checkout?.fields.Description, 'Lentaro, доступ на 30 дней');
   assert.equal(dto.checkout?.action, 'https://auth.robokassa.ru/Merchant/Index.aspx');
   assert.equal(dto.checkout?.fields.IsTest, '1');
   assert.equal(dto.checkout?.fields.SignatureValue,
