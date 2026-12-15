@@ -545,3 +545,18 @@ test('workspace tabs label visible panels and retain draft text across keyboard 
  }
  expect(feed.requests).toEqual([]);
 });
+
+test('draft search stays usable alongside archive filters on narrow screens', async ({page,feed})=>{
+  expect(feed.requests).toEqual([]);
+  await page.goto('/#content');
+  const search=page.getByLabel('Поиск заготовок',{exact:true});
+  await page.getByLabel('Статус заготовок').selectOption('ARCHIVED');
+  for(const width of [320,375,390,412,480,640,767]){
+    await page.setViewportSize({width,height:844});
+    await expect(search).toBeVisible();
+    expect(await search.evaluate(el=>el.clientWidth),String(width)).toBeGreaterThanOrEqual(180);
+    await search.fill('Материал '+width);
+    await expect(search).toHaveValue('Материал '+width);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  }
+});

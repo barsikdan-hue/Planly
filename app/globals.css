@@ -372,7 +372,7 @@
 @media(max-width:767px){
  .library-browser{grid-template-columns:1fr}
  .library-item-list{max-height:195px}
- .library-browser-toolbar .search-field{width:100%;margin-inline-start:0}
+ .library-browser-toolbar .search-field{flex:0 0 100%;width:100%;margin-inline-start:0;min-height:44px}
 }
 
 .status-badge.held{background:#fff4d6;color:#825600}
