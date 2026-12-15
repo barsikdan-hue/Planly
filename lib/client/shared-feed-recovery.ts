@@ -43,7 +43,7 @@ async function dispatch(storage:SharedJournalStorage,entry:SharedJournalEntry,is
  if(response.status===410){write(storage,{...entry,state:'terminal',error:'Результат предыдущего выбора удалён. Повторная копия не создана.'});return {status:'terminal'};}
  if(!response.ok){
   const body=await response.json().catch(()=>null) as {code?:string}|null;
-  const error=body?.code==='SHARED_FEED_ACTOR_CHANGED'?'Кабинет изменился в другой вкладке. Вернись в исходный кабинет для проверки выбора.':message(response.status);
+  const error=response.status===422&&body?.code==='TELEGRAM_MEDIA_FORMAT'?'Telegram поддерживает JPEG, PNG и MP4. Отложи материал или выбери другой пост.':body?.code==='SHARED_FEED_ACTOR_CHANGED'?'Кабинет изменился в другой вкладке. Вернись в исходный кабинет для проверки выбора.':message(response.status);
   if(!isCurrent())return {status:'stale'};
   // Recognized fresh-input failures have no outcome. Access loss, unknown errors and
   // operation-key conflicts cannot establish whether an earlier attempt committed.
