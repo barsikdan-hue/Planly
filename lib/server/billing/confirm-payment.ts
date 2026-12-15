@@ -37,7 +37,7 @@ export async function confirmInvoicePayment(proof: VerifiedPaymentProof) {
 
     const [clock] = await tx.select({ at: sql<Date>`clock_timestamp()`.mapWith(billingPayments.confirmedAt) })
       .from(users).where(eq(users.id, user.id));
-    const { startsAt, endsAt } = nextPaidPeriod(clock.at, entitlement?.paidThrough ?? null);
+    const { startsAt, endsAt } = nextPaidPeriod(clock.at, entitlement?.paidThrough ?? null, invoice.mode);
     const scope = { userId: user.id, mode: invoice.mode };
     const [payment] = await tx.insert(billingPayments)
       .values({ ...scope, invoiceId: invoice.id, confirmedAt: clock.at }).returning({ id: billingPayments.id });

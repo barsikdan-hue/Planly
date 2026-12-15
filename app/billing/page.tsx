@@ -51,7 +51,7 @@ export default async function BillingPage() {
     <BillingStatus access={access} now={now} testMode={mode === 'TEST'} />
     {!owner && (!config ? <p>Оплата временно недоступна.</p> :
       !access?.emailVerified ? <p>Для оплаты подтверди почту.</p> :
-      <BillingCheckout initialInvoice={pending ? toCheckoutInvoice(pending, config) : null} />)}
+      <BillingCheckout testMode={mode === 'TEST'} initialInvoice={pending ? toCheckoutInvoice(pending, config) : null} />)}
     {payments.length > 0 && <section aria-labelledby="billing-history">
       <h2 id="billing-history">Последние оплаты</h2>
       <ul className="billing-history">

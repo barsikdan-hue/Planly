@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import type { InvoiceDto } from '../../lib/contracts/billing.ts';
 
-export function BillingCheckout({ initialInvoice }: { initialInvoice: InvoiceDto | null }) {
+export function BillingCheckout({ initialInvoice, testMode }: { initialInvoice: InvoiceDto | null; testMode: boolean }) {
   const operation = useRef<string | null>(null);
   const submitting = useRef(false);
   const [invoice, setInvoice] = useState(initialInvoice);
@@ -33,7 +33,7 @@ export function BillingCheckout({ initialInvoice }: { initialInvoice: InvoiceDto
   }
 
   return <>
-    <p>1 000 ₽ за календарный месяц. Продление вручную.</p>
+    <p>{testMode ? 'Тестовый тариф — 1 000 ₽ за 30 дней. Продление вручную, без автосписания. При досрочном продлении 30 дней добавятся к текущему сроку.' : '1 000 ₽ за календарный месяц. Продление вручную.'}</p>
     {error && <p className="login-error" role="alert">{error}</p>}
     {!invoice && <form onSubmit={event => { event.preventDefault(); void prepareInvoice(); }}>
       <button type="submit" disabled={busy}>{retry ? (busy ? 'Проверяем счёт…' : 'Повторить запрос счёта') : (busy ? 'Готовим счёт…' : 'Подготовить счёт')}</button>

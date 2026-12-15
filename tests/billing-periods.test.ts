@@ -20,3 +20,14 @@ test('early renewal carries remaining time forward and late renewal starts on co
   assert.deepEqual(nextPaidPeriod(confirmed, prior), { startsAt: confirmed, endsAt: new Date('2027-04-01T00:00:00Z') });
   assert.throws(() => nextPaidPeriod(confirmed, new Date(NaN)), RangeError);
 });
+
+test('TEST adds exactly 30 days from confirmation or the later paid-through boundary', () => {
+  const first = nextPaidPeriod(new Date('2027-02-01T10:00:00Z'), null, 'TEST');
+  assert.equal(first.endsAt.toISOString(), '2027-03-03T10:00:00.000Z');
+  const early = nextPaidPeriod(new Date('2027-02-12T10:00:00Z'), first.endsAt, 'TEST');
+  assert.deepEqual(early.startsAt, first.endsAt);
+  assert.equal(early.endsAt.toISOString(), '2027-04-02T10:00:00.000Z');
+  const resumed = nextPaidPeriod(new Date('2027-05-01T10:00:00Z'), early.endsAt, 'TEST');
+  assert.equal(resumed.endsAt.toISOString(), '2027-05-31T10:00:00.000Z');
+  assert.equal(nextPaidPeriod(first.startsAt, null, 'LIVE').endsAt.toISOString(), '2027-03-01T10:00:00.000Z');
+});

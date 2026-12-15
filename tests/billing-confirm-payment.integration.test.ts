@@ -39,6 +39,9 @@ test('concurrent confirmations and redelivery extend the same account exactly on
     assert.equal(receipts[0].paymentId, receipts[2].paymentId);
     const [earlier, later] = receipts.filter(receipt => !receipt.replayed).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
     assert.equal(earlier.endsAt, later.startsAt);
+    for (const receipt of [earlier, later]) {
+      assert.equal(Date.parse(receipt.endsAt) - Date.parse(receipt.startsAt), 30 * 86_400_000);
+    }
     const replay = await confirmInvoicePayment(proof(first.invId));
     assert.deepEqual(replay, { ...receipts[0], replayed: true });
     const [access] = await db.select().from(billingEntitlements).where(eq(billingEntitlements.userId, userId));
