@@ -303,16 +303,21 @@ test('removal describes external copies and cancellation keeps the calendar entr
  await expect(page.locator('.calendar-event')).toHaveCount(1);
 });
 
-test('scheduled catalog post can be returned from the calendar to available drafts', async ({page,feed}) => {
+for (const state of ['scheduled','held'] as const) test(`${state} catalog post can be returned from the calendar to available drafts`, async ({page,feed}) => {
  await openFeed(page);
  await begin(page);
  await page.getByRole('button',{name:'В календарь',exact:true}).click();
  await expect(page.getByText('Выбор подтверждён. Публикация в личном календаре.',{exact:true})).toBeVisible();
 
+ if(state==='held'){
+  const post=feed.posts.get(feed.owner)![0];
+  for(const target of post.targets) target.publication!.status='BILLING_HOLD';
+  await page.reload();
+ }
  await page.evaluate(()=>{window.location.hash='calendar';});
  await page.getByRole('tab',{name:'Месяц',exact:true}).click();
  await page.locator('.calendar-event').click();
- await page.getByRole('button',{name:'Редактировать / перенести',exact:true}).click();
+ await page.getByRole('button',{name:state==='held'?'Пересмотреть и выбрать время':'Редактировать / перенести',exact:true}).click();
 
  const libraryReads = feed.libraryReads;
  await page.getByRole('button',{name:'Снять с расписания и сохранить черновик',exact:true}).click();
