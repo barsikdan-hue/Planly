@@ -64,8 +64,11 @@ async function verifyRestart() {
 
 async function full() {
   const root = await fetch(url('/'), { redirect: 'manual' });
-  assert.ok([302, 303, 307, 308].includes(root.status), `unauthenticated / should redirect, got ${root.status}`);
-  assert.match(root.headers.get('location') ?? '', /\/login/);
+  assert.equal(root.status, 200, 'Guests without a session cookie see the public home');
+  const publicHtml = await root.text();
+  assert.match(publicHtml, /Посты на неделю в одном календаре/);
+  assert.match(publicHtml, /href="\/login"/);
+  assert.doesNotMatch(publicHtml, /href="\/admin\/users"/);
 
   const unauth = await fetch(url('/api/bootstrap'));
   assert.equal(unauth.status, 401);
