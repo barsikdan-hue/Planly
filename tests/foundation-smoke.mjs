@@ -66,7 +66,7 @@ async function full() {
   const root = await fetch(url('/'), { redirect: 'manual' });
   assert.equal(root.status, 200, 'Guests without a session cookie see the public home');
   const publicHtml = await root.text();
-  assert.match(publicHtml, /Посты на неделю в одном календаре/);
+  assert.match(publicHtml, /РџРѕСЃС‚С‹ РЅР° РЅРµРґРµР»СЋ РІ РѕРґРЅРѕРј РєР°Р»РµРЅРґР°СЂРµ/);
   assert.match(publicHtml, /href="\/login"/);
   assert.doesNotMatch(publicHtml, /href="\/admin\/users"/);
 
