@@ -1,3 +1,4 @@
+import { createPostboxTransport } from './mail-postbox.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readAccountMailKey, readM2Features } from './account-config.ts';
 import { dispatchAccountMailBatch } from './mail-outbox.ts';
@@ -10,17 +11,8 @@ export function startAccountMailWorker(env: Record<string, string | undefined> =
 
   const key = readAccountMailKey(env);
   const keyVersion = env.ACCOUNT_MAIL_KEY_VERSION ?? '';
-  const port = env.ACCOUNT_SMTP_PORT;
-  if (!/^[A-Za-z0-9_-]{1,32}$/.test(keyVersion) || (port !== '465' && port !== '587')) {
-    throw new Error('ACCOUNT_MAIL_CONFIG_UNAVAILABLE');
-  }
-  const transport = createSmtpMailTransport({
-    host: env.ACCOUNT_SMTP_HOST ?? '',
-    port: port === '465' ? 465 : 587,
-    username: env.ACCOUNT_SMTP_USERNAME ?? '',
-    password: env.ACCOUNT_SMTP_PASSWORD ?? '',
-    from: env.ACCOUNT_SMTP_FROM ?? '',
-  });
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(keyVersion)) throw new Error('ACCOUNT_MAIL_CONFIG_UNAVAILABLE');
+  const transport = accountTransport(env);
 
   const controller = new AbortController();
   const { signal } = controller;
@@ -52,4 +44,21 @@ export function startAccountMailWorker(env: Record<string, string | undefined> =
       await polling;
     },
   };
+}
+
+export function accountTransport(env: Record<string, string | undefined>) {
+  const mode = env.ACCOUNT_MAIL_TRANSPORT || 'SMTP';
+  if (mode === 'POSTBOX_HTTPS') return createPostboxTransport(env);
+  if (mode !== 'SMTP') throw new Error('ACCOUNT_MAIL_CONFIG_UNAVAILABLE');
+  const port = env.ACCOUNT_SMTP_PORT;
+  if (port !== '465' && port !== '587') {
+    throw new Error('ACCOUNT_MAIL_CONFIG_UNAVAILABLE');
+  }
+  return createSmtpMailTransport({
+    host: env.ACCOUNT_SMTP_HOST ?? '',
+    port: port === '465' ? 465 : 587,
+    username: env.ACCOUNT_SMTP_USERNAME ?? '',
+    password: env.ACCOUNT_SMTP_PASSWORD ?? '',
+    from: env.ACCOUNT_SMTP_FROM ?? '',
+  });
 }
