@@ -5,7 +5,6 @@ export const owner = 'scheduling-owner', other = 'scheduling-other';
 export const settings = {startDate:'2030-01-01',endDate:'2030-01-01',weekdays:[1,2,3,4,5,6,7],times:['10:00','18:00']};
 export const now = new Date('2029-12-31T00:00Z');
 export const noMirror = {mirrorQueue:async()=>undefined,now:()=>now};
-export const fakeSigningStorage = {signedGetUrl:async(key:string)=>`https://private.example.test/${key}`};
 export async function addSchedulingDraft(id:string, providers:('TELEGRAM'|'MAX'|'VK')[]=['TELEGRAM'], who=owner) {
   const db=getDb(); await db.insert(posts).values({id,userId:who,baseText:`Text ${id}`,title:`Title ${id}`});
   if(providers.length) await db.insert(postTargets).values(providers.map(provider=>({id:`${id}-${provider}`,postId:id,socialAccountId:`${who}-${provider}`,textOverride:`Override ${id} ${provider}`})));

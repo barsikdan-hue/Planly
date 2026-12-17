@@ -83,7 +83,7 @@ test('cookie reload restores only its owner; ADMIN has no personal data override
     assert.deepEqual(body.libraryItems.map((x:{id:string})=>x.id),[`${ids[i]}-library`]);
     assert.ok(body.socialAccounts.every((x:{displayName:string})=>!ids.filter(id=>id!==ids[i]).includes(x.displayName)));
     assert.ok(!JSON.stringify(body).includes('passwordHash'));assert.ok(!JSON.stringify(body).includes('fixture-secret'));
-    for(const foreign of ids.filter(id=>id!==ids[i]))assert.ok(!new URL(body.media[0].previewUrl).pathname.split('/').includes(foreign));
+    assert.equal(body.media[0].previewUrl, '/api/media/' + encodeURIComponent(`${ids[i]}-media`));
   }
 });
 test('A and ADMIN cannot mutate B post/media/library/accounts or attach B media', async()=>{

@@ -1,8 +1,18 @@
 import { requireApiOwner } from '../../../../lib/server/auth/owner.ts';
-import { apiError } from '../../../../lib/server/http.ts';
-import { deleteMediaAsset } from '../../../../lib/server/media.ts';
+import { apiError, json } from '../../../../lib/server/http.ts';
+import { deleteMediaAsset, privateMediaResponse } from '../../../../lib/server/media.ts';
 
 type Context = { params: Promise<{ id: string }> };
+
+export async function GET(request: Request, context: Context): Promise<Response> {
+  try {
+    const owner = await requireApiOwner(request);
+    const { id } = await context.params;
+    return await privateMediaResponse(owner.id, id, request) ?? json({ error: 'Media not found' }, 404);
+  } catch (error) {
+    return apiError(error);
+  }
+}
 
 export async function DELETE(request: Request, context: Context): Promise<Response> {
   try {

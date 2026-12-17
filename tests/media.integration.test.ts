@@ -44,7 +44,7 @@ test('M2 upload denies unpaid storage writes and compensates when access expires
     };
     await assert.rejects(createMediaAsset(ownerA, file, racingStorage), BillingWriteDenied);
     assert.deepEqual(fake.deletes, [fake.puts[1]]);
-    assert.deepEqual((await listMediaAssetsWithPreview(ownerA, fake.storage)).map(asset => asset.id), [saved.id]);
+    assert.deepEqual((await listMediaAssetsWithPreview(ownerA)).map(asset => asset.id), [saved.id]);
     assert.equal((await db.select().from(mediaUploadIntents).where(eq(mediaUploadIntents.userId, ownerA))).length, 0);
   } finally {
     try { await db.delete(billingEntitlements).where(eq(billingEntitlements.userId, ownerA)); }
@@ -63,16 +63,13 @@ beforeEach(async()=>{
   await db.insert(users).values([{id:ownerA,email:'media-a@example.test',displayName:'A'},{id:ownerB,email:'media-b@example.test',displayName:'B'}]);
 });
 
-test('preview signer receives only the requesting users storage keys', async () => {
+test('preview exposes only the requesting user media IDs', async () => {
   await getDb().insert(mediaAssets).values([
     { id: 'preview-a', userId: ownerA, storageKey: 'users/a/private.png', originalName: 'a.png', mimeType: 'image/png', byteSize: 24, checksum: 'a' },
     { id: 'preview-b', userId: ownerB, storageKey: 'users/b/private.png', originalName: 'b.png', mimeType: 'image/png', byteSize: 24, checksum: 'b' },
   ]);
-  const signed: string[] = [];
-  const storage: ObjectStorage = { async put() {}, async delete() {}, async signedGetUrl(key) { signed.push(key); return `https://preview.test/${key}`; } };
-  const visible = await listMediaAssetsWithPreview(ownerB, storage);
-  assert.deepEqual(visible.map(asset => asset.id), ['preview-b']);
-  assert.deepEqual(signed, ['users/b/private.png']);
+  const visible = await listMediaAssetsWithPreview(ownerB);
+  assert.deepEqual(visible.map(asset => [asset.id, asset.previewUrl]), [['preview-b','/api/media/preview-b']]);
 });
 
 test('Library-only media reference prevents asset and object deletion until detached', async () => {
@@ -81,12 +78,12 @@ test('Library-only media reference prevents asset and object deletion until deta
   await getDb().insert(libraryItems).values({ id: 'library-media-item', userId: ownerA, bodyText: '' });
   await getDb().insert(libraryItemMedia).values({ libraryItemId: 'library-media-item', mediaId: created.id, position: 0 });
   await assert.rejects(() => deleteMediaAsset(ownerA, created.id, fake.storage), /attached/i);
-  assert.equal((await listMediaAssetsWithPreview(ownerA, fake.storage)).length, 1);
+  assert.equal((await listMediaAssetsWithPreview(ownerA)).length, 1);
   assert.equal((await getDb().select().from(libraryItemMedia)).length, 1);
   assert.deepEqual(fake.deletes, []);
   await getDb().delete(libraryItems);
   await deleteMediaAsset(ownerA, created.id, fake.storage);
-  assert.deepEqual(await listMediaAssetsWithPreview(ownerA, fake.storage), []);
+  assert.deepEqual(await listMediaAssetsWithPreview(ownerA), []);
   assert.deepEqual(fake.deletes, fake.puts);
 });
 
@@ -127,7 +124,7 @@ test('media deletion waits for a concurrent Library attachment and preserves the
   assert.ok(blocked, 'Media deletion must reach the held PostgreSQL asset lock');
   assert.ok(result.error instanceof Error);
   assert.match(result.error.message, /attached/i);
-  assert.equal((await listMediaAssetsWithPreview(ownerA, fake.storage)).length, 1);
+  assert.equal((await listMediaAssetsWithPreview(ownerA)).length, 1);
   assert.equal((await db.select().from(libraryItemMedia)).length, 1);
   assert.deepEqual(fake.deletes, []);
 });
@@ -139,9 +136,9 @@ test('upload validates before storage, persists owner metadata and returns signe
   assert.equal(fake.puts.length,1);
   assert.doesNotMatch(fake.puts[0],/evil|\.\./);
   assert.equal(created.mimeType,'image/png');
-  const list=await listMediaAssetsWithPreview(ownerA,fake.storage);
+  const list=await listMediaAssetsWithPreview(ownerA);
   assert.equal(list.length,1);
-  assert.match(list[0].previewUrl,/^https:\/\/preview\.test\//);
+  assert.equal(list[0].previewUrl, '/api/media/' + encodeURIComponent(list[0].id));
 });
 
 test('cross-owner delete is rejected and attached media cannot be deleted', async()=>{
@@ -193,7 +190,7 @@ test('lost metadata COMMIT acknowledgement reads back saved media and never dele
   try {
     const asset = await createMediaAsset(ownerA, new File([png()], 'committed.png', { type: 'image/png' }), fake.storage);
     assert.equal(lost, true);
-    assert.equal((await listMediaAssetsWithPreview(ownerA, fake.storage))[0].id, asset.id);
+    assert.equal((await listMediaAssetsWithPreview(ownerA))[0].id, asset.id);
     assert.equal(fake.puts.length, 1); assert.deepEqual(fake.deletes, []);
   } finally {
     query.mock.restore(); connect.mock.restore(); release.mock.restore(); client.release();

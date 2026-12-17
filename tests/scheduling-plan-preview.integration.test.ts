@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {eq} from 'drizzle-orm';
 import {closeDb,getDb} from '../db/index.ts';
 import {posts,postTargets,publications,socialAccounts,mediaAssets} from '../db/schema.ts';
-import {owner,settings,now,fakeSigningStorage,seedSchedulingFixture,schedulingCounts,cleanupSchedulingFixture,attachSchedulingMedia,addSchedulingDraft,addSchedulingHistory} from './helpers/scheduling-plan-db.ts';
+import {owner,settings,now,seedSchedulingFixture,schedulingCounts,cleanupSchedulingFixture,attachSchedulingMedia,addSchedulingDraft,addSchedulingHistory} from './helpers/scheduling-plan-db.ts';
 const service=await import('../lib/server/scheduling-plan-preview.ts').catch(()=>null);
 const snapshots=await import('../lib/server/scheduling-plan-snapshot.ts').catch(()=>null);
 const input={postIds:['b','a'],settings};
-const options={now:()=>now,storage:fakeSigningStorage};
+const options={now:()=>now};
 beforeEach(seedSchedulingFixture);
 after(async()=>{await cleanupSchedulingFixture();await closeDb();});
 test('preview preserves selection, full owned content/media and database state',async()=>{
@@ -17,6 +17,7 @@ test('preview preserves selection, full owned content/media and database state',
   assert.equal(result.complete,true); assert.deepEqual(result.rows.map(r=>r.post.id),['b','a']);
   assert.deepEqual(result.rows.map(r=>r.scheduledAt),['2030-01-01T07:00:00.000Z','2030-01-01T15:00:00.000Z']);
   assert.deepEqual(result.rows[1].post.mediaIds,['m2','m1']); assert.deepEqual(result.media.map(m=>m.id),['m2','m1']);
+  assert.deepEqual(result.media.map(m=>m.previewUrl),['/api/media/m2','/api/media/m1']);
   assert.equal(result.rows[0].post.targets[0].textOverride,'Override b MAX'); assert.equal(result.rows[0].accounts[0].providerAccountId,`destination-${owner}-MAX`);
   assert.deepEqual(await schedulingCounts(owner),before);assert.deepEqual(await getDb().select().from(posts),original);
 });
@@ -50,10 +51,9 @@ test('union occupancy and latest cancellation apply, and incomplete ranges retai
   await getDb().update(publications).set({status:'CANCELLED'}).where(eq(publications.id,'history-occupied'));
   result=await service.previewSchedulingPlan(owner,input,options);assert.equal(result.complete,true);
 });
-test('fingerprints bind content, accounts, target overrides and ordered media, not expiring URLs',async()=>{
+test('fingerprints bind content, accounts, target overrides and ordered media',async()=>{
   assert.ok(service);assert.ok(snapshots);await attachSchedulingMedia('a');
   const first=(await service.previewSchedulingPlan(owner,{...input,postIds:['a']},options)).rows[0].fingerprint;
-  const next=(await service.previewSchedulingPlan(owner,{...input,postIds:['a']},{...options,storage:{signedGetUrl:async()=> 'https://private.example.test/refreshed'}})).rows[0].fingerprint;assert.equal(first,next);
   await getDb().update(socialAccounts).set({providerAccountId:'changed'}).where(eq(socialAccounts.id,`${owner}-TELEGRAM`));
   assert.notEqual(first,(await service.previewSchedulingPlan(owner,{...input,postIds:['a']},options)).rows[0].fingerprint);
 });

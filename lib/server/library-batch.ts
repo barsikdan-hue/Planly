@@ -16,7 +16,7 @@ import {libraryBatchContentHash,libraryBatchRequestHash,libraryBatchSnapshotHash
 import {signLibraryBatchPreview,verifyLibraryBatchPreview} from './library-batch-proof.ts';
 import {socialConnectionConfig} from './social-connections/config.ts';
 import {socialAccountDto} from './social-connections/metadata.ts';
-import {getObjectStorage,type ObjectStorage} from './storage.ts';
+import { privateMediaPreviewUrl } from './media.ts';
 import {schedulingMediaDto} from './scheduling-plan-snapshot.ts';
 import {insertPostRelations} from './post-relations-insert.ts';
 import {reconcilePostPublicationsInTx,type PublicationQueueChange} from './publications.ts';
@@ -29,7 +29,7 @@ export class LibraryBatchError extends Error {
  constructor(code:keyof typeof statuses,result?:{operationId:string;postIds:string[]}){super(code);this.name='LibraryBatchError';this.code=code;this.status=statuses[code];this.result=result;}
 }
 function fail(code:keyof typeof statuses):never{throw new LibraryBatchError(code);}
-export type LibraryBatchOptions={now?:()=>Date;storage?:Pick<ObjectStorage,'signedGetUrl'>;mirrorQueue?:(changes:PublicationQueueChange[])=>Promise<void>};
+export type LibraryBatchOptions={now?:()=>Date;mirrorQueue?:(changes:PublicationQueueChange[])=>Promise<void>};
 const instant=(options:LibraryBatchOptions)=>options.now?.()??new Date();
 type Actor={user:typeof users.$inferSelect;session:typeof sessions.$inferSelect};
 async function lockActor(tx:Transaction,rawToken:string,options:LibraryBatchOptions):Promise<Actor>{
@@ -97,7 +97,7 @@ export async function previewLibraryBatch(rawToken:string,raw:unknown,options:Li
  const rows:LibraryBatchPreview['rows']=state.rows.map(row=>({item:{id:row.source.id,title:row.source.title,text:row.source.bodyText,status:row.source.status,sourcePostId:row.linkedPostId,createdAt:row.source.createdAt.toISOString(),updatedAt:row.source.updatedAt.toISOString(),mediaIds:row.attached.map(a=>a.asset.id)},accounts:state.accounts.map(socialAccountDto),scheduledAt:null,issue:issue(state,row)}));
  if(rows.every(r=>!r.issue)){const providers=state.accounts.map(a=>fromDbProvider(a.provider));const allocated=allocateDraftSlots(input.sourceIds,{...input.settings,providers},await occupiedSlotMinutes(tx,actor.user.id,{providers}),instant(options));rows.forEach((row,i)=>{row.scheduledAt=allocated[i].scheduledAt;if(!row.scheduledAt)row.issue='NO_SLOT';});}
  const media:LibraryBatchPreview['media']=[];
- if(state.media.length){const storage=options.storage??getObjectStorage();for(const asset of state.media)media.push({...schedulingMediaDto(asset),previewUrl:await storage.signedGetUrl(asset.storageKey,300)});}
+ if(state.media.length){for(const asset of state.media)media.push({...schedulingMediaDto(asset),previewUrl:privateMediaPreviewUrl(asset.id)});}
  validateActor(actor,options);
  if(rows.some(r=>r.issue||!r.scheduledAt))return {complete:false,descriptor:null,rows,media};
  const intent=canonicalLibraryBatchIntent({contractVersion:1,kind:'LIBRARY_BATCH_FUTURE',settings:input.settings,rows:state.rows.map((row,i)=>({sourceId:row.source.id,sourceRevision:row.source.updatedAt.toISOString(),contentHash:content(row),targets:state.accounts.map(a=>({accountId:a.id,provider:a.provider,destinationId:a.providerAccountId!,scheduledAt:rows[i].scheduledAt!}))}))});
