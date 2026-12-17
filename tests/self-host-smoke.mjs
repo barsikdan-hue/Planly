@@ -135,7 +135,7 @@ assert.ok(snapshot.posts.some(post => post.id === future.id), 'schedule must sur
 const restoredMedia = snapshot.media.find(item => item.id === media.id);
 assert.ok(restoredMedia, 'media metadata must survive');
 assert.deepEqual(workerMediaBytes(media.id), png, 'worker private media access must survive stack recreation');
-assert.deepEqual(Buffer.from(await (await fetch(restoredMedia.previewUrl)).arrayBuffer()), png, 'media bytes must survive');
+assert.deepEqual(Buffer.from(await (await api(restoredMedia.previewUrl)).arrayBuffer()), png, 'media bytes must survive');
 const recovered = publication(future.id);
 assert.equal(recovered.id, before.id);
 assert.equal(recovered.attemptCount, 0, 'restart must not publish future jobs early');

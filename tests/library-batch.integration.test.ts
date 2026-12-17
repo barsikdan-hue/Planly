@@ -116,7 +116,7 @@ test('occupied accepted minute rejects entire batch without allocator fallback',
  await assert.rejects(service().commitLibraryBatch(token(),req,options),code('BATCH_SLOT_CONFLICT'));assert.equal((await counts()).posts,1);assert.equal((await counts()).receipts,0);
 });
 test('foreign attached media fails before signing; incomplete content/slots never issue proof',async()=>{
- await getDb().update(mediaAssets).set({userId:other}).where(eq(mediaAssets.id,'batch-media'));let signed=0;await assert.rejects(service().previewLibraryBatch(token(),input,{...options,storage:{signedGetUrl:async()=>{signed++;return 'x';}}}),code('BATCH_UNAVAILABLE'));assert.equal(signed,0);
+ await getDb().update(mediaAssets).set({userId:other}).where(eq(mediaAssets.id,'batch-media'));await assert.rejects(service().previewLibraryBatch(token(),input,options),code('BATCH_UNAVAILABLE'));
  await getDb().update(mediaAssets).set({userId:owner}).where(eq(mediaAssets.id,'batch-media'));
  const limited=await service().previewLibraryBatch(token(),{...input,settings:{...input.settings,times:['10:00']}},options);assert.equal(limited.complete,false);assert.equal(limited.descriptor,null);
  await getDb().update(libraryItems).set({bodyText:'x'.repeat(5000)}).where(eq(libraryItems.id,'source-b'));const invalid=await service().previewLibraryBatch(token(),input,options);assert.equal(invalid.complete,false);assert.equal(invalid.rows[1].issue,'CONTENT_INVALID');

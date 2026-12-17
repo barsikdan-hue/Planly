@@ -87,7 +87,7 @@ export async function runSharedFeedHttpSmoke(){
   }finally{await rm(releaseDir,{recursive:true,force:true});}
   const own=await post(a,receipt.postId);assert.equal(own.baseText,text);assert.equal(own.mediaIds.length,1);assert.notEqual(own.mediaIds[0],uploaded.id);
   const bootstrap=await read(await api('/api/bootstrap',a),200);assert.ok(bootstrap.posts.some(post=>post.id===receipt.postId));
-  const privateAsset=bootstrap.media.find(asset=>asset.id===own.mediaIds[0]);assert.ok(privateAsset);assert.deepEqual(Buffer.from(await (await fetch(privateAsset.previewUrl)).arrayBuffer()),f.media[1].bytes);
+  const privateAsset=bootstrap.media.find(asset=>asset.id===own.mediaIds[0]);assert.ok(privateAsset);assert.deepEqual(Buffer.from(await (await api(privateAsset.previewUrl,a)).arrayBuffer()),f.media[1].bytes);
   for(const cookie of [b,admin]){const other=await read(await api('/api/media',cookie),200);assert.ok(!JSON.stringify(other).includes(privateAsset.id));await read(await api('/api/media/'+privateAsset.id,cookie,'DELETE'),404);}
   // Removing/changing the shared original cannot rewrite approved private content.
   await read(await api('/api/admin/shared-library/'+source.id,admin,'POST',{shared:false}),200);

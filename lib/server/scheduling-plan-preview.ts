@@ -5,9 +5,9 @@ import { allocateDraftSlots } from '../scheduling-plan.ts';
 import { occupiedSlotMinutes } from './planner-slots.ts';
 import { readSchedulingSnapshots, schedulingEligibility, fingerprintSchedulingSnapshot, schedulingPostDto, schedulingMediaDto } from './scheduling-plan-snapshot.ts';
 import {readSocialAccountDtos} from './social-connections/metadata.ts';
-import { getObjectStorage, type ObjectStorage } from './storage.ts';
+import { privateMediaPreviewUrl } from './media.ts';
 
-export async function previewSchedulingPlan(userId:string,raw:SchedulingPlanPreviewInput,options:{now?:()=>Date;storage?:Pick<ObjectStorage,'signedGetUrl'>}={}):Promise<SchedulingPlanPreview> {
+export async function previewSchedulingPlan(userId:string,raw:SchedulingPlanPreviewInput,options:{now?:()=>Date}={}):Promise<SchedulingPlanPreview> {
   const input=schedulingPlanPreviewInputSchema.parse(raw);
   return getDb().transaction(async tx=>{
     const snapshots=await readSchedulingSnapshots(tx,userId,input.postIds);
@@ -20,7 +20,7 @@ export async function previewSchedulingPlan(userId:string,raw:SchedulingPlanPrev
     }
     const selected=new Map(snapshots.flatMap(snapshot=>snapshot.media.map(row=>[row.asset.id,row.asset] as const)));
     const media:SchedulingPlanPreview['media']=[];
-    if(selected.size){const storage=options.storage??getObjectStorage();for(const asset of selected.values())media.push({...schedulingMediaDto(asset),previewUrl:await storage.signedGetUrl(asset.storageKey,300)});}
+    if(selected.size){for(const asset of selected.values())media.push({...schedulingMediaDto(asset),previewUrl:privateMediaPreviewUrl(asset.id)});}
     return {complete:rows.every(row=>!row.issue&&row.scheduledAt!==null),rows,media};
   });
 }

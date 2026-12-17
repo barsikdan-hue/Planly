@@ -2,9 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, eq } from 'drizzle-orm';
 import { getDb } from '../../db/index.ts';
 import { libraryItemMedia, mediaAssets, mediaUploadIntents, postMedia, users } from '../../db/schema.ts';
+import { EXTENSIONS } from '../contracts/media-upload.ts';
 import type { MediaAssetDto } from '../contracts/planner.ts';
 import { validateMediaUpload, type ValidatedMedia } from './media-validation.ts';
-import { getObjectStorage, type ObjectStorage } from './storage.ts';
+import { getObjectStorage, readMediaObjectBytes, type ObjectStorage } from './storage.ts';
 
 import { requireManualWrite } from './auth/manual-access.ts';
 import { requireBillingWrite } from './billing/access.ts';
@@ -31,19 +32,47 @@ export async function listMediaAssets(userId: string): Promise<MediaAssetDto[]> 
   return rows.map(toDto);
 }
 
-export async function listMediaAssetsWithPreview(
-  userId: string,
-  storage?: ObjectStorage,
-): Promise<MediaWithPreview[]> {
-  const rows = await getDb().select().from(mediaAssets)
-    .where(eq(mediaAssets.userId, userId))
-    .orderBy(asc(mediaAssets.createdAt));
-  if (!rows.length) return [];
-  const objectStorage = storage ?? getObjectStorage();
-  return Promise.all(rows.map(async row => ({
-    ...toDto(row),
-    previewUrl: await objectStorage.signedGetUrl(row.storageKey, 300),
-  })));
+export function privateMediaPreviewUrl(id: string): string {
+  return `/api/media/${encodeURIComponent(id)}`;
+}
+
+export async function listMediaAssetsWithPreview(userId: string): Promise<MediaWithPreview[]> {
+  return (await listMediaAssets(userId)).map(asset => ({
+    ...asset,
+    previewUrl: privateMediaPreviewUrl(asset.id),
+  }));
+}
+
+export async function privateMediaResponse(userId: string, id: string, request: Request): Promise<Response | null> {
+  const [asset] = await getDb().select({
+    key: mediaAssets.storageKey,
+    mimeType: mediaAssets.mimeType,
+    size: mediaAssets.byteSize,
+  }).from(mediaAssets).where(and(eq(mediaAssets.userId, userId), eq(mediaAssets.id, id))).limit(1);
+  if (!asset || !Object.hasOwn(EXTENSIONS, asset.mimeType)) return null;
+
+  const headers = new Headers({
+    'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff',
+    'accept-ranges': 'bytes',
+  });
+  const requested = request.headers.get('range');
+  let range: { start: number; end: number } | undefined;
+  if (requested !== null) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(requested);
+    const start = match?.[1] ? Number(match[1]) : Math.max(0, asset.size - Number(match?.[2]));
+    const end = match?.[1] && match[2] ? Math.min(Number(match[2]), asset.size - 1) : asset.size - 1;
+    if (!match || (!match[1] && !match[2]) || !Number.isSafeInteger(start) || start >= asset.size || start > end) {
+      headers.set('content-range', `bytes */${asset.size}`);
+      return new Response(null, { status: 416, headers });
+    }
+    range = { start, end };
+    headers.set('content-range', `bytes ${start}-${end}/${asset.size}`);
+  }
+  const bytes = await readMediaObjectBytes(asset.key, asset.size, request.signal, range);
+  headers.set('content-type', asset.mimeType);
+  headers.set('content-length', String(bytes.byteLength));
+  return new Response(bytes, { status: range ? 206 : 200, headers });
 }
 
 function ownerPrefix(userId: string): string {

@@ -16,7 +16,21 @@ export async function runLibraryBatchHttpSmoke(){
   const unavailable=await read(await call('/preview',a,'POST',{...input,sourceIds:[f.negativeSource]}),200);assert.equal(unavailable.complete,false);assert.equal(unavailable.descriptor,null);assert.ok(unavailable.rows.some(r=>r.issue==='CONTENT_INVALID'));
   const preview=await read(await call('/preview',a,'POST',input),200);assert.equal(preview.complete,true);assert.equal((await db.select().from(posts).where(eq(posts.userId,ids[1]))).length,0);
   const withMedia=preview.rows.find(r=>r.item.mediaIds.length);assert.deepEqual(withMedia.item.mediaIds.map(id=>preview.media.find(m=>m.id===id).mimeType),['image/png','video/mp4']);
-  for(const media of preview.media){const bytes=Buffer.from(await (await fetch(media.previewUrl)).arrayBuffer());assert.ok(bytes.length>0);if(media.mimeType==='video/mp4')assert.deepEqual(bytes,f.mp4);const unsigned=new URL(media.previewUrl);unsigned.search='';assert.equal((await fetch(unsigned)).status,403);for(const cookie of [b,admin]){const listed=await read(await api('/api/media',cookie),200);assert.ok(!JSON.stringify(listed).includes(media.id));assert.equal((await api(`/api/media/${media.id}`,cookie,'DELETE')).status,404);}}
+  for (const media of preview.media) {
+    assert.equal(media.previewUrl, '/api/media/' + encodeURIComponent(media.id));
+    const own = await api(media.previewUrl, a);
+    assert.equal(own.status, 200);
+    const bytes = Buffer.from(await own.arrayBuffer());
+    assert.ok(bytes.length > 0);
+    if (media.mimeType === 'video/mp4') assert.deepEqual(bytes, f.mp4);
+    assert.equal((await api(media.previewUrl)).status, 401);
+    for (const cookie of [b, admin]) {
+      assert.equal((await api(media.previewUrl, cookie)).status, 404);
+      const listed = await read(await api('/api/media', cookie), 200);
+      assert.ok(!JSON.stringify(listed).includes(media.id));
+      assert.equal((await api(media.previewUrl, cookie, 'DELETE')).status, 404);
+    }
+  }
   await db.insert(libraryItemMedia).values({libraryItemId:f.privateIds[1],mediaId:preview.media[0].id,position:0});
   const foreignRelation=await read(await call('/preview',b,'POST',{...input,sourceIds:[f.privateIds[1]],accountIds:f.accounts[2]}),404);assert.ok(!JSON.stringify(foreignRelation).includes('X-Amz'));await db.delete(libraryItemMedia).where(eq(libraryItemMedia.libraryItemId,f.privateIds[1]));
   const commit={operationId:randomUUID(),intent:preview.descriptor.intent,snapshotFingerprint:preview.descriptor.snapshotFingerprint,previewProof:preview.descriptor.previewProof};

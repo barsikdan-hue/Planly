@@ -129,20 +129,29 @@ export function getObjectStorage(): ObjectStorage {
 
 
 // Worker reads the internal endpoint; browser/public preview URLs are never followed.
-export async function readMediaObjectBytes(key: string, expectedSize: number, signal?: AbortSignal): Promise<Uint8Array> {
+export async function readMediaObjectBytes(key: string, expectedSize: number, signal?: AbortSignal, range?: { start: number; end: number }): Promise<Uint8Array<ArrayBuffer>> {
   if (!Number.isSafeInteger(expectedSize) || expectedSize < 1 || expectedSize > 20 * 1024 * 1024) throw new Error('Invalid stored media size');
   const config = getStorageEnv();
   const url = presignedGet({...config, S3_PUBLIC_ENDPOINT: undefined}, key, 60);
   const timeout = AbortSignal.timeout(30_000);
   const transportSignal = signal ? AbortSignal.any([signal,timeout]) : timeout;
-  const response = await fetch(url, {redirect:'error', signal:transportSignal});
-  if (!response.ok || !response.body) throw new Error('Private media is unavailable');
+  const response = await fetch(url, {
+    redirect: 'error',
+    signal: transportSignal,
+    headers: range ? { range: `bytes=${range.start}-${range.end}` } : undefined,
+  });
+  const expectedRange = range ? `bytes ${range.start}-${range.end}/${expectedSize}` : null;
+  if (!response.body || response.status !== (range ? 206 : 200) ||
+      (range && response.headers.get('content-range') !== expectedRange)) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('Private media is unavailable');
+  }
   const reader = response.body.getReader();
   // Node22 may collect fetch's abort follower after headers. Cancel the actual
   // body reader too, so a pending read drains even in that lifecycle.
   const cancelRead=()=>{void reader.cancel(transportSignal.reason).catch(()=>{});};
   transportSignal.addEventListener('abort',cancelRead,{once:true});
-  const result = new Uint8Array(expectedSize);
+  const result = new Uint8Array(range ? range.end - range.start + 1 : expectedSize);
   let offset = 0;
   try {
     transportSignal.throwIfAborted();
@@ -152,10 +161,10 @@ export async function readMediaObjectBytes(key: string, expectedSize: number, si
       // keeping only the external parent cannot protect Node22's weak sources.
       timeout.throwIfAborted();transportSignal.throwIfAborted();
       if (done) break;
-      if (offset + value.length > expectedSize) throw new Error('Stored media size mismatch');
+      if (offset + value.length > result.length) throw new Error('Stored media size mismatch');
       result.set(value,offset); offset += value.length;
     }
-    if (offset !== expectedSize) throw new Error('Stored media size mismatch');
+    if (offset !== result.length) throw new Error('Stored media size mismatch');
     return result;
   } finally {transportSignal.removeEventListener('abort',cancelRead);await reader.cancel().catch(()=>{}); reader.releaseLock();}
 }

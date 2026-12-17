@@ -7,11 +7,11 @@ import {closeDb,getDb} from '../db/index.ts';
 import {posts,postTargets,postMedia,mediaAssets,socialAccounts,publications,users} from '../db/schema.ts';
 import {previewSchedulingPlan} from '../lib/server/scheduling-plan-preview.ts';
 import type {SchedulingPlanCommitInput} from '../lib/contracts/scheduling-plan.ts';
-import {owner,other,settings,now,noMirror,fakeSigningStorage,seedSchedulingFixture,schedulingCounts,cleanupSchedulingFixture,attachSchedulingMedia,addSchedulingDraft} from './helpers/scheduling-plan-db.ts';
+import {owner,other,settings,now,noMirror,seedSchedulingFixture,schedulingCounts,cleanupSchedulingFixture,attachSchedulingMedia,addSchedulingDraft} from './helpers/scheduling-plan-db.ts';
 const service=await import('../lib/server/scheduling-plan-commit.ts').catch(()=>null);
 beforeEach(seedSchedulingFixture);
 after(async()=>{await cleanupSchedulingFixture();await closeDb();});
-async function intent(postIds=['a','b'],who=owner):Promise<SchedulingPlanCommitInput>{const preview=await previewSchedulingPlan(who,{postIds,settings},{now:()=>now,storage:fakeSigningStorage});assert.equal(preview.complete,true);return {operationId:randomUUID(),settings,rows:preview.rows.map(row=>({postId:row.post.id,fingerprint:row.fingerprint!,scheduledAt:row.scheduledAt!,reviewed:true}))};}
+async function intent(postIds=['a','b'],who=owner):Promise<SchedulingPlanCommitInput>{const preview=await previewSchedulingPlan(who,{postIds,settings},{now:()=>now});assert.equal(preview.complete,true);return {operationId:randomUUID(),settings,rows:preview.rows.map(row=>({postId:row.post.id,fingerprint:row.fingerprint!,scheduledAt:row.scheduledAt!,reviewed:true}))};}
 async function receipts(who=owner){return (await getDb().execute(sql`SELECT * FROM scheduling_plan_operations WHERE user_id=${who}`)).rows;}
 test('one transaction preserves content/media/target identity and schedules all active destinations',async()=>{
   assert.ok(service);await attachSchedulingMedia('a');
