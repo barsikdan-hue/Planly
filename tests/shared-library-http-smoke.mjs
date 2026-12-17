@@ -46,7 +46,24 @@ async function privateStorage() {
       if (access !== config.S3_ACCESS_KEY_ID || region !== config.S3_REGION || service !== 's3' || ending !== 'aws4_request' || expected !== signature || (!presigned && hash(bytes) !== payloadHash)) { response.writeHead(403).end(); return; }
       if (request.method === 'PUT') { objects.set(url.pathname, { bytes, type: request.headers['content-type'] }); response.writeHead(200).end(); }
       else if (request.method === 'DELETE') { objects.delete(url.pathname); response.writeHead(204).end(); }
-      else if (request.method === 'GET' && objects.has(url.pathname)) { const object = objects.get(url.pathname); response.writeHead(200, { 'content-type': object.type, 'content-length': object.bytes.length }).end(object.bytes); }
+      else if (request.method === 'GET' && objects.has(url.pathname)) {
+        const object = objects.get(url.pathname);
+        const headers = { 'content-type': object.type, 'accept-ranges': 'bytes' };
+        if (request.headers.range) {
+          const match = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range);
+          const start = Number(match?.[1]);
+          const end = match?.[2] ? Math.min(Number(match[2]), object.bytes.length - 1) : object.bytes.length - 1;
+          if (!match || start >= object.bytes.length || start > end) {
+            response.writeHead(416, { 'content-range': `bytes */${object.bytes.length}` }).end();
+            return;
+          }
+          const body = object.bytes.subarray(start, end + 1);
+          response.writeHead(206, { ...headers, 'content-length': body.length,
+            'content-range': `bytes ${start}-${end}/${object.bytes.length}` }).end(body);
+          return;
+        }
+        response.writeHead(200, { ...headers, 'content-length': object.bytes.length }).end(object.bytes);
+      }
       else response.writeHead(404).end();
     } catch { response.writeHead(500).end(); }
   });
