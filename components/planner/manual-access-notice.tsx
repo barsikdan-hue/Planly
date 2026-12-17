@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 export function ManualAccessNotice() {
-  const [access, setAccess] = useState<{ expiresAt: string | null; canPublish: boolean } | null>(null);
+  const [access, setAccess] = useState<{ expiresAt: string | null; canPublish: boolean; subscriptionRequired?: boolean } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -44,6 +44,9 @@ export function ManualAccessNotice() {
       document.removeEventListener('visibilitychange', onReturn);
     };
   }, []);
+  if (access?.subscriptionRequired) {
+    return <p role="status">Доступен только просмотр. Для публикации нужна активная подписка. <a className="underline" href="/billing">Проверить подписку</a></p>;
+  }
   if (!access?.expiresAt) return null;
   return <p role="status">{access.canPublish ? 'Доступ до' : 'Срок доступа истёк'} {new Date(access.expiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК.{!access.canPublish && ' Материалы сохранены. Новые действия и отправки приостановлены; для продления обратитесь к администратору. Отмена публикаций доступна.'}</p>;
 }
