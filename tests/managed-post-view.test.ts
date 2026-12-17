@@ -9,7 +9,10 @@ const post = { id: 'post', title: 'Scheduled', baseText: 'Allowed scheduled text
 test('managed schedule projection is explicit and excludes private media/account fields', () => {
   assert.ok(view?.managedPostView, 'managed schedule projection must exist');
   const result = view.managedPostView(post);
-  assert.equal(result?.id, post.id);
+  assert.deepEqual(result, {
+    id: post.id, status: 'READY', editBlockedReason: null,
+    targets: [{ provider: 'max', scheduledAt: post.targets[0].scheduledAt, publication: null }],
+  });
   assert.equal(result?.targets[0].scheduledAt, post.targets[0].scheduledAt);
   assert.equal(JSON.stringify(result).includes('private-'), false);
 });
@@ -21,6 +24,11 @@ test('unscheduled ready content stays private and published archived history rem
   assert.ok(view?.managedPostView);
   assert.equal(view.managedPostView({ ...post, targets: [{ ...post.targets[0], scheduledAt: null }] }), null);
   const published = { ...post, status: 'ARCHIVED', editBlockedReason: 'Published', targets: [{ ...post.targets[0], publication: { status: 'PUBLISHED', remoteId: 'remote', remoteUrl: 'https://example.test/published', error: 'private-diagnostic' } }] } as PostDto;
+  const mixed = { ...post, targets: [...post.targets, { ...published.targets[0], provider: 'vk' }] } as PostDto;
+  const schedule = view.managedPostView(mixed);
+  assert.equal(schedule.targets.length, 2);
+  assert.equal(Object.hasOwn(schedule, 'baseText'), false);
+  assert.equal(Object.hasOwn(schedule, 'title'), false);
   assert.equal(view.managedPostView(published)?.targets[0].publication?.status, 'PUBLISHED');
   assert.equal(JSON.stringify(view.managedPostView(published)).includes('private-'), false);
 });

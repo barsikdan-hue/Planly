@@ -58,6 +58,8 @@ test('ADMIN can list an agent schedule without credentials or private media', as
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.posts.length, 1);
+  assert.equal(Object.hasOwn(body.posts[0], 'baseText'), false);
+  assert.equal(Object.hasOwn(body.posts[0], 'title'), false);
   assert.equal(body.posts[0].id, postId);
   assert.equal(body.posts[0].targets[0].scheduledAt, '2030-01-02T07:00:00.000Z');
   assert.ok(!JSON.stringify(body).includes('providerAccountId'));
@@ -70,6 +72,10 @@ test('ADMIN reschedules only the selected agent target and rejects published pos
   const { PATCH } = await import('../app/api/admin/users/[id]/posts/route.ts');
   const response = await PATCH(request(`/api/admin/users/${ids.agent}/posts`, adminToken, 'PATCH', { postId, provider: 'max', scheduledAt: '2030-01-03T07:00:00.000Z' }), { params: Promise.resolve({ id: ids.agent }) });
   assert.equal(response.status, 200);
+  const updated = await response.json();
+  assert.equal(Object.hasOwn(updated, 'baseText'), false);
+  assert.equal(Object.hasOwn(updated, 'title'), false);
+  assert.equal((await db.select().from(posts).where(eq(posts.id, postId)))[0].baseText, 'Agent post');
   assert.equal((await db.select().from(postTargets).where(eq(postTargets.id, targetId)))[0].scheduledAt?.toISOString(), '2030-01-03T07:00:00.000Z');
   await db.update(posts).set({ status: 'READY' }).where(eq(posts.id, postId));
   await db.insert(publications).values({ id: 'admin-posts-publication', userId: ids.agent, postId, postTargetId: targetId, provider: 'MAX', status: 'PUBLISHED', publishedAt: new Date(), providerRemoteId: 'remote', idempotencyKey: 'admin-posts-idempotency' });

@@ -16,7 +16,7 @@ function find(node, predicate) {
   }
   return null;
 }
-const post = { id: 'scheduled', title: 'Scheduled', baseText: 'Body', status: 'READY', targets: [{ provider: 'max', scheduledAt: '2030-01-02T07:00:00.000Z', publication: { status: 'SCHEDULED' } }] };
+const post = { id: 'scheduled', status: 'READY', targets: [{ provider: 'max', scheduledAt: '2030-01-02T07:00:00.000Z', publication: { status: 'SCHEDULED' } }] };
 async function setup(writes) {
   process.env.TZ = 'UTC';
   globalThis.fetch = async (_url, init) => {
@@ -28,6 +28,7 @@ async function setup(writes) {
 }
 test('admin schedule displays Moscow time independently of browser timezone', async () => {
   await setup([]);
+  assert.equal(find(app.tree, n => n.type === 'strong').props.children, 'По расписанию');
   const input = find(app.tree, n => n.type === 'input' && n.props.type === 'datetime-local');
   assert.equal(input.props.defaultValue ?? input.props.value, '2030-01-02T10:00');
 });
