@@ -564,7 +564,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false }: {
             if(!active())return;
             if(action==='begin' && account.provider==='telegram' && error instanceof PlanlyApiError){
                 if(error.status===422){
-                    toast.error('Введи @имя группы или канала либо отрицательный ID чата. Ссылки t.me не подходят.');
+                    toast.error('Введи @имя группы или канала, ссылку t.me/имя или отрицательный ID чата.');
                     return;
                 }
                 const body=error.body;

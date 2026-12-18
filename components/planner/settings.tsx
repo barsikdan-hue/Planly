@@ -7,6 +7,15 @@ import { Card, SocialIcon, Action } from './common';
 import { networkNames, type Network } from '@/lib/planner';
 import { isSocialAccountConnected, type SocialAccountDto } from '@/lib/contracts/planner';
 import { toast } from 'sonner';
+// Convert only a complete public address. Never pass an invite or post URL to the API.
+function telegramAddress(value: string) {
+    const input = value.trim();
+    if (/^-[1-9]\d{0,15}$/.test(input)) return input;
+    const handle = /^@?([a-z][a-z0-9_]{4,31})$/i.exec(input)
+        ?? /^(?:https?:\/\/)?t\.me\/([a-z][a-z0-9_]{4,31})\/?$/i.exec(input);
+    return handle ? '@' + handle[1] : '';
+}
+
 export function SocialAccounts({ accounts, toggle, connect, disconnect, release, accountBusy = {}, embedded = false, showAdmin = false }: {
     embedded?: boolean;
     showAdmin?: boolean;
@@ -38,6 +47,9 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
             const isConnected = account.connectionStatus === 'CONNECTED';
             const busy = connection ? !!accountBusy[account.id] : !!connecting[account.id];
             const value = destination[account.id] ?? (n === 'vk' ? account.providerAccountId?.replace(/^-/, '') ?? '' : '');
+            const telegram = n === 'telegram';
+            const address = telegram ? telegramAddress(value) : value.trim();
+            const invalid = telegram && !!value.trim() && !address;
             if (n === 'vk' && account.vkConnectionUnavailable) return <Card key={account.id} className="account-card">
                 <SocialIcon network={n}/><AccountHeading>VK</AccountHeading>
                 <p className="mini-note">Подключение VK пока недоступно для твоего аккаунта.</p>
@@ -60,9 +72,11 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
                     <p>{connection.accountHint} — {connection.state==='enabled' || connection.state==='verified-disabled' ? 'код подключения' : 'сверь этот код в Mini App'}.</p>
                 }{connection.state==='pending' && <p>Продолжи подтверждение в исходном браузере Lentaro. Запуск Mini App ещё не даёт права публикации.</p>}{connection.state==='stale' && <p>Права или состояние изменились. Подтверди подключение заново.</p>}{connection.checkedAt && <p>Проверено: {new Date(connection.checkedAt).toLocaleString('ru-RU')}. Права повторно проверяются при включении и отправке.</p>}</div>}
                 {(!connection || connection.actions.includes('begin') || !connection.ready) && <div><label className="field-label" htmlFor={`destination-${account.id}`}>{n === 'vk' ? 'Числовой ID сообщества VK' : `Канал или группа ${networkNames[n]}`}</label>
-                    {n==='telegram' && connection?.actions.includes('begin') && <p>Сначала добавь бота Lentaro в группу или канал и назначь его администратором. В канале разреши ему публиковать сообщения. Затем укажи @имя или отрицательный ID чата без ссылки.</p>}
-                    <input id={`destination-${account.id}`} className="form-input" placeholder={n === 'vk' ? 'Например, 123456' : n === 'telegram' ? '@your_chat или отрицательный ID' : 'Числовой chat_id MAX'} value={value} onChange={event => setDestination(values => ({ ...values, [account.id]: event.target.value }))} disabled={busy || !!connection && !connection.actions.includes('begin')}/>
-                    <Action secondary disabled={busy || !value.trim() || !!connection && !connection.actions.includes('begin')} onClick={() => { if(connection)void connect(account.id,value.trim());else void run(account.id, () => connect(account.id, value.trim())); }}>{busy ? 'Подождите…' : connection ? 'Подтвердить через Mini App' : n === 'vk' ? (isConnected ? 'Переподключить через VK ID' : 'Подключить через VK ID') : 'Проверить и подключить'}</Action>
+                    {telegram && <p>Сначала добавь бота Lentaro в группу или канал и назначь его администратором. В канале разреши ему публиковать сообщения. Введи имя с @ или без него, ссылку t.me/имя или отрицательный ID закрытого чата.</p>}
+                    <input id={`destination-${account.id}`} aria-invalid={invalid || undefined} aria-describedby={invalid ? `hint-${account.id}` : undefined} className="form-input" placeholder={n === 'vk' ? 'Например, 123456' : n === 'telegram' ? '@your_chat или t.me/your_chat' : 'Числовой chat_id MAX'} value={value} onChange={event => setDestination(values => ({ ...values, [account.id]: event.target.value }))} disabled={busy || !!connection && !connection.actions.includes('begin')}/>
+                    {invalid && <p role="alert" id={`hint-${account.id}`}>Укажи адрес группы, например @your_chat или t.me/your_chat. Для закрытого чата нужен отрицательный ID. Приглашения и ссылки на посты не подходят.</p>}
+                    {telegram && address && address !== value.trim() && <p>Проверим в Telegram <strong>{address}</strong></p>}
+                    <Action secondary disabled={busy || !address || !!connection && !connection.actions.includes('begin')} onClick={() => { if(connection)void connect(account.id,address);else void run(account.id, () => connect(account.id, address)); }}>{busy ? 'Подождите…' : connection ? 'Подтвердить через Mini App' : n === 'vk' ? (isConnected ? 'Переподключить через VK ID' : 'Подключить через VK ID') : 'Проверить и подключить'}</Action>
                     {n === 'vk' && account.connectionStatus !== 'DISCONNECTED' && disconnect && <Action secondary disabled={busy} onClick={() => { void run(account.id, () => disconnect(account.id)); }}>Отключить VK</Action>}
                     {n === 'vk' && <p className="mini-note">Нужны разрешения на публикацию и фото. Видео VK пока не поддерживается.</p>}
                 </div>}

@@ -100,6 +100,54 @@ for(const width of [1366,390,320])test(`Settings verified lifecycle and release 
  await expect(telegram).toContainText('Не подтверждено');await health(page);await f.check(testInfo);
 });
 
+test('Telegram owner card also keeps invitations local and normalizes links',async({context,page},testInfo)=>{
+ const f=await fixture(context,page);
+ const owner=account('telegram','unverified');
+ Reflect.deleteProperty(owner,'connection');
+ f.snapshot.socialAccounts[0]=owner;
+ const writes:unknown[]=[];
+ await page.route('**/api/social-accounts/fixture-telegram',async route=>{
+  expect(route.request().method()).toBe('PATCH');
+  writes.push(route.request().postDataJSON());
+  await route.fulfill({json:owner});
+ });
+ await page.goto('/#connections');
+ const field=page.locator('#destination-fixture-telegram');
+ const button=page.getByRole('button',{name:'Проверить и подключить',exact:true});
+ await field.fill('https://t.me/+private');
+ await expect(button).toBeDisabled();
+ await field.fill('https://t.me/demo_group');
+ await button.click();
+ await expect.poll(()=>writes).toEqual([{destinationId:'@demo_group'}]);
+ await f.check(testInfo);
+});
+
+test('Telegram address forms normalize locally and never forward invite links',async({context,page},testInfo)=>{
+ const f=await fixture(context,page);
+ f.snapshot.socialAccounts[0]=account('telegram','unverified');
+ f.flags.startFailure={status:403,code:'CONTROL_FAILED'};
+ await page.goto('/#connections');
+ const card=page.locator('.account-card').filter({has:page.getByRole('heading',{name:'Telegram',exact:true})});
+ const submit=async(input:string)=>{
+  await card.getByRole('textbox').fill(input);
+  await card.getByRole('button',{name:'Подтвердить через Mini App'}).click();
+ };
+ for(const input of ['demo_group','@demo_group','https://t.me/demo_group','t.me/demo_group/','http://t.me/demo_group','-55555']){
+  const count=f.writes.length;
+  await submit(input);
+  await expect.poll(()=>f.writes.length).toBe(count+1);
+  expect(f.writes[count].body).toEqual({destinationId:input.startsWith('-')?input:'@demo_group'});
+ }
+ for(const bad of ['https://t.me/+private','https://t.me/joinchat/invite','t.me/demo_group/7','t.me.com/demo_group','https://t.me/demo_group?start=foo','https://t.me@other.invalid/demo_group','123456']){
+  await card.getByRole('textbox').fill(bad);
+  await expect(card.getByRole('button',{name:'Подтвердить через Mini App'})).toBeDisabled();
+  await expect(card.getByRole('alert')).toContainText('Приглашения и ссылки на посты не подходят');
+  await expect(card.getByRole('textbox')).toHaveAttribute('aria-invalid','true');
+ }
+ expect(f.writes).toHaveLength(6);
+ await f.check(testInfo);
+});
+
 for(const scenario of [
  {status:403,code:'CONTROL_FAILED',input:'@demo_group',hint:'Проверь адрес и права бота'},
  {status:422,code:undefined,input:'https://t.me/demo_group',hint:'Введи @имя группы или канала'},
