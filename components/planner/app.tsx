@@ -562,6 +562,17 @@ export default function PlannerApp({ showAdmin = false, showBilling = false }: {
             toast.success(action==='enable'?'Площадка включена после проверки прав.':action==='pause'?'Площадка на паузе. Резервирование сохранено; уже начатая отправка может завершиться.':'Резервирование снято. Черновики, медиа и история сохранены.');
         }catch(error){
             if(!active())return;
+            if(action==='begin' && account.provider==='telegram' && error instanceof PlanlyApiError){
+                if(error.status===422){
+                    toast.error('Введи @имя группы или канала либо отрицательный ID чата. Ссылки t.me не подходят.');
+                    return;
+                }
+                const body=error.body;
+                if(error.status===403 && body && typeof body==='object' && 'code' in body && body.code==='CONTROL_FAILED'){
+                    toast.error('Проверь адрес и права бота в Telegram. Бот должен быть администратором, а в канале ему нужно право публиковать сообщения.');
+                    return;
+                }
+            }
             const message=action==='release' && error instanceof PlanlyApiError && error.status===409
                 ?'Снять резервирование пока нельзя. Нерешённые публикации требуют отдельного ручного разбора. Черновики, медиа и история сохранены; автоматической передачи канала нет.'
                 :error instanceof PlanlyApiError && error.status===503?'Подключение пока недоступно. Администратору нужно настроить Mini App и бота.'

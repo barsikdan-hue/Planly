@@ -10,7 +10,7 @@ function account(provider='telegram',state='verified-disabled',ready=true) {
 async function fixture(context:BrowserContext,page:Page) {
  const snapshot={profile:{id:'synthetic-user',email:'synthetic@example.invalid',displayName:'Synthetic User'},posts:[],media:[],libraryItems:[],socialAccounts:[account(),account('max','unverified',false)]};
  const unexpected:string[]=[],errors:string[]=[],writes:{path:string;body:unknown}[]=[],consoleErrors:{text:string;url:string;expectedCsp:boolean}[]=[];
- const flags={conflict:false,deny:false,provider:'TELEGRAM',injectingBlockedScript:false,launch:'https://t.me/test_bot?startapp='+ 'a'.repeat(43)};
+ const flags={startFailure:null as null|{status:number,code?:string},conflict:false,deny:false,provider:'TELEGRAM',injectingBlockedScript:false,launch:'https://t.me/test_bot?startapp='+ 'a'.repeat(43)};
  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')consoleErrors.push({text:m.text(),url:m.location().url,expectedCsp:flags.injectingBlockedScript && m.text().includes('Content Security Policy')});});
  await context.routeWebSocket('**/*',socket=>{unexpected.push('WebSocket');socket.close();});
  await context.route('**/*',async route=>{
@@ -24,6 +24,7 @@ async function fixture(context:BrowserContext,page:Page) {
   if(request.method()==='POST' && /^\/api\/social-connections\/(accounts\/fixture-(telegram|max)\/(start|enable|pause|release)|providers\/(telegram|max)\/proof|preview|confirm)$/.test(url.pathname)) {
    expect(request.headers()['x-planly-social-connection']).toBe('1');expect(request.headers()['content-type']).toContain('application/json');
    const body=request.postDataJSON();writes.push({path:url.pathname,body});const action=url.pathname.split('/').at(-1);
+   if(action==='start' && flags.startFailure)return respond({error:'internal detail',code:flags.startFailure.code},flags.startFailure.status);
    if(action==='start'){expect(body).toEqual({destinationId:'-55555'});return respond({launchUrl:flags.launch});}
    if(['enable','pause','release'].includes(action!)){
     expect(body).toEqual({bindingRevision:3});
@@ -97,6 +98,28 @@ for(const width of [1366,390,320])test(`Settings verified lifecycle and release 
  await page.getByRole('button',{name:'Оставить подключение'}).click();expect(f.writes).toHaveLength(2);
  await telegram.getByRole('button',{name:'Снять резервирование'}).click();await page.getByRole('alertdialog').getByRole('button',{name:'Снять резервирование',exact:true}).press('Enter');
  await expect(telegram).toContainText('Не подтверждено');await health(page);await f.check(testInfo);
+});
+
+for(const scenario of [
+ {status:403,code:'CONTROL_FAILED',input:'@demo_group',hint:'Проверь адрес и права бота'},
+ {status:422,code:undefined,input:'https://t.me/demo_group',hint:'Введи @имя группы или канала'},
+ {status:403,code:'DENIED',input:'@demo_group',hint:'Не удалось подтвердить действие.'},
+])test('Telegram start guidance '+(scenario.code??scenario.status),async({context,page},testInfo)=>{
+ const f=await fixture(context,page);
+ f.snapshot.socialAccounts[0]=account('telegram','unverified');
+ f.flags.startFailure=scenario;
+ await page.goto('/#settings');
+ await page.locator('.settings-socials > summary').click();
+ const card=page.locator('.account-card').filter({has:page.getByRole('heading',{name:'Telegram',exact:true})});
+ await card.getByRole('textbox').fill(scenario.input);
+ await card.getByRole('button',{name:'Подтвердить через Mini App'}).click();
+ await expect(page.getByText(scenario.hint,{exact:false})).toBeVisible();
+ await expect(card).toContainText('назначь его администратором');
+ await expect(card.getByRole('textbox')).toHaveValue(scenario.input);
+ await expect(page.getByText('internal detail',{exact:false})).toHaveCount(0);
+ expect(f.writes).toHaveLength(1);
+ expect(page.url()).toBe(origin+'/#settings');
+ await f.check(testInfo);
 });
 
 test('Settings start rejects unsafe launch and release409 retains reservation with truthful recovery',async({context,page},testInfo)=>{
