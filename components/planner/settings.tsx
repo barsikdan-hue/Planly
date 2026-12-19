@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { ShieldCheck, Clock, User } from 'lucide-react';
+import { ShieldCheck, Clock, User, BookOpen, ArrowUpRight } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
 import { Card, SocialIcon, Action } from './common';
@@ -37,6 +37,13 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
         try { await operation(); } finally { setConnecting(values => ({ ...values, [id]: false })); }
     };
     return <><div className="page-heading"><div><Heading>Социальные сети</Heading><p>Подключи канал и включи для него публикации.</p></div><span className="pill neutral">{connected} из {accounts.length} подключены</span></div>
+        <a className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-xl bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-100"
+           href="/help/social-networks" target="_blank" rel="noopener noreferrer">
+          <BookOpen size={18} className="shrink-0" aria-hidden="true" />
+          Пошаговая инструкция с картинками
+          <ArrowUpRight size={16} className="shrink-0" aria-hidden="true" />
+          <span className="sr-only">Откроется в новой вкладке</span>
+        </a>
         <details className="network-help"><summary>Как подключить соцсеть?</summary>
           <p><strong>Telegram и MAX.</strong> Добавь бота в администраторы канала с правом писать посты. Подтверди канал через Mini App, если эта кнопка доступна. Вернись в тот же браузер и включи публикации.</p>
           <p><strong>VK.</strong> Укажи номер сообщества и разреши публикацию текстов и фото через VK ID.</p>

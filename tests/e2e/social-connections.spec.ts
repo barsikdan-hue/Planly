@@ -223,3 +223,22 @@ test('actual production documents keep the non-forwarding warning and consent co
  }
  expect(f.writes.map(w=>w.path.split('/').at(-1))).toEqual(['proof','preview']);await f.check(testInfo);
 });
+
+test('Illustrated guide opens separately and keeps the Telegram field',async({context,page},testInfo)=>{
+ const f=await fixture(context,page);
+ f.snapshot.socialAccounts[0]=account('telegram','unverified');
+ await context.route('**/help/social-networks',route=>route.fulfill({contentType:'text/html',body:'<title>Guide</title>'}));
+ await page.goto('/#connections');
+ const field=page.locator('#destination-fixture-telegram');
+ await field.fill('@demo_group');
+ const guide=page.getByRole('link',{name:/Пошаговая инструкция/});
+ await expect(guide).toBeVisible();
+ await expect(guide).toHaveAttribute('href','/help/social-networks');
+ await expect(guide).toHaveAttribute('rel','noopener noreferrer');
+ const [tab]=await Promise.all([context.waitForEvent('page'),guide.click()]);
+ await expect(tab).toHaveURL(origin+'/help/social-networks');
+ await tab.close();
+ await expect(field).toHaveValue('@demo_group');
+ expect(f.writes).toEqual([]);
+ await f.check(testInfo);
+});
