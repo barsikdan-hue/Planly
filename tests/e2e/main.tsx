@@ -13,7 +13,9 @@ const routes = new Map([
   ['/forgot-password', <PublicAccountForm key={window.location.pathname} mode="reset" />],
   ['/verify-email/resend', <PublicAccountForm key={window.location.pathname} mode="resend" />],
   ['/verify-email', <VerifyEmailForm key="verify" />],
-  ['/billing', <BillingCheckout testMode={true} key="billing" initialInvoice={null} />],
+  ['/billing', <BillingCheckout testMode={true} key="billing" initialInvoice={null} intent={{ purpose: 'SUBSCRIBE', expectedPaidThrough: null }} />],
+  ['/billing-renew', <BillingCheckout testMode={true} key="billing-renew" initialInvoice={null}
+    intent={{ purpose: 'RENEW', expectedPaidThrough: '2027-01-18T14:04:00.000Z' }} />],
 ]);
 
 createRoot(document.getElementById('root')!).render(routes.get(window.location.pathname) ?? <PlannerApp />);

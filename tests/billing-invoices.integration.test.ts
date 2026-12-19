@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
 import { accountDeletionTasks, accountEmailVerifications, billingInvoices, users } from '../db/schema.ts';
 import { ForbiddenError } from '../lib/server/auth/access.ts';
-import { BillingOperationConflict, createMonthlyInvoice } from '../lib/server/billing/invoices.ts';
+import { BillingOperationConflict, BillingPendingReview, createMonthlyInvoice } from '../lib/server/billing/invoices.ts';
 import { createOwnerSession, SESSION_COOKIE_NAME } from '../lib/server/auth/session.ts';
 import { listManagedUsers } from '../lib/server/auth/user-management.ts';
 import { POST as manageAccount } from '../app/api/admin/users/[id]/route.ts';
@@ -13,27 +13,40 @@ import { POST as manageAccount } from '../app/api/admin/users/[id]/route.ts';
 test('invoice creation serializes retries and requires a verified active customer', async () => {
   const url = new URL(process.env.DATABASE_URL ?? '');
   assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname) && url.pathname === '/planly_test');
+  const intent = { purpose: 'SUBSCRIBE', expectedPaidThrough: null } as const;
   const db = getDb(), userId = randomUUID(), adminId = randomUUID(), operation = randomUUID();
   try {
     await db.insert(users).values({ id: userId, email: userId + '@example.test', displayName: 'Invoice',
       authInitialized: true, accessState: 'ACTIVE' });
-    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store'), ForbiddenError);
+    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store', intent), ForbiddenError);
     await db.insert(accountEmailVerifications).values({ userId, verifiedAt: new Date() });
     const [first, retry] = await Promise.all([
-      createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store'),
-      createMonthlyInvoice(userId, operation.toUpperCase(), 'TEST', 'fixture-store'),
+      createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store', intent),
+      createMonthlyInvoice(userId, operation.toUpperCase(), 'TEST', 'fixture-store', intent),
     ]);
     assert.equal(first.id, retry.id);
+    const otherTab = await createMonthlyInvoice(userId, randomUUID(), 'TEST', 'fixture-store', intent);
+    assert.equal(otherTab.id, first.id, 'a second browser tab must reuse the pending invoice');
     assert.equal(first.amountKopeks, 100000);
     assert.equal(first.status, 'PENDING');
     assert.equal(first.merchantLogin, 'fixture-store');
-    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'replacement-store'), BillingOperationConflict);
-    const live = await createMonthlyInvoice(userId, operation, 'LIVE', 'fixture-store');
+    const [oldDuplicate] = await db.insert(billingInvoices)
+      .values({ userId, operationId: randomUUID(), mode: 'TEST', merchantLogin: first.merchantLogin,
+        requestHash: first.requestHash, amountKopeks: first.amountKopeks, currency: first.currency,
+        tariffVersion: first.tariffVersion }).returning();
+    await assert.rejects(createMonthlyInvoice(userId, randomUUID(), 'TEST', 'fixture-store', intent), BillingPendingReview);
+    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store', intent), BillingPendingReview);
+    assert.equal((await db.select().from(billingInvoices).where(eq(billingInvoices.userId, userId))).length, 2);
+    // Only the synthetic fixture is removed; the production service leaves both old invoices untouched.
+    await db.delete(billingInvoices).where(eq(billingInvoices.id, oldDuplicate.id));
+
+    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'replacement-store', intent), BillingOperationConflict);
+    const live = await createMonthlyInvoice(userId, operation, 'LIVE', 'fixture-store', intent);
     assert.notEqual(live.invId, first.invId);
     await db.update(billingInvoices).set({ requestHash: 'mismatched' }).where(eq(billingInvoices.id, first.id));
-    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store'), BillingOperationConflict);
+    await assert.rejects(createMonthlyInvoice(userId, operation, 'TEST', 'fixture-store', intent), BillingOperationConflict);
     await db.update(users).set({ accessState: 'BLOCKED' }).where(eq(users.id, userId));
-    await assert.rejects(createMonthlyInvoice(userId, randomUUID(), 'TEST', 'fixture-store'), ForbiddenError);
+    await assert.rejects(createMonthlyInvoice(userId, randomUUID(), 'TEST', 'fixture-store', intent), ForbiddenError);
     assert.equal((await db.select().from(billingInvoices).where(eq(billingInvoices.userId, userId))).length, 2);
     await db.insert(users).values({ id: adminId, email: adminId + '@example.test', displayName: 'Billing admin',
       role: 'ADMIN', authInitialized: true, accessState: 'ACTIVE' });

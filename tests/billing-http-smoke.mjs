@@ -94,13 +94,16 @@ try {
   };
   await deniedDraft(cookies[0]);
   const operationId = randomUUID();
-  const invoiceResponse = () => request('/api/billing/invoices', {
+  const otherOperationId = randomUUID();
+  const invoiceResponse = (id = operationId, intent = { purpose: 'SUBSCRIBE', expectedPaidThrough: null }) => request('/api/billing/invoices', {
     method: 'POST', headers: { cookie: cookies[0], origin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
-    body: JSON.stringify({ operationId }),
+    body: JSON.stringify({ operationId: id, ...intent }),
   });
-  const first = await invoiceResponse();
+  const [first, concurrent] = await Promise.all([invoiceResponse(), invoiceResponse(otherOperationId)]);
   assert.equal(first.status, 200);
   const invoice = await first.json();
+  assert.equal(concurrent.status, 200);
+  assert.equal((await concurrent.json()).id, invoice.id, 'independent tabs share one invoice');
   assert.equal(invoice.checkout.fields.IsTest, '1');
   assert.equal(invoice.checkout.fields.OutSum, '1000.00');
   const { invId } = invoice;
@@ -120,9 +123,11 @@ try {
     assert.equal(received.status, 200);
     assert.equal(await received.text(), 'OK' + invId);
   }
-  const last = await invoiceResponse();
-  assert.equal(last.status, 200);
-  const paid = await last.json();
+  const retries = await Promise.all([invoiceResponse(), invoiceResponse(otherOperationId)]);
+  const result = await Promise.all(retries.map(async response => ({ status: response.status, data: await response.json() })));
+  const paid = result.find(entry => entry.status === 200)?.data;
+  assert.ok(paid, 'canonical-key replay still returns the confirmed invoice');
+  assert.equal(result.find(entry => entry.status === 409)?.data.code, 'BILLING_STATE_CHANGED');
   assert.equal(paid.id, invoice.id);
   assert.equal(paid.status, 'PAID');
   assert.equal(paid.checkout, null);
@@ -137,6 +142,16 @@ try {
   const periods = await db.select().from(billingPeriods).where(inArray(billingPeriods.userId, ids));
   assert.equal(periods.length, 1);
   assert.equal(periods[0].userId, ids[0]);
+  assert.equal((await db.select().from(billingInvoices).where(inArray(billingInvoices.userId, ids))).length, 1);
+  const through = periods[0].endsAt.toISOString();
+  const implicitRenewal = await invoiceResponse(randomUUID(), { purpose: 'SUBSCRIBE', expectedPaidThrough: through });
+  assert.equal(implicitRenewal.status, 409);
+  const renewal = await invoiceResponse(randomUUID(), { purpose: 'RENEW', expectedPaidThrough: through });
+  assert.equal(renewal.status, 200);
+  const renewalInvoice = await renewal.json();
+  assert.equal(renewalInvoice.status, 'PENDING');
+  assert.notEqual(renewalInvoice.id, invoice.id);
+  assert.equal((await db.select().from(billingPeriods).where(inArray(billingPeriods.userId, ids))).length, 1);
   console.log('M2 enrollment, verified login, draft gating, compiled HTTP checkout, callback replay and private history passed');
 } finally {
   if (server?.exitCode === null && server.pid) { server.kill(); await exited; }
