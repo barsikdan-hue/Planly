@@ -1,3 +1,5 @@
+/// <reference types="next/image-types/global" />
+
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
