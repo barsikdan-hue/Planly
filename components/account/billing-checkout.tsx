@@ -1,13 +1,16 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import type { InvoiceDto } from '../../lib/contracts/billing.ts';
+import type { InvoiceDto, InvoiceIntent } from '../../lib/contracts/billing.ts';
 
-export function BillingCheckout({ initialInvoice, testMode }: { initialInvoice: InvoiceDto | null; testMode: boolean }) {
+export function BillingCheckout({ initialInvoice, testMode, intent }: {
+  initialInvoice: InvoiceDto | null; testMode: boolean; intent: InvoiceIntent;
+}) {
   const operation = useRef<string | null>(null);
   const submitting = useRef(false);
   const [invoice, setInvoice] = useState(initialInvoice);
   const [retry, setRetry] = useState(false);
+  const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -20,9 +23,20 @@ export function BillingCheckout({ initialInvoice, testMode }: { initialInvoice: 
       operation.current ??= crypto.randomUUID();
       const response = await fetch('/api/billing/invoices', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ operationId: operation.current }),
+        body: JSON.stringify({ operationId: operation.current, ...intent }),
       });
       if (!response.ok) {
+        if (response.status === 409) {
+          const conflict = await response.json() as { code?: string };
+          if (conflict.code === 'BILLING_STATE_CHANGED' || conflict.code === 'BILLING_PENDING_REVIEW') {
+            setRetry(false);
+            setReview(true);
+            setError(conflict.code === 'BILLING_STATE_CHANGED'
+              ? 'Доступ изменился. Обнови страницу, прежде чем продолжать.'
+              : 'Открытые счета требуют сверки. Не оплачивай повторно.');
+            return;
+          }
+        }
         setRetry(true);
         setError(response.status === 401 ? 'Войди в Lentaro снова.' : 'Не удалось подготовить счёт. Повтори попытку.');
         return;
@@ -35,8 +49,8 @@ export function BillingCheckout({ initialInvoice, testMode }: { initialInvoice: 
   return <>
     <p>{testMode ? 'Тестовый тариф — 1 000 ₽ за 30 дней. Продление вручную, без автосписания. При досрочном продлении 30 дней добавятся к текущему сроку.' : '1 000 ₽ за календарный месяц. Продление вручную.'}</p>
     {error && <p className="login-error" role="alert">{error}</p>}
-    {!invoice && <form onSubmit={event => { event.preventDefault(); void prepareInvoice(); }}>
-      <button type="submit" disabled={busy}>{retry ? (busy ? 'Проверяем счёт…' : 'Повторить запрос счёта') : (busy ? 'Готовим счёт…' : 'Подготовить счёт')}</button>
+    {!invoice && !review && <form onSubmit={event => { event.preventDefault(); void prepareInvoice(); }}>
+      <button type="submit" disabled={busy}>{retry ? (busy ? 'Проверяем счёт…' : 'Повторить запрос счёта') : (busy ? 'Готовим счёт…' : intent.purpose === 'RENEW' ? 'Продлить подписку' : 'Подготовить счёт')}</button>
     </form>}
     {invoice?.checkout && <form method="post" action={invoice.checkout.action}>
       {Object.entries(invoice.checkout.fields).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
@@ -44,6 +58,6 @@ export function BillingCheckout({ initialInvoice, testMode }: { initialInvoice: 
       <button type="submit">Перейти к оплате</button>
     </form>}
     {invoice?.status === 'PAID' && <p role="status">Счёт №{invoice.invId} оплачен.</p>}
-    {invoice && <form action="/billing" method="get"><button type="submit">Обновить статус</button></form>}
+    {(invoice || review) && <form action="/billing" method="get"><button type="submit">Обновить статус</button></form>}
   </>;
 }

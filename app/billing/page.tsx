@@ -6,6 +6,7 @@ import { billingInvoices, billingPayments, billingPeriods } from '@/db/schema';
 import { readM2Features } from '@/lib/server/auth/account-config';
 import { requireOwner } from '@/lib/server/auth/next-owner';
 import { readBillingAccess } from '@/lib/server/billing/access';
+import { readOpenInvoices } from '@/lib/server/billing/invoices';
 import { readCheckoutConfig, toCheckoutInvoice } from '@/lib/server/billing/checkout';
 import { BillingCheckout } from '@/components/account/billing-checkout';
 import { BillingStatus } from '@/components/account/billing-status';
@@ -27,10 +28,8 @@ export default async function BillingPage() {
   const now = new Date();
   const access = mode === 'TEST' || mode === 'LIVE' ? await readBillingAccess(db, user.id, now, mode) : null;
   const owner = access?.mode === 'OWNER_LEGACY';
-  const [pending] = config && access?.emailVerified && !owner
-    ? await db.select().from(billingInvoices).where(and(eq(billingInvoices.userId, user.id),
-      eq(billingInvoices.mode, config.mode), eq(billingInvoices.merchantLogin, config.merchantLogin), eq(billingInvoices.status, 'PENDING')))
-      .orderBy(desc(billingInvoices.createdAt), desc(billingInvoices.invId)).limit(1)
+  const pending = config && access?.emailVerified && !owner
+    ? await readOpenInvoices(db, user.id, config.mode, config.merchantLogin)
     : [];
   const payments = !owner && (mode === 'TEST' || mode === 'LIVE')
     ? await db.select({
@@ -51,7 +50,10 @@ export default async function BillingPage() {
     <BillingStatus access={access} now={now} testMode={mode === 'TEST'} />
     {!owner && (!config ? <p>Оплата временно недоступна.</p> :
       !access?.emailVerified ? <p>Для оплаты подтверди почту.</p> :
-      <BillingCheckout testMode={mode === 'TEST'} initialInvoice={pending ? toCheckoutInvoice(pending, config) : null} />)}
+      pending.length > 1 ? <p role="alert">Открытые счета требуют сверки. Не оплачивай повторно.</p> :
+      <BillingCheckout testMode={mode === 'TEST'}
+        intent={{ purpose: access.mode === 'PAID' ? 'RENEW' : 'SUBSCRIBE', expectedPaidThrough: access.paidThrough }}
+        initialInvoice={pending[0] ? toCheckoutInvoice(pending[0], config) : null} />)}
     {payments.length > 0 && <section aria-labelledby="billing-history">
       <h2 id="billing-history">Последние оплаты</h2>
       <ul className="billing-history">

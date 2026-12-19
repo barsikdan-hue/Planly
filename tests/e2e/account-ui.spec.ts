@@ -25,6 +25,24 @@ test('checkout reuses the same operation after a lost response and waits for exp
   expect(new URL(page.url()).pathname).toBe('/billing');
 });
 
+test('an active subscription renews explicitly, and stale checkout asks for refresh', async ({ page }) => {
+  const submitted: unknown[] = [];
+  await page.route('**/api/billing/invoices', async route => {
+    submitted.push(route.request().postDataJSON());
+    await route.fulfill({ status: 409, json: { code: 'BILLING_STATE_CHANGED' } });
+  });
+  await page.goto('/billing-renew');
+  expect(submitted).toEqual([]);
+  await expect(page.getByRole('button', { name: 'Подготовить счёт' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Продлить подписку' }).click();
+  await expect(page.getByRole('alert')).toContainText('Доступ изменился');
+  await expect(page.getByRole('button', { name: 'Обновить статус' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Перейти к оплате' })).toHaveCount(0);
+  expect(submitted).toEqual([expect.objectContaining({
+    purpose: 'RENEW', expectedPaidThrough: '2027-01-18T14:04:00.000Z',
+  })]);
+});
+
 test('email verification clears the fragment before explicit confirmation', async ({ page }) => {
   const token = 'a'.repeat(43);
   const submissions: unknown[] = [];

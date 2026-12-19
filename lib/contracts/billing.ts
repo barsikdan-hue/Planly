@@ -1,5 +1,10 @@
 export type BillingMode = 'TEST' | 'LIVE';
 
+export type InvoiceIntent = {
+  purpose: 'SUBSCRIBE' | 'RENEW';
+  expectedPaidThrough: string | null;
+};
+
 export type BillingAccess = {
   mode: 'OWNER_LEGACY' | 'PAID' | 'READ_ONLY';
   paidThrough: string | null;
