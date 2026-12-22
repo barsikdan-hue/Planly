@@ -11,6 +11,9 @@ import finish from '@/public/social-guide/finish.png';
 import enabled from '@/public/social-guide/enabled.png';
 import styles from './guide.module.css';
 import PrivateChatId from './private-chat-id';
+import PublicSupportLink from '../../public-support-link';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Как подключить соцсети — Lentaro',
@@ -101,6 +104,7 @@ export default function SocialGuide() {
         <details><summary>Telegram не принимает адрес</summary><p>Проверь написание имени. Нужен адрес группы или канала. Ссылки на отдельные сообщения, приглашения с «+» и адреса t.me.com не подходят.</p></details>
         <details><summary>Не удалось подтвердить права</summary><p>Проверь, что бот добавлен именно в выбранный чат и назначен администратором. Убедись, что мини-приложение открыто в том аккаунте, который управляет этим чатом.</p></details>
         <details><summary>Открылся другой браузер или истекло время</summary><p>Вернись в браузер, где выполнен вход в Lentaro. Начни подключение заново на том же устройстве. При несовпадении кода или канала не подтверждай действие.</p></details>
+        <PublicSupportLink className="break-all" />
         <details><summary>Канал подтверждён, но выключен</summary><p>Так и должно быть после подтверждения. Отдельно включи публикации на карточке нужной сети. Если ошибка повторится, запиши сеть, шаг и время ошибки. Скрой личные данные и коды на снимке экрана.</p></details>
       </section>
       <footer><Link href="/#connections" prefetch={false}>Открыть «Соцсети»</Link><a href="#top">Наверх <ArrowUp size={16} /></a></footer>
