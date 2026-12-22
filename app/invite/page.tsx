@@ -1,9 +1,12 @@
 'use client';
+import { useLegal } from '../../components/account/legal-fields';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import '../login/login.css';
 
 export default function InvitePage() {
+  const legal = useLegal(true);
+  const resetLegal = legal.reset;
   const [token, setToken] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,6 +28,7 @@ export default function InvitePage() {
       if (activating.current) return;
       inspection?.abort();
       const controller = new AbortController(); inspection = controller;
+      resetLegal();
       setToken(value); setEmail(''); setPassword(''); setConfirmation(''); setError(''); setVerificationPending(false); setChecking(true);
       if (!value) { setError('Приглашение недействительно. Попроси администратора новую ссылку.'); setChecking(false); return; }
       void fetch('/api/auth/invitations/inspect', { method: 'POST', cache: 'no-store', signal: controller.signal,
@@ -41,7 +45,7 @@ export default function InvitePage() {
     // Defer the first browser read; a Strict Mode cleanup cancels this callback.
     queueMicrotask(inspectLink);
     return () => { disposed = true; inspection?.abort(); window.removeEventListener('hashchange', inspectLink); };
-  }, []);
+  }, [resetLegal]);
   async function activate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (activating.current || !email) return;
@@ -49,7 +53,7 @@ export default function InvitePage() {
     activating.current = true; setBusy(true); setError('');
     try {
       const response = await fetch('/api/auth/invitations/accept', { method: 'POST', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password }) });
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password, legal: legal.proof }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { setError(body.error ?? 'Не удалось активировать аккаунт.'); return; }
       if (body.verificationRequired === true) {
@@ -67,11 +71,12 @@ export default function InvitePage() {
       ? <p role="status">Приглашение принято. Подтверди адрес по ссылке из письма, затем войди в Lentaro.</p>
       : <p>{checking ? 'Проверяем приглашение…' : email ? `Личный кабинет для ${email}` : 'Доступ предоставляется администратором.'}</p>}
     {email && <form onSubmit={activate}>
+      {legal.fields}
       <label htmlFor="invite-password">Пароль</label>
       <small id="invite-password-rule">От 12 до 128 символов</small>
       <input id="invite-password" aria-describedby="invite-password-rule" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={password} onChange={event => setPassword(event.target.value)} disabled={busy}/>
       <label htmlFor="invite-confirmation">Подтверждение пароля</label><input id="invite-confirmation" aria-describedby="invite-password-rule" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy}/>
-      <button type="submit" disabled={busy}>{busy ? 'Активируем…' : 'Активировать аккаунт'}</button>
+      <button type="submit" disabled={busy || legal.blocked}>{busy ? 'Активируем…' : 'Активировать аккаунт'}</button>
     </form>}
     {error && <p role="alert" className="login-error">{error}</p>}<p><a href="/login">Войти в Lentaro</a></p>
   </section></main>;

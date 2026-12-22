@@ -46,6 +46,7 @@ export default function PublicHome() {
         </section>
         <footer className="flex flex-wrap justify-between gap-4 py-8 text-sm text-slate-600">
           <span>Lentaro · Telegram, MAX и ВКонтакте</span>
+          <Link href="/legal">Условия и политика</Link>
           <PublicSupportLink className="break-all text-blue-700 underline" />
         </footer>
       </div>
