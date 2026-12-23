@@ -20,6 +20,29 @@ test('publication subtab survives real Back, Forward and refresh; legacy content
   await expect(prepared).toHaveAttribute('aria-selected','true');await expect(page).toHaveURL(/#content$/);
 });
 
+test('global Enter repeats the unchanged query after Prepared and restores both tabs via history',async({page})=>{
+  const query='Осень в Сочи';const stamp='2026-10-12T10:00:00Z';
+  await page.route('http://127.0.0.1:4318/api/bootstrap',async route=>{
+    if(route.request().method()!=='GET')return route.fallback();
+    const snapshot=await(await route.fetch()).json();
+    const post={id:'global-search-hit',title:query,baseText:'Один из двух постов',status:'DRAFT',targets:[],mediaIds:[],createdAt:stamp,updatedAt:stamp};
+    await route.fulfill({json:{...snapshot,posts:[post,{...post,id:'global-search-miss',title:'Другой заголовок'}]}});
+  });
+  await page.goto('/#calendar');
+  const global=page.getByRole('textbox',{name:'Поиск по постам, медиа, хештегам'}),prepared=page.getByRole('tab',{name:'Заготовки',exact:true});
+  const publications=page.getByRole('tab',{name:'Публикации',exact:true}),results=page.locator('.content-card');
+  const expectHit=async()=>{
+    await expect(page).toHaveURL(/#content\/publications$/);await expect(publications).toHaveAttribute('aria-selected','true');
+    await expect(page.getByRole('textbox',{name:'Поиск контента'})).toHaveValue(query);
+    await expect(results).toHaveCount(1);await expect(results).toContainText(query);
+  };
+  await global.fill(query);await global.press('Enter');await expectHit();
+  await prepared.click();await expect(page).toHaveURL(/#content$/);await expect(prepared).toHaveAttribute('aria-selected','true');
+  await expect(global).toHaveValue(query);await global.press('Enter');await expectHit(); // no fill/onChange
+  await page.goBack();await expect(prepared).toHaveAttribute('aria-selected','true');
+  await page.goForward();await expectHit();
+});
+
 test('confirmed immediate submission opens Publications on synthetic queue receipt, not Prepared',async({page})=>{
   const writes:string[]=[];const text='Локальный проверочный пост';
   const stamp='2026-10-12T10:00:00Z';let queued:object|null=null;
