@@ -1,0 +1,40 @@
+name: E130 review-gated GHCR publication
+on:
+  push:
+    branches: ['dot/ghcr-e130']
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: e130-lentaro-accept-package
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'barsikdan-hue/Planly' && github.event.created && !github.event.deleted && github.run_attempt == 1 && github.event.head_commit.message == 'Prepare E130 two revision images'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Fetch three fixed public revisions anonymously
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          fetch_exact() {
+            local dir="$1" rev="$2"
+            [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
+            git -c init.defaultBranch=main init -q "$dir"
+            git -C "$dir" -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 --quiet https://github.com/barsikdan-hue/Planly.git "$rev"
+            git -C "$dir" -c core.hooksPath=/dev/null checkout --detach --quiet FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$rev"
+          }
+          fetch_exact control "$GITHUB_SHA"
+          fetch_exact source124 04f4ab538a1b6a14e8e9026b7df5d98163b29dc6
+          fetch_exact source120 1de8762b59ba0d7bd9b9af04a1be58bb2efdac1b
+      - name: Build, smoke offline and scan both image graphs before registry credentials exist
+        run: python3 -B control/.github/e130/build.py
+      - name: Check unique package, push revision tags and verify immutable digest addresses
+        if: success() && github.event.created && github.run_attempt == 1
+        env:
+          E130_KEY: ${{ github.token }}
+        run: python3 -B control/.github/e130/publish.py
