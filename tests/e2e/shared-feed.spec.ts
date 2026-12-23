@@ -161,9 +161,9 @@ test('a failed refresh keeps cached material visible but prevents using an unver
  await expect(page.getByRole('alert').filter({hasText:'Показан последний загруженный список'})).toBeVisible();
  await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');
  await expect(page.getByRole('button',{name:'В календарь',exact:true})).toBeDisabled();
- await expect(page.getByRole('button',{name:'Не нравится',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'В архив',exact:true})).toBeDisabled();
  await page.getByRole('button',{name:'Обновить ленту'}).click();
- await expect(page.getByRole('button',{name:'Не нравится',exact:true})).toBeEnabled();expect(feed.requests).toEqual([]);
+ await expect(page.getByRole('button',{name:'В архив',exact:true})).toBeEnabled();expect(feed.requests).toEqual([]);
 });
 
 test('failed first catalogue read is not an empty catalogue; retry only reads',async({page,feed})=>{
