@@ -14,6 +14,7 @@ import type {Media} from '@/lib/planner';
 
 type Owner={id:string;generation:object};
 type Props={ownerContext:Owner;isOwnerCurrent:(owner:Owner)=>boolean;accounts:SocialAccountDto[];onPreview:(query:SlotQuery)=>Promise<{scheduledAt:string|null}>;onSaved:()=>Promise<void>;onClose:()=>void;onWrite:()=>void;onOpenPost:(id:string)=>void};
+const feedHeading='Готовые посты';
 const feedSchema=z.object({items:z.array(z.object({id:z.string().uuid(),title:z.string().nullable(),text:z.string(),updatedAt:z.string().datetime({offset:true}),media:z.array(z.object({name:z.string(),mimeType:z.string(),previewUrl:z.string()}))}))});
 const failure=(error:unknown)=>error instanceof Error?error.message:'Не удалось проверить результат. Повтори исходный запрос.';
 
@@ -82,7 +83,9 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
   catch(cause){if(current())setError(failure(cause));}
   finally{locked.current=false;if(current()){setWorking(false);readJournal();}}
  };
+ const showPlanner=!readError?.expired&&(cards.length>0||(!loading&&!readError));
  return <div className="shared-feed">
+  {!showPlanner&&<header className="feed-heading"><h1>{feedHeading}</h1></header>}
   {readError&&<p className="notice error" role="alert">{readError.message} {readError.expired?<a href="/login">Войти</a>:cards.length>0?'Показан последний загруженный список. Обнови его перед выбором.':null}</p>}
   {onlyVk&&<p className="notice">Из этой ленты можно запланировать пост для Telegram или MAX. Для VK перейди в <a href="#content">Мои материалы</a> → «Заготовки» → «Общие», добавь доступный материал себе и открой копию в редакторе. Выбери только VK; подходят текст и фотографии JPEG/PNG.</p>}
   {error&&<p className="notice error" role="alert">{error}</p>}
@@ -90,6 +93,7 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
   {notice&&<p className="notice" role="status">{notice}</p>}
   {pending.map(entry=><div className="notice" key={entry.input.operationId}><p>Предыдущий выбор пока не подтверждён. Проверка использует сохранённый запрос.</p><Button disabled={working||!!journalError} onClick={()=>{void recover(entry);}}>Проверить результат выбора</Button></div>)}
   <Button className="feed-refresh" title="Обновить ленту" aria-label="Обновить ленту" variant="ghost" disabled={working||loading||!!readError?.expired} onClick={()=>{setLoading(true);setError(null);setRefresh(value=>value+1);readJournal();}}><RefreshCw size={17}/></Button>
-  {loading&&!cards.length?<p role="status">Открываем готовый контент…</p>:readError&&(!cards.length||readError.expired)?null:<SwipePlanner onAddItem={onWrite} slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||loading||!!journalError||!!error||!!readError} pending={pending.length>0} presentation={{heading:'Готовые посты',description:cards.length ? 'Проверь дату и соцсети перед добавлением в календарь.' : 'Можно написать свой пост.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
+  {loading&&!cards.length&&<p role="status">Открываем готовый контент…</p>}
+  {showPlanner&&<SwipePlanner onAddItem={onWrite} slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||loading||!!journalError||!!error||!!readError} pending={pending.length>0} presentation={{heading:feedHeading,description:cards.length ? 'Проверь дату и соцсети перед добавлением в календарь.' : 'Можно написать свой пост.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
  </div>;
 }

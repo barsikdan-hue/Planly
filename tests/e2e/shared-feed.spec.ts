@@ -15,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={vkOnly?:boolean;failReadOnce?:boolean;rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={vkOnly?:boolean;failReadOnce?:401|503;holdFeedRead?:Promise<void>;rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -64,7 +64,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
    if(path==='/api/access')return reply({expiresAt:null,canPublish:true});
    if(path==='/api/library-items'){f.libraryReads++;return reply(f.privateItems.get(f.owner)??[]);}
    if(path==='/api/media')return reply(f.privateMedia.get(f.owner)??[]);
-   if(path==='/api/shared-feed'){f.feedReads++;if(f.failReadOnce){f.failReadOnce=false;return reply({error:'fixture only'},503);}return reply({items:ownItems()});}
+   if(path==='/api/shared-feed'){f.feedReads++;if(f.holdFeedRead)await f.holdFeedRead;if(f.failReadOnce){const status=f.failReadOnce;f.failReadOnce=undefined;return reply({error:'fixture only'},status);}return reply({items:ownItems()});}
    if(path==='/api/library/batch-consent/preview')return reply({eligible:false});
    if(path==='/api/admin/shared-library')return reply({sourceIds:[]});
   }
@@ -157,7 +157,7 @@ test('a VK-only agent sees the personal copy path, not a direct VK swipe',async(
 test('a failed refresh keeps cached material visible but prevents using an unverified list',async({page,feed})=>{
  await page.goto('/#feed');await begin(page);
  await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');
- feed.failReadOnce=true;await page.getByRole('button',{name:'Обновить ленту'}).click();
+ feed.failReadOnce=503;await page.getByRole('button',{name:'Обновить ленту'}).click();
  await expect(page.getByRole('alert').filter({hasText:'Показан последний загруженный список'})).toBeVisible();
  await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');
  await expect(page.getByRole('button',{name:'В календарь',exact:true})).toBeDisabled();
@@ -166,13 +166,33 @@ test('a failed refresh keeps cached material visible but prevents using an unver
  await expect(page.getByRole('button',{name:'В архив',exact:true})).toBeEnabled();expect(feed.requests).toEqual([]);
 });
 
-test('failed first catalogue read is not an empty catalogue; retry only reads',async({page,feed})=>{
- feed.failReadOnce=true;feed.items=[];
+test('feed has one title while loading, showing cards or hiding expired data',async({page,feed})=>{
+ let release!:()=>void;feed.holdFeedRead=new Promise<void>(resolve=>{release=resolve;});
+ const heading=page.getByRole('heading',{name:'Готовые посты',level:1,exact:true});
  await page.goto('/#feed');
- await expect(page.getByRole('alert').filter({hasText:'Не удалось загрузить готовые материалы.'})).toBeVisible();
+ try{
+  await expect(page.getByText('Открываем готовый контент…',{exact:true})).toBeVisible();
+  await expect(heading).toBeVisible();
+  await expect(page.getByText('Пока нет новых материалов редакции',{exact:true})).toHaveCount(0);
+ }finally{release();}
+ await begin(page);await expect(heading).toBeVisible();
+ feed.failReadOnce=401;await page.getByRole('button',{name:'Обновить ленту'}).click();
+ const alert=page.getByRole('alert').filter({hasText:'Сессия истекла'});
+ await expect(alert.getByRole('link',{name:'Войти'})).toHaveAttribute('href','/login');
+ await expect(heading).toBeVisible();await expect(page.locator('.swipe-card')).toHaveCount(0);
+ await expect(page.getByText('Пока нет новых материалов редакции',{exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Обновить ленту'})).toBeDisabled();
+ expect(feed.requests).toEqual([]);
+});
+
+test('failed first catalogue read is not an empty catalogue; retry only reads',async({page,feed})=>{
+ feed.failReadOnce=503;feed.items=[];
+ const heading=page.getByRole('heading',{name:'Готовые посты',level:1,exact:true});
+ await page.goto('/#feed');
+ await expect(page.getByRole('alert').filter({hasText:'Не удалось загрузить готовые материалы.'})).toBeVisible();await expect(heading).toBeVisible();
  await expect(page.getByText('Пока нет новых материалов редакции',{exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Обновить ленту'}).click();
- await expect(page.getByText('Пока нет новых материалов редакции',{exact:true})).toBeVisible();
+ await expect(page.getByText('Пока нет новых материалов редакции',{exact:true})).toBeVisible();await expect(heading).toBeVisible();
  await expect(page.getByRole('alert').filter({hasText:'Не удалось загрузить готовые материалы.'})).toHaveCount(0);
  expect(feed.feedReads).toBe(2);expect(feed.requests).toEqual([]);
 });
