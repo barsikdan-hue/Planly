@@ -1,0 +1,53 @@
+name: E129 isolated two-image export
+on:
+  push:
+    branches: ['dot/oci-export-e129']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e129-oci-export-once
+  cancel-in-progress: false
+
+jobs:
+  export:
+    # Reviewed branch-creation push is the single admission; no paid overage approved.
+    # No pull-request trigger, ordinary update, rerun or second upload.
+    if: github.repository == 'barsikdan-hue/Planly' && github.event.created && !github.event.deleted && github.run_attempt == 1 && github.event.head_commit.message == 'Build E129 bounded offline export'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Fetch the independently admitted workflow helpers
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # existing v4
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Fetch candidate source, no persisted token
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # existing v4
+        with:
+          ref: 04f4ab538a1b6a14e8e9026b7df5d98163b29dc6
+          path: source124
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Fetch fallback source, no persisted token
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # existing v4
+        with:
+          ref: 1de8762b59ba0d7bd9b9af04a1be58bb2efdac1b
+          path: source120
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify inputs, build both sequentially, smoke offline, bound and verify export
+        run: python3 control/.github/e129/export.py
+      - name: Upload both or neither for one day
+        if: success() && github.event.created && github.run_attempt == 1 && github.event.head_commit.message == 'Build E129 bounded offline export'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # existing v4
+        with:
+          name: lentaro-e129-pr124-pr120-${{ github.run_id }}
+          path: ${{ runner.temp }}/e129-final/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
