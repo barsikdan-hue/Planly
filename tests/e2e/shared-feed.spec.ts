@@ -548,7 +548,7 @@ test('invalid file stays local and storage failure preserves the editor',async({
 
 test('analytics distinguishes failed load, retained zero and empty Telegram',async({page,feed})=>{
  feed.analyticsReads=0;
- await page.goto('/#analytics');
+ await page.goto('/analytics-owner-fixture#analytics');
  const summary=page.locator('.analytics-real-summary');
  await expect(summary.getByRole('alert')).toContainText('Повтори загрузку');
  await expect(summary.locator('strong')).toHaveCount(0);
@@ -652,4 +652,19 @@ test('unsupported media allows skipping and scheduling the next card without a r
  await approve.click();
  await expect.poll(()=>feed.posts.get('feed-a')!.length).toBe(1);
  expect(feed.requests.map(r=>r.input.shareId)).toEqual(shareIds.slice(0,2));
+});
+
+test('ordinary analytics reads saved zero without offering or requesting collection',async({page,feed})=>{
+ feed.analyticsReads=1;
+ const refreshes:string[]=[];
+ page.on('request',req=>{if(new URL(req.url()).pathname==='/api/analytics/refresh')refreshes.push(req.method());});
+ await page.goto('/#analytics');
+ const summary=page.locator('.analytics-real-summary');
+ await expect(summary.locator('strong')).toHaveText('0');
+ await expect(page.getByText('В этом кабинете новые показатели не собираются.',{exact:false})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Обновить просмотры'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Telegram',exact:true}).click();
+ await expect(summary.locator('strong')).toHaveText('—');
+ await expect(summary.getByRole('alert')).toHaveCount(0);
+ expect(refreshes).toEqual([]);
 });
