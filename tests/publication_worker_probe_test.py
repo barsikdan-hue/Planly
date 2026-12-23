@@ -9,28 +9,40 @@ from unittest.mock import patch
 probe = Path(__file__).resolve().parents[1] / "scripts" / "publication-worker-probe.py"
 cid = "a" * 64
 started = "2026-12-22T09:00:00.000000000Z"
-running = f"{cid} worker running {started}"
+running = f"{cid} testproject worker running {started}"
 beat = " LENTARO_PUBLICATION_RECONCILED"
 
 
 class WorkerProbe(unittest.TestCase):
-    def check(self, expected, code, logs="", state=running, after=None, seconds=200):
+    def check(self, expected, code, logs="", state=running, after=None, seconds=200, pins=("testproject", cid)):
         responses = iter([state, logs, after or state])
 
         def docker(args, **kwargs):
             self.assertIn(args[1], ("inspect", "logs"))
+            if args[1] == "inspect":
+                self.assertIn("com.docker.compose.project", args[-2])
+            elif state != running and "running" not in state:
+                self.fail("unexpected log read")
             value = next(responses)
             if isinstance(value, Exception):
                 raise value
             return value
 
         out = io.StringIO()
-        with patch("sys.argv", [str(probe), "example-worker-1"]), \
+        with patch("sys.argv", [str(probe), "example-worker-1", *pins]), \
                 patch("subprocess.check_output", docker), \
                 patch("time.time_ns", return_value=(1797930000 + seconds) * 10**9), \
                 redirect_stdout(out), self.assertRaises(SystemExit) as result:
             runpy.run_path(str(probe), run_name="__main__")
         self.assertEqual((result.exception.code, out.getvalue()), (code, f"WORKER_{expected}\n"))
+
+    def test_identity_fail_closed(self):
+        for state in (running.replace("testproject", "elsewhere"), running.replace(cid, "b" * 64), running.replace("worker", "web"), running.replace("testproject", "")):
+            with self.subTest(state=state):
+                self.check("UNKNOWN", 2, state=state)
+        for pins in ((), ("", cid), ("testproject", cid[:12])):
+            with self.subTest(pins=pins):
+                self.check("UNKNOWN", 2, pins=pins)
 
     def test_stopped_even_with_empty_queue(self):
         self.check("STOPPED", 1, state=running.replace("running", "exited"))

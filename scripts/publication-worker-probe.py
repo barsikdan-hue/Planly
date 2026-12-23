@@ -24,14 +24,16 @@ def timestamp(value):
     return int(seconds) * SECOND + int((match[2] or "").ljust(9, "0"))
 
 
-def sample(container):
+def sample(container, expected_project, expected_id):
+    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', expected_project) or not re.fullmatch(r'[0-9a-f]{64}', expected_id):
+        raise ValueError
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", container):
         raise ValueError
-    fmt = '{{.Id}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{.State.StartedAt}}'
+    fmt = '{{.Id}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{.State.StartedAt}}'
     inspect = ("inspect", "--type", "container", "--format", fmt, container)
     before = docker(*inspect)
-    cid, service, status, started = before.split()
-    if service != "worker" or not re.fullmatch("[0-9a-f]{64}", cid):
+    cid, project, service, status, started = before.split()
+    if (cid, project, service) != (expected_id, expected_project, "worker"):
         raise ValueError
     if status in ("exited", "dead", "paused", "created", "restarting"):
         return "STOPPED"
@@ -60,8 +62,8 @@ def sample(container):
 
 if __name__ == "__main__":
     try:
-        target, = sys.argv[1:]
-        result = sample(target)
+        target, expected_project, expected_id = sys.argv[1:]
+        result = sample(target, expected_project, expected_id)
     except (OSError, ValueError, subprocess.SubprocessError):
         result = "UNKNOWN"
     print("WORKER_" + result)
