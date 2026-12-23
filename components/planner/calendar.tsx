@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Socials, dateLabel } from './common';
 import { orderedPostMedia } from '@/lib/post-media';
-import { type Media, networkNames, day, addDays, statusNames, type Post } from '@/lib/planner';
+import { type Media, networkNames, day, addDays, publicationLabel, type Post } from '@/lib/planner';
 const minute = (post: Post) => Number(post.time.slice(0, 2)) * 60 + Number(post.time.slice(3));
 
 // One event occupies 52px on a 56px hour grid. Anchor each group to its
@@ -37,7 +37,7 @@ function CalendarGroup({ entries, openPost }: { entries: Post[]; openPost: (post
                 onClick={() => { dialog.current?.close(); openPost(post); }}>
                 <b>{post.time}</b>
                 <span>{post.title?.trim() || post.text.split('\n')[0] || 'Без названия'}
-                    <small>{post.networks.map(n => networkNames[n]).join(' · ')} · {statusNames[post.status]}</small>
+                    <small>{post.networks.map(n => networkNames[n]).join(' · ')} · {publicationLabel(post)}</small>
                 </span>
                 <ChevronRight size={18} aria-hidden="true"/>
             </button>)}
@@ -75,7 +75,7 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule }
         setAnchor(addDays(anchor, direction * ((mode === 'week' || mode === 'list') ? 7 : 1))); };
     const drop = (e: React.DragEvent, date: string, time?: string) => { e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); const p = posts.find(x => x.id === id); if (p && p.status === 'scheduled' && !p.editBlockedReason)
         reschedule(p, date, time ?? p.time); };
-    const event = (p: Post) => <button key={p.id} draggable={p.status === 'scheduled' && !p.editBlockedReason} onDragStart={e => { if (p.editBlockedReason) { e.preventDefault(); return; } e.dataTransfer.setData('text/plain', p.id); }} className={`calendar-event ${p.networks[0]} ${p.status}`} onClick={e => { e.stopPropagation(); openPost(p); }}><div><b>{p.time}</b><Socials networks={p.networks}/></div><strong>{p.text.split('\n')[0]}</strong><small>{statusNames[p.status]}</small></button>;
+    const event = (p: Post) => <button key={p.id} draggable={p.status === 'scheduled' && !p.editBlockedReason} onDragStart={e => { if (p.editBlockedReason) { e.preventDefault(); return; } e.dataTransfer.setData('text/plain', p.id); }} className={`calendar-event ${p.networks[0]} ${p.status}`} onClick={e => { e.stopPropagation(); openPost(p); }}><div><b>{p.time}</b><Socials networks={p.networks}/></div><strong>{p.text.split('\n')[0]}</strong><small>{publicationLabel(p)}</small></button>;
     return <><div className="page-heading"><div><div className="eyebrow">ПЛАНИРУЙ БЕЗ СУЕТЫ</div><h1>Календарь</h1><p>Открой пост, чтобы проверить текст, обложку и время.</p></div><Button className="action" onClick={() => createPost(anchor, '10:00')}><Plus size={17}/>Новый пост</Button></div><Tabs className="calendar-shell" value={mode} onValueChange={setMode}><div className="calendar-toolbar"><div><Button variant="outline" size="icon" aria-label="Предыдущий период" onClick={() => shift(-1)}><ChevronLeft size={17}/></Button><Button variant="outline" size="icon" aria-label="Следующий период" onClick={() => shift(1)}><ChevronRight size={17}/></Button><h2>{(mode === 'week' || mode === 'list') ? `${dateLabel(start)} — ${dateLabel(addDays(start, 6))}` : mode === 'day' ? dateLabel(anchor) : new Date(`${anchor}T12:00Z`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</h2><Button variant="ghost" onClick={() => setAnchor(day())}>Сегодня</Button></div><TabsList aria-label="Вид календаря"><TabsTrigger value="day">День</TabsTrigger><TabsTrigger value="week">Неделя</TabsTrigger><TabsTrigger value="month">Месяц</TabsTrigger><TabsTrigger value="list">Список</TabsTrigger></TabsList></div>
         {['day','week','month','list'].map(view => <TabsContent key={view} value={view}>
         {mode !== view ? null : mode === 'list' ? <div className="agenda">{dates.map(date => {
@@ -89,7 +89,7 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule }
                     {!asset && <span className="agenda-text-icon"><FileText size={24}/></span>}
                     {asset?.type.startsWith('image/') && <img loading="lazy" src={asset.url} alt=""/>}
                     {asset?.type.startsWith('video/') && <video preload="metadata" playsInline muted src={asset.url}/>}
-                    <span><small>{post.time} МСК · {statusNames[post.status]}</small>
+                    <span><small>{post.time} МСК · {publicationLabel(post)}</small>
                         <strong>{post.title?.trim() || post.text.split('\n')[0] || 'Без названия'}</strong>
                         {post.networks.map(n => networkNames[n]).join(' · ')}</span>
                     <ChevronRight size={18}/>
