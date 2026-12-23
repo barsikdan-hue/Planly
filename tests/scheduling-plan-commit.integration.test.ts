@@ -24,6 +24,7 @@ test('one transaction preserves content/media/target identity and schedules all 
   assert.deepEqual(await getDb().select().from(postMedia),media);
   const updated=await getDb().select().from(postTargets);for(const old of targets){const row=updated.find(t=>t.id===old.id)!;assert.equal(row.textOverride,old.textOverride);assert.equal(row.socialAccountId,old.socialAccountId);assert.equal(row.active,old.active);if(old.id==='a-VK')assert.equal(row.scheduledAt,null);}
   assert.equal((await getDb().select().from(publications)).length,3);
+  assert.equal(result.receipt.rows[0].fingerprint,input.rows.find(r=>r.postId===result.receipt.rows[0].postId)!.fingerprint);
   assert.deepEqual(result.receipt.rows[0].targetIds,['a-MAX','a-TELEGRAM']);
 });
 test('equivalent-offset replay returns the immutable receipt without new SQL work or queue mirroring',async()=>{

@@ -60,6 +60,7 @@ export const users = pgTable('users', {
   accessExpiresAt: timestamp('access_expires_at', { withTimezone: true, mode: 'date' }),
   passwordHash: text('password_hash'),
   authInitialized: boolean('auth_initialized').notNull().default(false),
+  legalReceipt: jsonb('legal_receipt').$type<import('../lib/server/auth/legal.ts').EnrollmentReceipt>(),
   sessionVersion: integer('session_version').notNull().default(0),
   createdAt,
   updatedAt,

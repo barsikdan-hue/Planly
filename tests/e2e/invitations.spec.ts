@@ -19,7 +19,7 @@ const test = baseTest.extend<object, { inviteRuntime: InviteRuntime }>({
       socket.listen(0, '127.0.0.1', () => { const address = socket.address(); if (!address || typeof address === 'string') { socket.close(); reject(new Error('Loopback port unavailable')); return; } socket.close(() => resolve(address.port)); });
     });
     const backend = `http://127.0.0.1:${port}`, base = `http://localhost:${port}`;
-    const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], { env: { ...process.env, NODE_ENV: 'production' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], { env: { ...process.env, NODE_ENV: 'production', LENTARO_BILLING_MODE: 'TEST', LENTARO_LEGAL_FIXTURE: 'true' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let startup = '';
     const record = (data: Buffer) => { startup = (startup + data.toString()).slice(-2000); };
     server.stdout.on('data', record); server.stderr.on('data', record);
@@ -99,6 +99,11 @@ test('ADMIN manually shares a single-use invite and USER activates an isolated w
     await expect(page.getByText(`Личный кабинет для ${emails[0]}`, { exact: true })).toBeVisible();
     await page.getByLabel('Пароль', { exact: true }).fill(password);
     await page.getByLabel('Подтверждение пароля', { exact: true }).fill(password);
+    const activate = page.getByRole('button', { name: 'Активировать аккаунт', exact: true });
+    await expect(activate).toBeDisabled();
+    await page.getByLabel('Принимаю условия').check();
+    await expect(activate).toBeDisabled();
+    await page.getByLabel('С политикой ознакомился').check();
     await page.getByRole('button', { name: 'Активировать аккаунт', exact: true }).click();
     await expect(page).toHaveURL(`${base}/`);
     const ownWorkspace = () => page.evaluate(async () => {
@@ -158,6 +163,16 @@ test('replacement invitation pasted into the mounted acceptance page replaces in
     expect(new URL(page.url()).hash === '').toBe(true);
     await expect(page.getByText(`Личный кабинет для ${email}`, { exact: true })).toBeVisible();
     await page.getByLabel('Пароль', { exact: true }).fill(password);
+    await page.getByLabel('Принимаю условия').check();
+    await page.getByLabel('С политикой ознакомился').check();
+    const replacement = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/invitations/inspect');
+    await page.evaluate(link => window.location.assign(link), `${base}/invite#token=${token}`);
+    expect((await replacement).status()).toBe(200);
+    await expect(page.getByLabel('Принимаю условия')).not.toBeChecked();
+    await expect(page.getByLabel('С политикой ознакомился')).not.toBeChecked();
+    await page.getByLabel('Пароль', { exact: true }).fill(password);
+    await page.getByLabel('Принимаю условия').check();
+    await page.getByLabel('С политикой ознакомился').check();
     await page.getByLabel('Подтверждение пароля', { exact: true }).fill(`${password}-different`);
     await page.getByRole('button', { name: 'Активировать аккаунт', exact: true }).click();
     await expect(page.locator('.login-error[role="alert"]')).toContainText('Пароли не совпадают');
