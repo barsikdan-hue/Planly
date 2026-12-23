@@ -1,3 +1,4 @@
+import { testEvidence } from './helpers/legal-fixture.ts';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -12,6 +13,7 @@ import { POST as login } from '../app/api/auth/login/route.ts';
 test('M2 endpoints protect origins, hide account existence, and require verified email for login', async () => {
   const dbUrl = new URL(process.env.DATABASE_URL ?? '');
   assert.ok(['127.0.0.1', 'localhost'].includes(dbUrl.hostname) && dbUrl.pathname === '/planly_test');
+  const legal = testEvidence();
   const db = getDb(), key = randomBytes(32);
   const origin = 'https://lentaro.example.test', email = randomUUID() + '@example.test';
   const password = 'm2-synthetic-password';
@@ -38,11 +40,11 @@ test('M2 endpoints protect origins, hide account existence, and require verified
     assert.equal((await register(request({ email, password }, 'https://foreign.example.test'))).status, 403);
     assert.equal((await register(request({ email, password: 'a'.repeat(4200) }))).status, 413);
     assert.equal((await register(request({ email, password, role: 'ADMIN' }))).status, 422);
-    const signup = await register(request({ email, password }));
+    const signup = await register(request({ email, password, legal }));
     assert.equal(signup.status, 202);
     assert.equal(signup.headers.get('cache-control'), 'private, no-store');
     assert.deepEqual(await signup.json(), { accepted: true });
-    const duplicate = await register(request({ email, password }));
+    const duplicate = await register(request({ email, password, legal }));
     assert.equal(duplicate.status, 202);
     assert.deepEqual(await duplicate.json(), { accepted: true });
     const unknownReset = await reset(request({ email: randomUUID() + '@example.test' }));

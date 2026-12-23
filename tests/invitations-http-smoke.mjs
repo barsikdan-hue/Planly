@@ -14,7 +14,7 @@ const local = ['127.0.0.1', 'localhost'].includes(database.hostname) && database
 const docker = process.env.PLANLY_MULTIUSER_HTTP_TEST === 'isolated-ci' && database.hostname === 'postgres' && database.pathname === '/planly';
 assert.ok(local || docker, 'Disposable database required');
 assert.ok(process.env.OWNER_EMAIL?.endsWith('@example.test'), 'Synthetic owner required');
-const base = process.env.PLANLY_MULTIUSER_BASE_URL || 'http://127.0.0.1:4320';
+const base = 'http://127.0.0.1:4320';
 assert.ok(['localhost', '127.0.0.1'].includes(new URL(base).hostname), 'Loopback HTTP required');
 // Each standalone smoke process must supply its own disposable storage config.
 process.env.S3_ENDPOINT ||= 'http://127.0.0.1:1';
@@ -45,14 +45,26 @@ async function login(email) {
   const cookie = cookieFrom(response); cookies.push(cookie); return cookie;
 }
 try {
+  const existing = process.env.PLANLY_MULTIUSER_BASE_URL;
+  if (existing) {
+    assert.ok(docker && existing === 'http://localhost:3000', 'Isolated Compose only');
+    const read = path => fetch(existing + path, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+    assert.equal((await read('/api/health')).status, 200);
+    assert.equal((await read('/api/legal')).status, 404, 'Ordinary web must not expose TEST documents');
+  }
   const owner = await ensureOwner();
   const beforeOwner = (await db.select().from(users).where(eq(users.id, owner.id)))[0];
-  if (!process.env.PLANLY_MULTIUSER_BASE_URL) {
-    server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', '4320'], { env: { ...process.env, NODE_ENV: 'production' }, stdio: 'ignore', windowsHide: true });
+  {
+    server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', '4320'], { env: { ...process.env, NODE_ENV: 'production', LENTARO_BILLING_MODE: 'TEST', LENTARO_LEGAL_FIXTURE: 'true' }, stdio: 'ignore', windowsHide: true });
     const deadline = Date.now() + 30000; let ready = false;
     while (Date.now() < deadline && server.exitCode === null) { try { ready = (await api('/api/health')).ok; } catch {} if (ready) break; await delay(200); }
     assert.ok(ready, 'Compiled HTTP startup');
   }
+  const docs = await (await api('/api/legal')).json();
+  const legal = {
+    terms: { version: docs.terms.version, hash: docs.terms.hash, accepted: true },
+    policy: { version: docs.policy.version, hash: docs.policy.hash, read: true },
+  };
   const adminCookie = await login(process.env.OWNER_EMAIL);
   const ownerSessions = await db.select().from(sessions).where(eq(sessions.userId, owner.id));
   await expectStatus(await api('/api/admin/invitations'), 401, 'Anonymous admin API');
@@ -72,18 +84,18 @@ try {
     const list = await expectStatus(await api('/api/admin/invitations', adminCookie), 200, 'Private invitation list');
     assert.ok(!(await list.text()).includes(token), 'List must never return activation token');
   }
-  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { token: a.token, password: 'short' }), 422, 'Password policy');
-  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { token: a.token, password, email: emails[1] }), 422, 'Forged email');
-  for (const forged of [{ role: 'ADMIN' }, { userId: owner.id }]) await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { token: a.token, password, ...forged }), 403, 'Forged identity');
-  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { token: a.token, password }, { origin: 'https://foreign.example', 'sec-fetch-site': 'cross-site' }), 403, 'CSRF activation');
+  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { legal, token: a.token, password: 'short' }), 422, 'Password policy');
+  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { legal, token: a.token, password, email: emails[1] }), 422, 'Forged email');
+  for (const forged of [{ role: 'ADMIN' }, { userId: owner.id }]) await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { legal, token: a.token, password, ...forged }), 403, 'Forged identity');
+  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { legal, token: a.token, password }, { origin: 'https://foreign.example', 'sec-fetch-site': 'cross-site' }), 403, 'CSRF activation');
   const inspected = await expectStatus(await api('/api/auth/invitations/inspect', '', 'POST', { token: a.token }), 200, 'Inspect invitation');
   const inspectedBody = await inspected.json(); assert.equal(inspectedBody.email, emails[0]); assert.ok(!JSON.stringify(inspectedBody).includes(a.token), 'Inspection does not echo token');
-  const acceptedA = await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { token: a.token, password }), 200, 'Activate A');
+  const acceptedA = await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { legal, token: a.token, password }), 200, 'Activate A');
   const aCookie = cookieFrom(acceptedA); cookies.push(aCookie);
-  const races = await Promise.all(Array.from({ length: 2 }, () => api('/api/auth/invitations/accept', '', 'POST', { token: b.token, password })));
+  const races = await Promise.all(Array.from({ length: 2 }, () => api('/api/auth/invitations/accept', '', 'POST', { legal, token: b.token, password })));
   assert.deepEqual(races.map(response => response.status).sort(), [200, 410], 'Atomic parallel activation');
   const bCookie = cookieFrom(races.find(response => response.status === 200)); cookies.push(bCookie);
-  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { token: a.token, password }), 410, 'Replay activation');
+  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { legal, token: a.token, password }), 410, 'Replay activation');
   const invited = await db.select().from(users).where(inArray(users.email, emails.slice(0, 2)));
   assert.equal(invited.length, 2, 'Exactly one user per invited email');
   assert.ok(invited.every(user => user.role === 'USER' && user.accessState === 'ACTIVE' && user.authInitialized), 'Invitation fixes USER role and access');
@@ -116,10 +128,10 @@ try {
   const revoked = await invite(emails[2]);
   await expectStatus(await api(`/api/admin/invitations/${revoked.id}`, adminCookie, 'DELETE'), 200, 'Revoke invitation');
   await expectStatus(await api('/api/auth/invitations/inspect', '', 'POST', { token: revoked.token }), 410, 'Revoked inspect');
-  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { token: revoked.token, password }), 410, 'Revoked activation');
+  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { legal, token: revoked.token, password }), 410, 'Revoked activation');
   const expired = await invite(emails[3]);
   await db.update(userInvitations).set({ expiresAt: new Date(0) }).where(eq(userInvitations.id, expired.id));
-  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { token: expired.token, password }), 410, 'Expired activation');
+  await expectStatus(await api('/api/auth/invitations/accept', '', 'POST', { legal, token: expired.token, password }), 410, 'Expired activation');
   const finalList = await expectStatus(await api('/api/admin/invitations', adminCookie), 200, 'Invitation states');
   const listed = (await finalList.json()).invitations;
   for (const [email, status] of [[emails[0], 'ACCEPTED'], [emails[1], 'ACCEPTED'], [emails[2], 'REVOKED'], [emails[3], 'EXPIRED']]) assert.equal(listed.find(row => row.email === email)?.status, status, 'Correct invitation state');
