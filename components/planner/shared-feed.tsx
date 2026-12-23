@@ -6,7 +6,7 @@ import {Button} from '@/components/ui/button';
 import {SwipePlanner,type SwipeApproval} from './swipe-planner';
 import type {LibraryItemDto} from '@/lib/contracts/library';
 import type {SharedLibraryItemDto} from '@/lib/contracts/shared-library';
-import type {SocialAccountDto} from '@/lib/contracts/planner';
+import {isSocialAccountUsable,type SocialAccountDto} from '@/lib/contracts/planner';
 import type {SlotQuery} from '@/lib/contracts/swipe-planner';
 import {readSharedJournal,retrySharedDecision,submitSharedDecision,type SharedDecisionOutcome,type SharedJournalEntry} from '@/lib/client/shared-feed-recovery';
 import type {SharedFeedDecisionInput} from '@/lib/contracts/shared-feed';
@@ -20,6 +20,8 @@ const failure=(error:unknown)=>error instanceof Error?error.message:'Не уда
 export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSaved,onClose,onWrite,onOpenPost}:Props){
  const [initialJournal]=useState(()=>{try{return {pending:typeof window==='undefined'?[]:readSharedJournal(window.localStorage,ownerContext.id).pending,error:null};}catch(cause){return {pending:[],error:failure(cause)};}});
  const [items,setItems]=useState<SharedLibraryItemDto[]>([]),[loading,setLoading]=useState(true),[working,setWorking]=useState(false),[pending,setPending]=useState<SharedJournalEntry[]>(initialJournal.pending),[error,setError]=useState<string|null>(null),[journalError,setJournalError]=useState<string|null>(initialJournal.error),[notice,setNotice]=useState<string|null>(null),[refresh,setRefresh]=useState(0);
+ const [readError,setReadError]=useState<{message:string;expired:boolean}|null>(null);
+ const onlyVk=accounts.some(a=>a.provider==='vk'&&isSocialAccountUsable(a))&&!accounts.some(a=>a.provider!=='vk'&&isSocialAccountUsable(a));
  const mounted=useRef(false),locked=useRef(false);
  const [slotRevision,setSlotRevision]=useState(0);
  const current=useCallback(()=>mounted.current&&isOwnerCurrent(ownerContext),[isOwnerCurrent,ownerContext]);
@@ -31,9 +33,9 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
  useEffect(()=>{
   const controller=new AbortController();
   void fetch('/api/shared-feed',{cache:'no-store',signal:controller.signal}).then(async response=>{
-   if(!response.ok)throw Error(response.status===401?'Сессия истекла. Войди снова.':'Не удалось загрузить готовые материалы.');
-   const result=feedSchema.parse(await response.json());if(current()&&!controller.signal.aborted)setItems(result.items);
-  }).catch(cause=>{if(current()&&!controller.signal.aborted)setError(failure(cause));}).finally(()=>{if(current()&&!controller.signal.aborted)setLoading(false);});
+   if(!response.ok)throw Object.assign(Error(response.status===401?'Сессия истекла. Войди снова.':'Не удалось загрузить готовые материалы.'),{status:response.status});
+   const result=feedSchema.parse(await response.json());if(current()&&!controller.signal.aborted){setItems(result.items);setReadError(null);}
+  }).catch(cause=>{if(current()&&!controller.signal.aborted)setReadError({message:failure(cause),expired:cause?.status===401});}).finally(()=>{if(current()&&!controller.signal.aborted)setLoading(false);});
   return()=>controller.abort();
  },[current,refresh]);
  const cards=useMemo<LibraryItemDto[]>(()=>items.map(item=>({id:item.id,title:item.title,text:item.text,status:'READY',mediaIds:item.media.map((_,i)=>`${item.id}:${i}`),sourcePostId:null,createdAt:item.updatedAt,updatedAt:item.updatedAt})),[items]);
@@ -80,11 +82,13 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
   finally{locked.current=false;if(current()){setWorking(false);readJournal();}}
  };
  return <div className="shared-feed">
+  {readError&&<p className="notice error" role="alert">{readError.message} {readError.expired?<a href="/login">Войти</a>:cards.length>0?'Показан последний загруженный список. Обнови его перед выбором.':null}</p>}
+  {onlyVk&&<p className="notice">Из этой ленты можно запланировать пост для Telegram или MAX. Для VK перейди в <a href="#content">Мои материалы</a> → «Заготовки» → «Общие», добавь доступный материал себе и открой копию в редакторе. Выбери только VK; подходят текст и фотографии JPEG/PNG.</p>}
   {error&&<p className="notice error" role="alert">{error}</p>}
   {journalError&&<p className="notice error" role="alert">{journalError}</p>}
   {notice&&<p className="notice" role="status">{notice}</p>}
   {pending.map(entry=><div className="notice" key={entry.input.operationId}><p>Предыдущий выбор пока не подтверждён. Проверка использует сохранённый запрос.</p><Button disabled={working||!!journalError} onClick={()=>{void recover(entry);}}>Проверить результат выбора</Button></div>)}
-  <Button className="feed-refresh" title="Обновить ленту" aria-label="Обновить ленту" variant="ghost" disabled={working||loading} onClick={()=>{setError(null);setRefresh(value=>value+1);readJournal();}}><RefreshCw size={17}/></Button>
-  {loading?<p role="status">Открываем готовый контент…</p>:<SwipePlanner onAddItem={onWrite} slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||!!journalError||!!error} pending={pending.length>0} presentation={{heading:'Готовые посты',description:cards.length ? 'Проверь дату и соцсети перед добавлением в календарь.' : 'Можно написать свой пост.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
+  <Button className="feed-refresh" title="Обновить ленту" aria-label="Обновить ленту" variant="ghost" disabled={working||loading||!!readError?.expired} onClick={()=>{setLoading(true);setError(null);setRefresh(value=>value+1);readJournal();}}><RefreshCw size={17}/></Button>
+  {loading?<p role="status">Открываем готовый контент…</p>:readError&&(!cards.length||readError.expired)?null:<SwipePlanner onAddItem={onWrite} slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||!!journalError||!!error||!!readError} pending={pending.length>0} presentation={{heading:'Готовые посты',description:cards.length ? 'Проверь дату и соцсети перед добавлением в календарь.' : 'Можно написать свой пост.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
  </div>;
 }

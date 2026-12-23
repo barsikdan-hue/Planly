@@ -15,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={failReadOnce?:boolean;rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -64,7 +64,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
    if(path==='/api/access')return reply({expiresAt:null,canPublish:true});
    if(path==='/api/library-items'){f.libraryReads++;return reply(f.privateItems.get(f.owner)??[]);}
    if(path==='/api/media')return reply(f.privateMedia.get(f.owner)??[]);
-   if(path==='/api/shared-feed'){f.feedReads++;return reply({items:ownItems()});}
+   if(path==='/api/shared-feed'){f.feedReads++;if(f.failReadOnce){f.failReadOnce=false;return reply({error:'fixture only'},503);}return reply({items:ownItems()});}
    if(path==='/api/library/batch-consent/preview')return reply({eligible:false});
    if(path==='/api/admin/shared-library')return reply({sourceIds:[]});
   }
@@ -145,6 +145,17 @@ async function begin(page:Page){const feed=page.getByRole('region',{name:'Гот
 async function journal(page:Page,owner='feed-a'){return page.evaluate(owner=>Object.keys(localStorage).filter(key=>key.startsWith(`lentaro:shared-decision:v1:${owner}:`)).map(key=>JSON.parse(localStorage.getItem(key)!)),owner);}
 async function noOverflow(page:Page){expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await expect(page.locator('nextjs-portal,vite-error-overlay')).toHaveCount(0);}
 async function captureEvidence(page:Page,name:string){const directory=process.env.PLANLY_SHARED_FEED_EVIDENCE_DIR;if(!directory)return;await mkdir(directory,{recursive:true});await page.screenshot({path:join(directory,name+'.png'),fullPage:true});}
+
+test('failed first catalogue read is not an empty catalogue; retry only reads',async({page,feed})=>{
+ feed.failReadOnce=true;feed.items=[];
+ await page.goto('/#feed');
+ await expect(page.getByRole('alert').filter({hasText:'Не удалось загрузить готовые материалы.'})).toBeVisible();
+ await expect(page.getByText('Пока нет новых материалов редакции',{exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Обновить ленту'}).click();
+ await expect(page.getByText('Пока нет новых материалов редакции',{exact:true})).toBeVisible();
+ await expect(page.getByRole('alert').filter({hasText:'Не удалось загрузить готовые материалы.'})).toHaveCount(0);
+ expect(feed.feedReads).toBe(2);expect(feed.requests).toEqual([]);
+});
 
 test('feed deep link opens ready shared content after profile hydration',async({page,feed})=>{
  await page.goto('/');await expect(page.locator('.profile-button')).toContainText('Агент А');await page.getByRole('button',{name:'Выбрать готовый пост',exact:true}).click();await expect(page.getByRole('heading',{name:'Готовые посты',exact:true})).toBeVisible();await begin(page);await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');expect(feed.requests).toHaveLength(0);
