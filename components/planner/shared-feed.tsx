@@ -54,6 +54,7 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
  };
  const decide=async(item:LibraryItemDto,approval?:SwipeApproval)=>{
   if(!current())return {status:'stale'} as const;
+  if(readError || loading)throw Error('Обнови список материалов перед выбором.');
   if(locked.current)throw Error('Проверяем предыдущий выбор.');
   const source=items.find(value=>value.id===item.id);if(!source)throw Error('Материал изменился. Обнови ленту.');
   let input:SharedFeedDecisionInput;
@@ -89,6 +90,6 @@ export function SharedFeed({ownerContext,isOwnerCurrent,accounts,onPreview,onSav
   {notice&&<p className="notice" role="status">{notice}</p>}
   {pending.map(entry=><div className="notice" key={entry.input.operationId}><p>Предыдущий выбор пока не подтверждён. Проверка использует сохранённый запрос.</p><Button disabled={working||!!journalError} onClick={()=>{void recover(entry);}}>Проверить результат выбора</Button></div>)}
   <Button className="feed-refresh" title="Обновить ленту" aria-label="Обновить ленту" variant="ghost" disabled={working||loading||!!readError?.expired} onClick={()=>{setLoading(true);setError(null);setRefresh(value=>value+1);readJournal();}}><RefreshCw size={17}/></Button>
-  {loading?<p role="status">Открываем готовый контент…</p>:readError&&(!cards.length||readError.expired)?null:<SwipePlanner onAddItem={onWrite} slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||!!journalError||!!error||!!readError} pending={pending.length>0} presentation={{heading:'Готовые посты',description:cards.length ? 'Проверь дату и соцсети перед добавлением в календарь.' : 'Можно написать свой пост.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
+  {loading&&!cards.length?<p role="status">Открываем готовый контент…</p>:readError&&(!cards.length||readError.expired)?null:<SwipePlanner onAddItem={onWrite} slotRevision={slotRevision} origin="dashboard" items={cards} media={media} socialAccounts={accounts} providerOptions={['telegram','max']} editable={false} busy={working||loading||!!journalError||!!error||!!readError} pending={pending.length>0} presentation={{heading:'Готовые посты',description:cards.length ? 'Проверь дату и соцсети перед добавлением в календарь.' : 'Можно написать свой пост.',rejected:'Материал в личном архиве',empty:'Пока нет новых материалов редакции'}} onPreview={onPreview} onApprove={decide} onReject={item=>decide(item)} onEdit={()=>{}} onClose={onClose} onOpenPost={onOpenPost}/>}
  </div>;
 }

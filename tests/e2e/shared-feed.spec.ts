@@ -15,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={failReadOnce?:boolean;rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={vkOnly?:boolean;failReadOnce?:boolean;rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -24,7 +24,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const ownedResults=()=>[...f.results.entries()].filter(([key])=>key.startsWith(f.owner+':')).map(([,result])=>result);
  const ownItems=()=>f.items.filter(item=>!ownedResults().some(result=>result.receipt.shareId===item.id&&result.receipt.sourceRevision===item.updatedAt));
  const profile=()=>({id:f.owner,email:`${f.owner}@example.invalid`,displayName:f.owner==='feed-a'?'Агент А':'Агент Б'});
- const accounts=()=>['telegram','max'].map((provider,i)=>({id:`${f.owner}-${provider}`,provider,providerAccountId:`-${f.owner}-${i}`,displayName:provider==='telegram'?'Telegram':'MAX',enabled:true,connectionStatus:'CONNECTED',connection:{mode:'verified-user',ready:true,reason:null,state:'enabled',accountHint:provider,bindingRevision:1,checkedAt:stamp,actions:[]}}));
+ const accounts=()=>(f.vkOnly?['vk']:['telegram','max']).map((provider,i)=>({id:`${f.owner}-${provider}`,provider,providerAccountId:`-${f.owner}-${i}`,displayName:provider==='telegram'?'Telegram':provider==='vk'?'VK':'MAX',enabled:true,connectionStatus:'CONNECTED',connection:{mode:'verified-user',ready:true,reason:null,state:'enabled',accountHint:provider,bindingRevision:1,checkedAt:stamp,actions:[]}}));
  const sentinel=():PostDto=>({id:'poll-sentinel',title:'Служебный fixture',baseText:'Синтетический пост для запуска проверки владельца',status:'READY',mediaIds:[],createdAt:stamp,updatedAt:stamp,targets:[{id:'sentinel-target',socialAccountId:`${f.owner}-telegram`,provider:'telegram',textOverride:null,scheduledAt:tomorrow.toISOString(),publication:{status:'SCHEDULED',remoteId:null,remoteUrl:null,error:null}}]});
  await context.routeWebSocket('**/*',socket=>{unexpected.push('WebSocket');socket.close();});
  await context.route('**/*',async route=>{
@@ -145,6 +145,26 @@ async function begin(page:Page){const feed=page.getByRole('region',{name:'Гот
 async function journal(page:Page,owner='feed-a'){return page.evaluate(owner=>Object.keys(localStorage).filter(key=>key.startsWith(`lentaro:shared-decision:v1:${owner}:`)).map(key=>JSON.parse(localStorage.getItem(key)!)),owner);}
 async function noOverflow(page:Page){expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await expect(page.locator('nextjs-portal,vite-error-overlay')).toHaveCount(0);}
 async function captureEvidence(page:Page,name:string){const directory=process.env.PLANLY_SHARED_FEED_EVIDENCE_DIR;if(!directory)return;await mkdir(directory,{recursive:true});await page.screenshot({path:join(directory,name+'.png'),fullPage:true});}
+
+test('a VK-only agent sees the personal copy path, not a direct VK swipe',async({page,feed})=>{
+ feed.vkOnly=true;
+ await page.goto('/#feed');
+ const note=page.locator('.shared-feed > .notice').filter({hasText:'Из этой ленты можно запланировать'});
+ await expect(note.getByRole('link',{name:'Мои материалы'})).toHaveAttribute('href','#content');
+ await expect(note).toContainText('JPEG/PNG');expect(feed.requests).toEqual([]);
+});
+
+test('a failed refresh keeps cached material visible but prevents using an unverified list',async({page,feed})=>{
+ await page.goto('/#feed');await begin(page);
+ await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');
+ feed.failReadOnce=true;await page.getByRole('button',{name:'Обновить ленту'}).click();
+ await expect(page.getByRole('alert').filter({hasText:'Показан последний загруженный список'})).toBeVisible();
+ await expect(page.locator('.swipe-card')).toContainText('Общий материал 1');
+ await expect(page.getByRole('button',{name:'В календарь',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Не нравится',exact:true})).toBeDisabled();
+ await page.getByRole('button',{name:'Обновить ленту'}).click();
+ await expect(page.getByRole('button',{name:'Не нравится',exact:true})).toBeEnabled();expect(feed.requests).toEqual([]);
+});
 
 test('failed first catalogue read is not an empty catalogue; retry only reads',async({page,feed})=>{
  feed.failReadOnce=true;feed.items=[];
