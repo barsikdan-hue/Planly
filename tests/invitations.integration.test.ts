@@ -1,3 +1,4 @@
+import { testEvidence } from './helpers/legal-fixture.ts';
 import test, { beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -31,13 +32,14 @@ async function create(email = `${randomUUID()}@example.test`) {
   assert.equal(response.status, 201);
   return response.json();
 }
-async function activate(token: string, extra = {}) { return accept.POST(request('/api/auth/invitations/accept', '', 'POST', {token,password,...extra})); }
+async function activate(token: string, extra = {}) { return accept.POST(request('/api/auth/invitations/accept', '', 'POST', {token,password,legal:testEvidence(),...extra})); }
 function cookie(response: Response) {
   const match=response.headers.get('set-cookie')?.match(/planly_session=([^;]+)/);
   assert.ok(Boolean(match),'Expected an authenticated session cookie');
   return match![1];
 }
 beforeEach(async () => {
+  testEvidence();
   admin ??= await import('../app/api/admin/invitations/route.ts');
   inspect ??= await import('../app/api/auth/invitations/inspect/route.ts');
   accept ??= await import('../app/api/auth/invitations/accept/route.ts');

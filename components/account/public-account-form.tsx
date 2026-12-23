@@ -1,4 +1,5 @@
 'use client';
+import { useLegal } from './legal-fields';
 
 import Link from 'next/link.js';
 import { useRef, useState, type FormEvent } from 'react';
@@ -11,6 +12,7 @@ const forms = {
 
 export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
   const form = forms[mode];
+  const legal = useLegal(mode === 'register');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -20,12 +22,12 @@ export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (legal.blocked || submitting.current) return;
     submitting.current = true;
     setBusy(true); setError(''); setNotice('');
     try {
       const response = await fetch(form.action, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form.password ? { email, password } : { email }) });
+        body: JSON.stringify(mode === 'register' ? { email, password, legal: legal.proof } : form.password ? { email, password } : { email }) });
       if (response.status === 202) {
         setPassword('');
         setNotice('Если запрос можно выполнить, письмо со ссылкой придёт на указанный адрес.');
@@ -40,6 +42,7 @@ export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
     <div className="login-brand">Lentaro</div>
     <h1>{form.title}</h1>
     <form onSubmit={submit}>
+      {legal.fields}
       <label htmlFor="account-email">Email</label>
       <input id="account-email" type="email" autoComplete="email" required maxLength={320} value={email}
         disabled={busy} onChange={event => setEmail(event.target.value)} />
@@ -51,7 +54,7 @@ export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
       </>}
       {error && <p role="alert" className="login-error">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      <button type="submit" disabled={busy}>{busy ? 'Отправляем…' : form.button}</button>
+      <button type="submit" disabled={busy || legal.blocked}>{busy ? 'Отправляем…' : form.button}</button>
     </form>
     <nav className="account-links" aria-label="Вход"><Link href="/login">Войти в Lentaro</Link></nav>
   </section></main>;
