@@ -1099,7 +1099,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false }: {
             await refreshSourceLibrary(post, result);
             if(!isOwnerCurrent(context))return;
             if (result.updateError) throw result.updateError;
-            if (cleared) navigate('content');
+            if (cleared) navigate('content/publications');
             toast.success(result.belongsToEditor ? 'Пост передан в очередь. Ждём подтверждения площадки.' : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
         } catch(error) {if(isOwnerCurrent(context)){noteEditConflict(post, error); toast.error(errorMessage(error,'Не удалось отправить пост в очередь.'));}}
         finally {if(isOwnerCurrent(context)){saveLock.current=false;setSaveBusy(false);}}

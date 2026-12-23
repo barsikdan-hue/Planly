@@ -20,6 +20,31 @@ test('publication subtab survives real Back, Forward and refresh; legacy content
   await expect(prepared).toHaveAttribute('aria-selected','true');await expect(page).toHaveURL(/#content$/);
 });
 
+test('confirmed immediate submission opens Publications on synthetic queue receipt, not Prepared',async({page})=>{
+  const writes:string[]=[];const text='Локальный проверочный пост';
+  const stamp='2026-10-12T10:00:00Z';let queued:object|null=null;
+  await page.route('http://127.0.0.1:4318/api/bootstrap',async route=>{
+    if(route.request().method()!=='GET')return route.fallback();
+    const snapshot=await(await route.fetch()).json();
+    await route.fulfill({json:{...snapshot,posts:queued?[queued]:[],socialAccounts:snapshot.socialAccounts.map((a:{provider:string})=>a.provider==='telegram'?{...a,providerAccountId:'-10000000001',displayName:'Тестовый канал'}:a)}});
+  });
+  // Fulfil the only allowed POST in memory. Never forward a send to the fixture server or social network.
+  await page.route('http://127.0.0.1:4318/api/posts',async route=>{
+    if(route.request().method()!=='POST')return route.fallback();
+    const input=route.request().postDataJSON();writes.push(input.baseText);
+    expect(input.baseText).toBe(text);expect(input.targets.map((t:{provider:string})=>t.provider)).toEqual(['telegram']);
+    queued={...input,id:'local-queue-receipt',title:null,createdAt:stamp,updatedAt:stamp,targets:input.targets.map((t:object)=>({...t,id:'local-target',socialAccountId:'harness-telegram',publication:{status:'QUEUED',remoteId:null,remoteUrl:null,error:null}}))};
+    return route.fulfill({status:201,json:queued});
+  });
+  await page.goto('/');await page.getByRole('button',{name:'Написать свой пост',exact:true}).click();
+  await page.getByRole('textbox',{name:'Текст публикации'}).fill(text);
+  await page.getByRole('button',{name:'Опубликовать сейчас',exact:true}).click();
+  const confirm=page.getByRole('button',{name:'Отправить сейчас',exact:true});await expect(confirm).toBeVisible();expect(writes).toEqual([]);
+  await confirm.click();await expect(page).toHaveURL(/#content\/publications$/);
+  await expect(page.getByRole('tab',{name:'Публикации',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(page.locator('.content-card').getByRole('button',{name:text,exact:true})).toBeVisible();expect(writes).toEqual([text]);
+});
+
 test('title search finds the displayed name and notifications open this failed post without retry',async({page})=>{
   const named='Сочи в феврале', stamp='2026-10-12T10:00:00Z';
   await page.route('http://127.0.0.1:4318/api/bootstrap',async route=>{
