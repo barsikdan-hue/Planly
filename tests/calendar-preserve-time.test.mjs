@@ -1,12 +1,12 @@
 import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'; import assert from 'node:assert/strict';
 import ts from 'typescript';
-import { blankPost, movePost, toSavePostInput, fromServerPost } from '../lib/planner.ts';
+import { blankPost, movePost, toSavePostInput, fromServerPost, publicationLabel } from '../lib/planner.ts';
 const jsx=(type,props)=>({type,props});
-const mocks={'react':{useState:()=>[],useRef:()=>({current:null}),useEffect:()=>{}},'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/planner':{day:()=> '2026-12-23',addDays:(date,n)=>new Date(Date.parse(date+'T12:00Z')+n*86400000).toISOString().slice(0,10),networkNames:{},statusNames:{}},'./common':{dateLabel:d=>d},'@/lib/post-media':{orderedPostMedia:()=>[]}};
+const mocks={'react':{useState:()=>[],useRef:()=>({current:null}),useEffect:()=>{}},'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/planner':{day:()=> '2026-12-23',addDays:(date,n)=>new Date(Date.parse(date+'T12:00Z')+n*86400000).toISOString().slice(0,10),networkNames:{},publicationLabel},'./common':{dateLabel:d=>d},'@/lib/post-media':{orderedPostMedia:()=>[]}};
 function run(file,modeKey,status='scheduled',blocked=false,id='a',time='23:47'){
  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  mocks.react.useState=v=>[v==='week'?modeKey:v,()=>{}];const out={};vm.runInNewContext(code,{exports:out,require:n=>mocks[n]??{}});
- const post={id:'a',status,date:'2026-12-23',time,text:'post',networks:[],editBlockedReason:blocked?'locked':undefined};let res=[],creates=[];
+ const post={id:'a',status,date:'2026-12-23',time,text:'post',networks:[],targets:[],editBlockedReason:blocked?'locked':undefined};let res=[],creates=[];
  const root=out.Calendar({posts:[post],reschedule:(...a)=>res.push(a),createPost:(...a)=>creates.push(a),openPost:()=>{}});
  const nodes=[];function walk(n){if(Array.isArray(n)){n.forEach(walk);return}if(!n||!n.props)return;nodes.push(n);walk(n.props.children)}walk(root);
  const target=nodes.filter(n=>n.props.onDrop)[modeKey==='month'?35:13];assert.ok(target);target.props.onDrop({preventDefault(){},dataTransfer:{getData:()=>id}});
