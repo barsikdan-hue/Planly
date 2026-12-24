@@ -1,0 +1,21 @@
+name: B11b isolated pilot measurement (one shot)
+
+on:
+  push:
+    branches: [dot/b11b-one-shot-e204-ea96eef0]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: github.repository == 'barsikdan-hue/Planly' && github.ref == 'refs/heads/dot/b11b-one-shot-e204-ea96eef0' && github.event.created == true && github.event.deleted == false && github.run_attempt == 1
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Run exact synthetic two-CPU pilot measurement
+        run: bash scripts/b11b-one-shot-ci.sh
