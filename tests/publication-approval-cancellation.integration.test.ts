@@ -247,21 +247,37 @@ test('native transaction rollback preserves marker schedule and AUTH when siblin
 });
 
 test('actual BullMQ active job cannot be removed; committed DB cancellation fences resumed worker and completion',async()=>{
- await fixture();await openSibling();const queue=getPublicationQueue();await queue.obliterate({force:true});
+ await fixture();await openSibling();const queue=getPublicationQueue();await queue.waitUntilReady();await queue.obliterate({force:true});
  let release!:()=>void,enter!:(job:Job)=>void,complete!:()=>void;
  const gate=new Promise<void>(r=>release=r),entered=new Promise<Job>(r=>enter=r),completed=new Promise<void>(r=>complete=r);
  const worker=new Worker(PUBLICATION_QUEUE_NAME,async job=>{enter(job);await gate;await processPublicationJob(job);},{connection:getRedisConnection()});
  worker.on('completed',()=>complete());
+ const previousFetch=globalThis.fetch;let providerCalls=0;
+ globalThis.fetch=async()=>{providerCalls++;throw new Error('Cancelled or AUTH publication must not reach transport');};
  try {
   await ensurePublicationJob('r2-open',new Date(0));const job=await entered;
   assert.equal(await job.getState(),'active');await assert.rejects(()=>job.remove(),/locked|lock/i);
   await cancelPublicationApproval('r2-synthetic-session','r2-post','r2-target',input,{now:options.now});
   assert.equal(await job.getState(),'active');assert.equal((await snapshot()).history.find(row=>row.id==='r2-open')?.status,'CANCELLED');
-  release();await completed;assert.equal(await queue.getJob('r2-open'),undefined);
+  // The failed best-effort removal retires the bounded producer generation.
+  // The independent worker still owns its active job; inspect via a new handle.
+  assert.ok(queue.closing,'failed mirror must retire its producer');await queue.closing;
+  assert.equal((await queue.client).status,'end');
+  const recovered=getPublicationQueue();assert.notEqual(recovered,queue);await recovered.waitUntilReady();
+  assert.equal(await (await recovered.getJob('r2-open'))?.getState(),'active');
+  release();await completed;assert.equal(await recovered.getJob('r2-open'),undefined);
   const authCompleted=new Promise<void>((resolve,reject)=>{worker.once('completed',()=>resolve());worker.once('failed',(_job,error)=>reject(error));});
   await ensurePublicationJob('r2-auth',new Date(0));await authCompleted;
   assert.equal((await snapshot()).history.find(row=>row.id==='r2-auth')?.status,'REQUIRES_RECONNECT');
- }finally{release();await worker.close();await queue.obliterate({force:true});}
+  assert.equal(providerCalls,0);
+ }finally{
+  release();
+  try{
+   await worker.close();
+   // Never use a possibly retired producer handle for fixture cleanup.
+   const cleanup=getPublicationQueue();await cleanup.waitUntilReady();await cleanup.obliterate({force:true});
+  }finally{try{await closePublicationQueue();}finally{globalThis.fetch=previousFetch;}}
+ }
 });
 
 test('verified USER cancel release rebind copy draft then fresh approval gets new identities/current pointer',async()=>{
