@@ -1,3 +1,4 @@
+import { publicationBlocked } from '../publication-interlock.ts';
 import { Queue, type JobsOptions } from 'bullmq';
 import { getRedisConnection } from './redis.ts';
 
@@ -30,6 +31,7 @@ export function getPublicationQueue(): Queue<PublicationJob> {
 }
 
 export async function ensurePublicationJob(publicationId: string, runAt: Date): Promise<boolean> {
+  if (publicationBlocked()) return false;
   const queue = getPublicationQueue();
   const existing = await queue.getJob(publicationId);
   const desiredRunAt = runAt.getTime();

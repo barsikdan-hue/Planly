@@ -72,6 +72,9 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Worker probe identity tests
+        run: python3 -B tests/publication_worker_probe_test.py
+
       - name: Build
         run: pnpm build
 

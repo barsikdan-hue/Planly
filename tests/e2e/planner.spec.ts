@@ -94,10 +94,27 @@ test('VK editor displays and submits the same community', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Текст публикации' }).fill('Синтетический пост для VK');
   await page.getByRole('checkbox', { name: 'VK', exact: true }).check();
   await expect(page.getByText('Сообщество VK · Тестовое сообщество · ID 12345')).toBeVisible();
+  // A new draft selects Telegram by default. This case targets VK alone.
+  await page.getByRole('checkbox', { name: 'Telegram', exact: true }).uncheck();
+  const postWrites: string[] = [];
+  page.on('request', req => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/posts') postWrites.push(req.url());
+  });
+  const open = page.getByRole('button', { name: 'Опубликовать сейчас', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Отправить пост сейчас?' });
+  await open.click();
+  await expect(dialog).toContainText('VK: Тестовое сообщество (-12345)');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  expect(postWrites).toHaveLength(0);
+  await open.click();
+  const confirm = dialog.getByRole('button', { name: 'Отправить сейчас', exact: true });
+  await confirm.focus();
   const request = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === '/api/posts');
-  await page.getByRole('button', { name: 'Опубликовать сейчас', exact: true }).click();
+  await confirm.press('Enter');
   expect((await request).postDataJSON()).toMatchObject({ expectedVkDestinationId: '-12345' });
   await expect(page.getByText('Пост передан в очередь. Ждём подтверждения площадки.')).toBeVisible();
+  expect(postWrites).toHaveLength(1);
 });
 
 for (const available of [false, true]) {
