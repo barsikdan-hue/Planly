@@ -1,3 +1,4 @@
+import { requireDisposableFixture } from '../helpers/disposable-fixture.mjs';
 import { test as baseTest, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -12,6 +13,7 @@ import { hashOwnerPassword } from '../../lib/server/auth/password.ts';
 type ManagementRuntime = { backend: string; base: string };
 const test = baseTest.extend<object, { managementRuntime: ManagementRuntime }>({
   managementRuntime: [async ({ browser }, provide) => {
+    await requireDisposableFixture();
     expect(browser.version().length > 0).toBe(true);
     const database = new URL(process.env.DATABASE_URL ?? '');
     expect(['localhost', '127.0.0.1'].includes(database.hostname) && database.pathname === '/planly_test').toBe(true);

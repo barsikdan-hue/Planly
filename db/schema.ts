@@ -60,6 +60,7 @@ export const users = pgTable('users', {
   accessExpiresAt: timestamp('access_expires_at', { withTimezone: true, mode: 'date' }),
   passwordHash: text('password_hash'),
   authInitialized: boolean('auth_initialized').notNull().default(false),
+  legalReceipt: jsonb('legal_receipt').$type<import('../lib/server/auth/legal.ts').EnrollmentReceipt>(),
   sessionVersion: integer('session_version').notNull().default(0),
   createdAt,
   updatedAt,
@@ -137,8 +138,9 @@ export const accountDeletionTasks = pgTable('account_deletion_tasks', {
   createdAt,
 });
 
-// Registered before external PUT. Unknown outcomes remain held for readback;
-// only completed PUTs with failed metadata can enter automatic compensation.
+// Registered before external PUT. Unknown outcomes remain held for readback.
+// Cleanup-ready intents cover confirmed PUTs with failed metadata, or known
+// owned objects whose media metadata was deleted in the same transaction.
 export const mediaUploadIntents = pgTable('media_upload_intents', {
   id: uuid('id').primaryKey(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
@@ -184,6 +186,7 @@ export const loginRateLimits = pgTable('login_rate_limits', {
   keyHash: text('key_hash').primaryKey(),
   failedCount: integer('failed_count').notNull().default(0),
   windowStartedAt: timestamp('window_started_at', { withTimezone: true, mode: 'date' }).notNull(),
+  reservationId: uuid('reservation_id'),
   updatedAt,
 });
 
