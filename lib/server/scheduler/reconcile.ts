@@ -3,11 +3,11 @@ import { inArray } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
 import { publications } from '../../../db/schema.ts';
 import type { PublicationQueueChange } from '../publications.ts';
-import { ensurePublicationJob, removePublicationJob } from './queue.ts';
+import { assertPublicationQueueBudget, ensurePublicationJob, publicationQueueDeadline, removePublicationJob } from './queue.ts';
 
 export type PublicationQueueOperations = {
-  ensurePublicationJob(publicationId: string, runAt: Date): Promise<boolean>;
-  removePublicationJob(publicationId: string): Promise<boolean | void>;
+  ensurePublicationJob(publicationId: string, runAt: Date, deadline?: number): Promise<boolean>;
+  removePublicationJob(publicationId: string, deadline?: number): Promise<boolean | void>;
 };
 
 const defaultOperations: PublicationQueueOperations = {
@@ -19,13 +19,16 @@ export async function applyPublicationQueueChanges(
   changes: PublicationQueueChange[],
   operations: PublicationQueueOperations = defaultOperations,
 ): Promise<void> {
+  const deadline = publicationQueueDeadline();
   for (const change of changes) {
+    assertPublicationQueueBudget(deadline);
     if (change.action === 'remove') {
-      await operations.removePublicationJob(change.publicationId);
-      continue;
+      await operations.removePublicationJob(change.publicationId, deadline);
+    } else {
+      if (!change.runAt) throw new Error('Enqueue publication change requires runAt');
+      await operations.ensurePublicationJob(change.publicationId, change.runAt, deadline);
     }
-    if (!change.runAt) throw new Error('Enqueue publication change requires runAt');
-    await operations.ensurePublicationJob(change.publicationId, change.runAt);
+    assertPublicationQueueBudget(deadline);
   }
 }
 
