@@ -1,3 +1,4 @@
+import { publicationBlocked } from '../publication-interlock.ts';
 import { inArray } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
 import { publications } from '../../../db/schema.ts';
@@ -32,6 +33,7 @@ export async function reconcileScheduledJobs(
   _now = new Date(),
   operations: PublicationQueueOperations = defaultOperations,
 ): Promise<{ scanned: number; enqueued: number }> {
+  if (publicationBlocked()) return { scanned: 0, enqueued: 0 };
   const rows = await getDb().select({
     id: publications.id,
     scheduledAt: publications.scheduledAt,

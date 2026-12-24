@@ -13,6 +13,16 @@ beforeEach(seedSchedulingFixture);
 after(async()=>{await cleanupSchedulingFixture();await closeDb();});
 async function intent(postIds=['a','b'],who=owner):Promise<SchedulingPlanCommitInput>{const preview=await previewSchedulingPlan(who,{postIds,settings},{now:()=>now});assert.equal(preview.complete,true);return {operationId:randomUUID(),settings,rows:preview.rows.map(row=>({postId:row.post.id,fingerprint:row.fingerprint!,scheduledAt:row.scheduledAt!,reviewed:true}))};}
 async function receipts(who=owner){return (await getDb().execute(sql`SELECT * FROM scheduling_plan_operations WHERE user_id=${who}`)).rows;}
+test('publication interlock rolls back the full scheduling plan, including receipt and queue mirror',async t=>{
+ const previous=process.env.LENTARO_PUBLICATION_MODE;
+ t.after(()=>{if(previous===undefined)delete process.env.LENTARO_PUBLICATION_MODE;else process.env.LENTARO_PUBLICATION_MODE=previous;});
+ process.env.LENTARO_PUBLICATION_MODE='blocked';
+ const input=await intent(),before=await schedulingCounts(owner),beforePosts=await getDb().select().from(posts).orderBy(posts.id);
+ let mirror=0;
+ await assert.rejects(service!.commitSchedulingPlan(owner,input,{...noMirror,mirrorQueue:async()=>{mirror++;}}),{code:'PUBLICATION_DISABLED'});
+ assert.deepEqual(await schedulingCounts(owner),before);assert.deepEqual(await getDb().select().from(posts).orderBy(posts.id),beforePosts);
+ assert.equal((await receipts()).length,0);assert.equal(mirror,0);
+});
 test('one transaction preserves content/media/target identity and schedules all active destinations',async()=>{
   assert.ok(service);await attachSchedulingMedia('a');
   await getDb().insert(postTargets).values({id:'a-MAX',postId:'a',socialAccountId:`${owner}-MAX`,textOverride:'MAX copy'});

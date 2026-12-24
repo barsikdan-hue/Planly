@@ -1,3 +1,4 @@
+import { PublicationDisabledError, UncommittedPublicationDisabledError } from './publication-interlock.ts';
 import { ZodError } from 'zod';
 import { ForbiddenError, rejectIdentityPayload } from './auth/access.ts';
 import { DecisionResultDeletedError } from './swipe-feedback.ts';
@@ -17,6 +18,8 @@ export function json(data: unknown, status = 200): Response {
 }
 
 export function apiError(error: unknown): Response {
+  if (error instanceof PublicationDisabledError) return json({error:error.message,code:error.code,
+    ...(error instanceof UncommittedPublicationDisabledError ? {commitApplied:false} : {})},503);
   if (error instanceof BillingWriteDenied) return error.unavailable
     ? json({ error: 'Проверка подписки временно недоступна.', code: 'BILLING_UNAVAILABLE' }, 503)
     : json({ error: 'Для этого действия нужна активная подписка.', code: 'SUBSCRIPTION_REQUIRED' }, 403);
