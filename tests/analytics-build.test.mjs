@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,rm,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -10,9 +10,9 @@ const checker=fileURLToPath(new URL('../scripts/verify-analytics-build.mjs',impo
 const analyticsCss='.analytics-controls{display:flex}.analytics-controls button{padding:9px 14px}.analytics-results td,.analytics-results th{padding:14px 10px}';
 const phase9Css='.scheduling-plan{display:grid;gap:18px}.scheduling-settings,.scheduling-discovery{display:flex;flex-wrap:wrap;gap:16px}.scheduling-review{display:grid;gap:12px}.scheduling-full-text{white-space:pre-wrap;overflow-wrap:anywhere}.scheduling-media img,.scheduling-media video{width:100%;object-fit:contain}.scheduling-selection button{white-space:normal;overflow-wrap:anywhere}@media(max-width:600px){.scheduling-plan .page-heading{flex-direction:column}.scheduling-settings>label{width:100%}}';
 const validCss=analyticsCss+phase9Css;
-async function fixture(t,css,href='/_next/static/chunks/entry.css'){
-  const root=await mkdtemp(path.join(tmpdir(),'planly-analytics-build-'));
-  t.after(()=>rm(root,{recursive:true,force:true}));
+async function fixture(t,css,href='/_next/static/chunks/entry.css',nestedRoot){
+  const root=nestedRoot??await mkdtemp(path.join(tmpdir(),'planly-analytics-build-'));
+  if(!nestedRoot)t.after(()=>rm(root,{recursive:true,force:true}));
   await mkdir(path.join(root,'.next/server/app'),{recursive:true});
   await mkdir(path.join(root,'.next/static/chunks'),{recursive:true});
   await mkdir(path.join(root,'app'),{recursive:true});
@@ -287,4 +287,116 @@ test('compact duplicate aliases for one logical root entry cannot certify assets
   await writeFile(path.join(root,'.next/server/app/page_client-reference-manifest.js'),m);
   const result=run(root);assert.equal(result.status,1,result.stdout);
   assert.equal(JSON.parse(result.stdout).stylesheetCount,0);
+});
+
+// The actual isolated diagnostic shares dependencies via the repository
+// compiler root, but builds the app in its nested scratch project. These are
+// synthetic manifests from the pinned legacy/compact grammar, not build output.
+async function nestedDiagnosticFixture(t,format,css,entries){
+  const compilerRoot=await mkdtemp(path.join(tmpdir(),'planly-css-compiler-root-'));
+  t.after(()=>rm(compilerRoot,{recursive:true,force:true}));
+  const root=path.join(compilerRoot,'.superpowers','css-cache-fixture','project');
+  await fixture(t,css,undefined,root);
+  await rm(path.join(root,'.next/server/app/index.html'));
+  const prefix='[project]/'+path.relative(compilerRoot,root).replaceAll('\\','/');
+  const entryCSSFiles=entries?entries(prefix,root):{[prefix+'/app/layout']:[externalResource],[prefix+'/app/page']:[externalResource]};
+  const manifest=format==='legacy'
+    ? 'globalThis.__RSC_MANIFEST = globalThis.__RSC_MANIFEST || {};\nglobalThis.__RSC_MANIFEST["/page"] = '+JSON.stringify({entryCSSFiles})+';\n'
+    : compactManifest().replace(/"entryCSSFiles":\{.*?\},"entryJSFiles":/,'\"entryCSSFiles\":'+JSON.stringify(entryCSSFiles)+',\"entryJSFiles\":');
+  await writeFile(path.join(root,'.next/server/app/page_client-reference-manifest.js'),manifest);
+  return {root,compilerRoot,prefix};
+}
+const runDiagnostic=(root,compilerRoot,marker='isolated-ci')=>spawnSync(process.execPath,[checker,'--diagnostic-compiler-root',compilerRoot],{
+  cwd:root,encoding:'utf8',timeout:10000,env:{...process.env,PLANLY_CSS_CACHE_DIAGNOSTIC:marker}
+});
+for(const format of ['legacy','compact']){
+  test(format+' nested compiler root admits exact baseline and current assets only with explicit diagnostic scope',async t=>{
+    const {root,compilerRoot}=await nestedDiagnosticFixture(t,format,analyticsCss);
+    const ordinary=run(root);assert.equal(ordinary.status,1,ordinary.stdout);
+    assert.equal(JSON.parse(ordinary.stdout).code,'ANALYTICS_CSS_ASSET_INVALID');
+    await writeFile(path.join(root,'app/globals.css'),analyticsCss);
+    const baseline=runDiagnostic(root,compilerRoot);assert.equal(baseline.status,1,baseline.stdout);
+    const old=JSON.parse(baseline.stdout);
+    assert.equal(old.code,'ANALYTICS_CSS_MISSING');
+    assert.equal(old.stylesheetCount,1);assert.equal(old.checks.controlsLayout,true);assert.equal(old.checks.schedulingLayout,false);
+    await writeFile(path.join(root,'app/globals.css'),validCss);
+    const stale=runDiagnostic(root,compilerRoot);
+    assert.equal(stale.status,1,stale.stdout);
+    assert.equal(JSON.parse(stale.stdout).checks.schedulingLayout,false);
+    await writeFile(path.join(root,'.next/static/chunks/entry.css'),validCss);
+    const restored=runDiagnostic(root,compilerRoot),fresh=runDiagnostic(root,compilerRoot);
+    assert.equal(restored.status,0,restored.stdout);assert.equal(fresh.status,0,fresh.stdout);
+    const current=JSON.parse(restored.stdout),control=JSON.parse(fresh.stdout);
+    assert.equal(current.code,'ANALYTICS_CSS_OK');
+    assert.equal(Object.keys(current.checks).length,13);
+    assert.ok(Object.values(current.checks).every(Boolean));
+    assert.deepEqual(current.assets,control.assets);
+    assert.ok(!restored.stdout.includes(compilerRoot));
+  });
+  test(format+' diagnostic rejects current CSS on an unrelated nested suffix rescuing the exact stale root',async t=>{
+    const {root,compilerRoot}=await nestedDiagnosticFixture(t,format,analyticsCss,prefix=>({
+      [prefix+'/app/layout']:[externalResource],
+      '[project]/.superpowers/css-cache-unrelated/project/app/layout':[{path:'static/chunks/other.css',inlined:false}],
+    }));
+    await writeFile(path.join(root,'.next/static/chunks/other.css'),validCss);
+    const result=runDiagnostic(root,compilerRoot),diagnostic=JSON.parse(result.stdout);
+    assert.equal(result.status,1,result.stdout);
+    assert.equal(diagnostic.code,'ANALYTICS_CSS_MISSING');
+    assert.deepEqual(diagnostic.assets.map(asset=>asset.path),['/_next/static/chunks/entry.css']);
+    assert.equal(diagnostic.checks.schedulingLayout,false);
+  });
+  test(format+' diagnostic does not admit a compiler-root app key instead of its actual nested app',async t=>{
+    const {root,compilerRoot}=await nestedDiagnosticFixture(t,format,validCss,()=>({'[project]/app/layout':[externalResource]}));
+    const result=runDiagnostic(root,compilerRoot);
+    assert.equal(result.status,1,result.stdout);assert.equal(JSON.parse(result.stdout).code,'ANALYTICS_CSS_ASSET_INVALID');
+  });
+  test(format+' diagnostic rejects duplicate exact nested and absolute logical root aliases',async t=>{
+    const {root,compilerRoot}=await nestedDiagnosticFixture(t,format,validCss,(prefix,projectRoot)=>({
+      [prefix+'/app/layout']:[externalResource],
+      [path.join(projectRoot,'app','layout')]:[externalResource],
+    }));
+    const result=runDiagnostic(root,compilerRoot);
+    assert.equal(result.status,1,result.stdout);assert.equal(JSON.parse(result.stdout).code,'ANALYTICS_CSS_ASSET_INVALID');
+  });
+  test(format+' diagnostic rejects inlined exact nested root and unsafe asset path',async t=>{
+    for(const resource of [{path:'static/chunks/entry.css',inlined:true,content:analyticsCss},{path:'../private.css',inlined:false}]){
+      const {root,compilerRoot}=await nestedDiagnosticFixture(t,format,validCss,prefix=>({[prefix+'/app/layout']:[resource]}));
+      const result=runDiagnostic(root,compilerRoot);
+      assert.equal(result.status,1,result.stdout);
+      assert.equal(JSON.parse(result.stdout).code,'ANALYTICS_CSS_ASSET_INVALID');
+    }
+  });
+}
+test('diagnostic compiler root requires explicit isolated invocation and canonical scratch containment, never an ambient override',async t=>{
+  const {root,compilerRoot}=await nestedDiagnosticFixture(t,'legacy',validCss,()=>({'[project]/app/layout':[externalResource]}));
+  for(const result of [
+    runDiagnostic(root,compilerRoot,'not-isolated'),
+    runDiagnostic(root,path.dirname(compilerRoot)),
+    runDiagnostic(root,path.join(compilerRoot,'.superpowers')),
+    spawnSync(process.execPath,[checker,'--diagnostic-compiler-root','.'],{cwd:root,encoding:'utf8',timeout:10000,env:{...process.env,PLANLY_CSS_CACHE_DIAGNOSTIC:'isolated-ci'}}),
+  ]){
+    assert.equal(result.status,1,result.stdout);
+    assert.equal(JSON.parse(result.stdout).reason,'DIAGNOSTIC_COMPILER_ROOT_INVALID');
+    assert.ok(!result.stdout.includes(compilerRoot));
+  }
+  const actualNested=await nestedDiagnosticFixture(t,'compact',validCss);
+  const markerOnly=spawnSync(process.execPath,[checker],{cwd:actualNested.root,encoding:'utf8',timeout:10000,env:{...process.env,PLANLY_CSS_CACHE_DIAGNOSTIC:'isolated-ci'}});
+  assert.equal(markerOnly.status,1,markerOnly.stdout);
+  assert.equal(JSON.parse(markerOnly.stdout).code,'ANALYTICS_CSS_ASSET_INVALID');
+});
+
+test('diagnostic canonical containment rejects a scratch project link escaping its compiler root',async t=>{
+  const outside=await fixture(t,validCss);
+  const compilerRoot=await mkdtemp(path.join(tmpdir(),'planly-css-compiler-escape-'));
+  t.after(()=>rm(compilerRoot,{recursive:true,force:true}));
+  const scratch=path.join(compilerRoot,'.superpowers','css-cache-escape');
+  await mkdir(scratch,{recursive:true});
+  const linkedProject=path.join(scratch,'project');
+  await symlink(outside,linkedProject,process.platform==='win32'?'junction':'dir');
+  const result=runDiagnostic(linkedProject,compilerRoot);
+  assert.equal(result.status,1,result.stdout);
+  const diagnostic=JSON.parse(result.stdout);
+  assert.equal(diagnostic.reason,'DIAGNOSTIC_COMPILER_ROOT_INVALID');
+  assert.equal(diagnostic.stylesheetCount,0);
+  assert.ok(!result.stdout.includes(compilerRoot)&&!result.stdout.includes(outside));
 });

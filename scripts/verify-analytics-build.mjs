@@ -11,8 +11,22 @@ let checks=collectReleaseCssChecks([]);
 const assets=[];const cssRoots=[];
 let sourceCssSha256=null;let stylesheetCount=0;
 class BuildCheckError extends Error{constructor(code,reason){super(code);this.code=code;this.reason=reason;}}
+async function diagnosticRootAlias(root,args){
+  if(!args.length)return '[project]';
+  const invalid=()=>new BuildCheckError('ANALYTICS_CSS_ASSET_INVALID','DIAGNOSTIC_COMPILER_ROOT_INVALID');
+  if(args.length!==2||args[0]!=='--diagnostic-compiler-root'||process.env.PLANLY_CSS_CACHE_DIAGNOSTIC!=='isolated-ci'||!path.isAbsolute(args[1]))throw invalid();
+  try{
+    // Turbopack v16.5.2 names the filesystem "project" at turbopack.root,
+    // then joins the app project path relative to it. Only our canonical
+    // isolated scratch layout may select a nested exact alias.
+    const relative=path.relative(await realpath(args[1]),await realpath(root)).replaceAll('\\','/');
+    if(!/^\.superpowers\/css-cache-[a-zA-Z0-9_-]+\/project$/.test(relative))throw invalid();
+    return '[project]/'+relative;
+  }catch{throw invalid();}
+}
 try{
   const root=process.cwd();
+  const rootAlias=await diagnosticRootAlias(root,process.argv.slice(2));
   const source=await readFile(path.join(root,'app/globals.css'));
   sourceCssSha256=createHash('sha256').update(source).digest('hex');
   let urls;
@@ -26,10 +40,10 @@ try{
     // parenthesized) and assignment, never an arbitrary script prefix.
     const match=/^\s*globalThis\.__RSC_MANIFEST\s*=\s*(?:\(globalThis\.__RSC_MANIFEST\s*\|\|\s*{}\)|globalThis\.__RSC_MANIFEST\s*\|\|\s*{})\s*;\s*globalThis\.__RSC_MANIFEST\["\/page"\]\s*=\s*({[\s\S]*})\s*;\s*$/.exec(text);
     if(match){
-      try{urls=admittedRootCssUrls(JSON.parse(match[1]).entryCSSFiles,root);}
+      try{urls=admittedRootCssUrls(JSON.parse(match[1]).entryCSSFiles,root,rootAlias);}
       catch{throw new BuildCheckError('ANALYTICS_CSS_ASSET_INVALID','LEGACY_ROOT_MANIFEST_UNSUPPORTED');}
     }else{
-      try{urls=decodeCompactRootCss(text,root);}
+      try{urls=decodeCompactRootCss(text,root,rootAlias);}
       catch{throw new BuildCheckError('ANALYTICS_CSS_ASSET_INVALID','COMPACT_ROOT_MANIFEST_UNSUPPORTED');}
     }
   }

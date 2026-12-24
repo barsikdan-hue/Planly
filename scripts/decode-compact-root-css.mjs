@@ -15,7 +15,7 @@ const MODULE=Symbol('validated inert manifest module');
 const fail=()=>{throw new Error('Unsupported compact root CSS manifest');};
 const isRecord=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const own=(x,k)=>Object.hasOwn(x,k);
-export function decodeCompactRootCss(text,projectRoot){
+export function decodeCompactRootCss(text,projectRoot,rootAlias){
   const source=ts.createSourceFile('page_client-reference-manifest.js',text,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
   const unwrap=node=>{while(node&&ts.isParenthesizedExpression(node))node=node.expression;return node;};
   const only=source.statements[0];
@@ -100,17 +100,20 @@ export function decodeCompactRootCss(text,projectRoot){
     }
   }
   if(!isRecord(manifest)||Object.keys(manifest).length!==FIELDS.length||FIELDS.some(k=>!own(manifest,k))||!isRecord(manifest.entryCSSFiles))fail();
-  return admittedRootCssUrls(manifest.entryCSSFiles,projectRoot);
+  return admittedRootCssUrls(manifest.entryCSSFiles,projectRoot,rootAlias);
 }
 
 // Both legacy and compact manifests must prove the same active external
 // stylesheet. The verified compiler keys omit the source extension.
-export function admittedRootCssUrls(entryCSSFiles,projectRoot){
+export function admittedRootCssUrls(entryCSSFiles,projectRoot,rootAlias="[project]"){
   if(!isRecord(entryCSSFiles))fail();
   const urls=[],seen=new Set();
   const root=projectRoot.replaceAll('\\','/').replace(/\/$/,'');
+  // The verifier may pass the exact canonical nested compiler alias only for
+  // its isolated cache experiment. Ordinary builds keep the original alias.
+  if(rootAlias!=='[project]'&&!/^\[project\]\/\.superpowers\/css-cache-[a-zA-Z0-9_-]+\/project$/.test(rootAlias))fail();
   const rootEntries=new Map([
-    ['[project]/app/layout','layout'],['[project]/app/page','page'],
+    [rootAlias+'/app/layout','layout'],[rootAlias+'/app/page','page'],
     [root+'/app/layout','layout'],[root+'/app/page','page'],
   ]);
   for(const [entry,resources] of Object.entries(entryCSSFiles)){
