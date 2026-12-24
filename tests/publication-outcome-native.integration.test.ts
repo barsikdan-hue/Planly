@@ -2,7 +2,7 @@ import './helpers/require-disposable-fixture.ts';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { closeDb, getDb, getPool } from '../db/index.ts';
 import { posts, postTargets, publications, socialAccounts, users } from '../db/schema.ts';
 import { processPublication } from '../lib/server/scheduler/processor.ts';
@@ -52,6 +52,14 @@ function makeFixture(){
   async function row(){const [value]=await db.select().from(publications).where(eq(publications.id,id));assert.ok(value);return value;}
   async function account(){const [value]=await db.select().from(socialAccounts).where(eq(socialAccounts.id,accountId));assert.ok(value);return value;}
   async function force(patch:Partial<typeof publications.$inferInsert>){const changed=await db.update(publications).set(patch).where(eq(publications.id,id)).returning({id:publications.id});assert.deepEqual(changed,[{id}]);}
+  async function publishedAtMicros(){
+    const [value]=await db.select({stamp:sql<string>`(extract(epoch from ${publications.publishedAt})*1000000)::bigint::text`}).from(publications).where(eq(publications.id,id));
+    assert.ok(value?.stamp);return BigInt(value.stamp);
+  }
+  async function shiftPublishedAt(){
+    const changed=await db.update(publications).set({publishedAt:sql`${publications.publishedAt} + interval '1 microsecond'`}).where(eq(publications.id,id)).returning({id:publications.id});
+    assert.deepEqual(changed,[{id}]);
+  }
   // Pause only the real stale-observer UPDATE at the Pool dispatch seam, after
   // processor selected PUBLISHING. Never replace SQL, results, locks or rows.
   // After release PostgreSQL executes the exact production predicate and
@@ -60,9 +68,16 @@ function makeFixture(){
     const entered=deferred<void>(),released=deferred<void>();let held=0,dispatched=0,rowCount:number|null|undefined;
     const realQuery=pool.query;
     pool.query=((...args:unknown[])=>{
-      const query=args[0] as string|{text?:string;values?:unknown[]},text=typeof query==='string'?query:query.text;
-      const values=Array.isArray(args[1])?args[1]:typeof query==='object'?query.values??[]:[];
-      if(text&&/^\s*update\s+"publications"\s+set\b/i.test(text)&&values.includes(id)&&values.includes('AMBIGUOUS_DELIVERY')){
+      const query=args[0] as string|{text?:string;values?:unknown[]}|undefined,text=typeof query==='string'?query:query?.text;
+      const values=Array.isArray(args[1])?args[1]:typeof query==='object'?query?.values??[]:[];
+      // The confirmed-success CAS ALSO binds AMBIGUOUS_DELIVERY in its WHERE.
+      // Match the actual SET placeholders and this exact row's WHERE id, not
+      // any occurrence of that value in the bound parameter list.
+      const update=/^\s*update\s+"publications"\s+set\s+([\s\S]+?)\s+where\s+([\s\S]+)\s+returning\s+"id"\s*$/i.exec(text??'');
+      const arg=(position:string|undefined)=>position===undefined?undefined:values[Number(position)-1];
+      if(update && arg(/(?:^|,\s*)"status"\s*=\s*\$(\d+)\s*(?=,|$)/i.exec(update[1])?.[1])==='FAILED'
+        && arg(/(?:^|,\s*)"provider_error_code"\s*=\s*\$(\d+)\s*(?=,|$)/i.exec(update[1])?.[1])==='AMBIGUOUS_DELIVERY'
+        && arg(/"publications"\."id"\s*=\s*\$(\d+)\b/i.exec(update[2])?.[1])===id){
         held++;assert.equal(held,1,'unexpected second observer update');entered.resolve(undefined);
         return released.promise.then(async()=>{dispatched++;const result=await Reflect.apply(realQuery,pool,args);rowCount=(result as {rowCount:number|null}).rowCount;return result;});
       }
@@ -76,7 +91,7 @@ function makeFixture(){
     // exact-ID deletion, while the fetch trap is still installed.
     sender.resolve(failure('PERMANENT'));releasePause();undoPause();await Promise.allSettled(pending);
   }
-  return {seed,cleanup,row,account,force,bounded,holdObserverFailure,finish,calls:()=>calls,
+  return {seed,cleanup,row,account,force,publishedAtMicros,shiftPublishedAt,bounded,holdObserverFailure,finish,calls:()=>calls,
     run:()=>track(processPublication(id,resolver,cutoff)),waitSender:()=>bounded(started.promise,'claimed sender did not enter the fixture barrier'),
     settle:(outcome:PublishResult)=>sender.resolve(outcome),retry:()=>track(prepareTemporaryPublicationRetry(id,5,[100],0,cutoff))};
 }
@@ -147,11 +162,47 @@ for(const [label,outcome,patch] of [
   // This is an explicit synthetic newer DB outcome, not a second actual send.
   await f.force(patch);const winner=await f.row();f.settle(outcome);
   assert.deepEqual(await f.bounded(active,'stale result did not settle'),{status:winner.status,skipped:true});assert.deepEqual(await f.row(),winner);assert.deepEqual(await f.account(),account);
-  if(winner.status==='PUBLISHING'&&winner.attemptCount===1){
-    // Each individual receipt marker must also survive a new stale observer.
-    assert.deepEqual(await f.bounded(f.run(),'receipt-bearing observer did not settle'),{status:'PUBLISHING',skipped:true});assert.deepEqual(await f.row(),winner);
+  const historicalMarker=winner.status==='PUBLISHING'&&winner.attemptCount===1;
+  if(historicalMarker){
+    // The claimed sender may not overwrite a known marker. A subsequent
+    // observer who sees that SAME historical marker still diagnoses an
+    // interrupted PUBLISHING row, but preserves the entire receipt snapshot.
+    const diagnosed=await f.bounded(f.run(),'receipt-bearing observer did not settle');assert.equal(diagnosed.status,'FAILED');assert.equal(diagnosed.errorType,'PERMANENT');assert.notEqual(diagnosed.skipped,true);
+    const after=await f.row();assert.ok(after.updatedAt instanceof Date);
+    assert.deepEqual(after,{...winner,status:'FAILED',normalizedErrorType:'PERMANENT',providerErrorCode:'AMBIGUOUS_DELIVERY',providerErrorMessage:'Previous delivery outcome is unknown; refusing a blind retry.',nextRetryAt:null,updatedAt:after.updatedAt});
+    assert.deepEqual(await f.account(),account);
   }
-  await checkNoRetry(f,winner.status==='PUBLISHED');
+  await checkNoRetry(f,winner.status==='PUBLISHED'||historicalMarker);
+}));
+
+for(const changedMarker of ['remote ID','published-at microsecond'] as const)test(`native PG: held observer cannot reclassify a concurrently changed ${changedMarker} receipt`, {timeout:45_000}, async()=>withFixture(async f=>{
+  const active=f.run();await f.waitSender();const account=await f.account();
+  if(changedMarker==='remote ID')await f.force({providerRemoteId:'fixture-prior-receipt'});
+  else await f.force({publishedAt:cutoff});
+  const observed=await f.row();
+  const priorMicros=changedMarker==='published-at microsecond'?await f.publishedAtMicros():undefined;
+  const held=f.holdObserverFailure(),observer=f.run();await held.entered();
+  assert.deepEqual(await f.row(),observed);assert.deepEqual(held.proof(),{held:1,dispatched:0,rowCount:undefined});
+  // Advance exactly one receipt field AFTER the observer read, without any
+  // second send or claim. The timestamp case changes native PG precision
+  // below JS Date's millisecond granularity.
+  if(changedMarker==='remote ID')await f.force({providerRemoteId:'fixture-new-receipt'});
+  else await f.shiftPublishedAt();
+  const winner=await f.row();assert.equal(winner.status,'PUBLISHING');assert.equal(winner.attemptCount,observed.attemptCount);
+  let currentMicros:bigint|undefined;
+  if(changedMarker==='remote ID')assert.deepEqual(winner,{...observed,providerRemoteId:'fixture-new-receipt'});
+  else{
+    currentMicros=await f.publishedAtMicros();assert.ok(priorMicros!==undefined);assert.equal(currentMicros,priorMicros+BigInt(1));
+    assert.deepEqual(winner,observed,'JS Date cannot see the microsecond change; the native snapshot must');
+  }
+  held.release();assert.deepEqual(await f.bounded(observer,'changed-receipt observer did not settle'),{status:'PUBLISHING',skipped:true});
+  assert.deepEqual(held.proof(),{held:1,dispatched:1,rowCount:0});assert.deepEqual(await f.row(),winner);
+  // A claimed sender also cannot replace a known receipt. Neither outcome may
+  // authorize another publication, account error, or retry.
+  f.settle(confirmed);assert.deepEqual(await f.bounded(active,'stale sender did not settle'),{status:'PUBLISHING',skipped:true});
+  assert.deepEqual(await f.row(),winner);assert.deepEqual(await f.account(),account);
+  if(currentMicros!==undefined)assert.equal(await f.publishedAtMicros(),currentMicros);
+  await checkNoRetry(f,false);
 }));
 
 for(const errorType of ['AUTH','TEMPORARY'] as const)test(`native PG: uncontested current ${errorType} still follows existing policy`, {timeout:45_000}, async()=>withFixture(async f=>{
