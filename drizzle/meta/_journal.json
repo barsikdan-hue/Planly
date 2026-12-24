@@ -176,6 +176,13 @@
       "when": 1796881287783,
       "tag": "0024_m2_invoice_merchant",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797953950681,
+      "tag": "0025_enrollment_evidence",
+      "breakpoints": true
     }
   ]
 }

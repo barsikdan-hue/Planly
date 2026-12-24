@@ -1,12 +1,12 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import Link from 'next/link.js';
 import { consumeSessionNotice } from '../../lib/client/session-notice.ts';
 import './login.css';
 
-export default function LoginForm({ accountEnrollment = false }: { accountEnrollment?: boolean }) {
+export default function LoginForm({ accountEnrollment = false, support }: { accountEnrollment?: boolean; support?: ReactNode }) {
   const [sessionEnded, setSessionEnded] = useState(false);
   useLayoutEffect(() => {
     let active = true;
@@ -103,6 +103,7 @@ export default function LoginForm({ accountEnrollment = false }: { accountEnroll
           <Link href="/forgot-password">Забыли пароль?</Link>
           <Link href="/verify-email/resend">Отправить подтверждение ещё раз</Link>
         </nav>}
+        {support}
       </section>
     </main>
   );

@@ -19,7 +19,7 @@ const publicOrigin = 'https://billing.example.test';
 const env = { ...process.env, PLANLY_PUBLIC_ORIGIN: publicOrigin,
   ACCOUNT_MAIL_ENCRYPTION_KEY: mailKey.toString('base64'), ACCOUNT_MAIL_KEY_VERSION: 'fixture', NODE_ENV: 'production',
   LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true',
-  LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_MERCHANT_LOGIN: 'lentaro-fixture',
+  LENTARO_LEGAL_FIXTURE: 'true', LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_MERCHANT_LOGIN: 'lentaro-fixture',
   ROBOKASSA_TEST_PASSWORD1: 'fixture-checkout-secret', ROBOKASSA_TEST_PASSWORD2: 'fixture-result-secret',
 };
 const db = getDb(), ids = [randomUUID(), randomUUID()];
@@ -47,7 +47,14 @@ try {
     method: 'POST', headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const signup = await auth('register', credentials);
+  const documents = await request('/api/legal');
+  assert.equal(documents.status, 200, 'isolated TEST documents');
+  const { terms, policy } = await documents.json();
+  const legal = {
+    terms: { version: terms.version, hash: terms.hash, accepted: true },
+    policy: { version: policy.version, hash: policy.hash, read: true },
+  };
+  const signup = await auth('register', { ...credentials, legal });
   assert.equal(signup.status, 202, 'registration');
   const [agent] = await db.select({ id: users.id }).from(users).where(eq(users.email, credentials.email));
   assert.ok(agent, 'registration persisted');

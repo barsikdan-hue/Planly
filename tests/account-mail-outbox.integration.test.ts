@@ -1,3 +1,4 @@
+import { testEvidence } from './helpers/legal-fixture.ts';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -19,7 +20,7 @@ test('outbox claims once, clears terminal payloads and does not replay uncertain
       .from(accountMailOutbox).innerJoin(users, eq(users.id, accountMailOutbox.userId)).where(eq(users.email, email));
     return row;
   };
-  const register = (email: string) => registerAccount(email, 'synthetic-mail-password', config);
+  const register = (email: string) => registerAccount(email, 'synthetic-mail-password', config, testEvidence());
   const opts = { now: () => new Date(), resolveKey: () => key };
   try {
     await register(emails[0]);

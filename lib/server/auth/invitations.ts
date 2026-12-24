@@ -12,13 +12,14 @@ import { lockAccountEmail } from './account-email-lock.ts';
 import { queueAccountAction } from './account-actions.ts';
 import { readAccountMailConfig, readM2Features } from './account-config.ts';
 
+import { evidence, enrollmentReceipt, legalDocuments } from './legal.ts';
 type Transaction = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 const INVITE_TTL = 24 * 60 * 60 * 1000;
 const PUBLIC_WINDOW = 15 * 60 * 1000;
 const PUBLIC_LIMIT = 20;
 export const invitationCreateSchema = z.object({email:z.string().trim().email().max(320).transform(email=>email.toLowerCase())}).strict();
 export const invitationInspectSchema = z.object({token:z.string().regex(/^[A-Za-z0-9_-]{43}$/)}).strict();
-export const invitationAcceptSchema = invitationInspectSchema.extend({password:z.string().min(12).max(128)}).strict();
+export const invitationAcceptSchema = invitationInspectSchema.extend({legal:evidence,password:z.string().min(12).max(128)}).strict();
 export class InvitationError extends Error {
   readonly status: number;
   constructor(status:number) { super(status===503?'Регистрация временно недоступна.':status===409?'Этот email уже используется или приглашён.':'Приглашение недействительно.'); this.status=status; }
@@ -29,6 +30,7 @@ async function existingEmail(tx:Transaction,email:string) {
 }
 export async function createInvitation(request:Request) {
   return withAdmin(request,async(tx,userId)=>{
+    if (!legalDocuments()) throw new InvitationError(503);
     const body:unknown=await request.json();
     rejectIdentityPayload(body);const {email}=invitationCreateSchema.parse(body);
     await lockAccountEmail(tx,email);
@@ -61,7 +63,7 @@ export async function inspectInvitation(token:string) {
   if(!invitation)throw new InvitationError(410);
   return invitation;
 }
-export async function acceptInvitation(token:string,password:string) {
+export async function acceptInvitation(token:string,password:string,legal:unknown) {
   const features = readM2Features();
   if (features.kind === 'CONFIG_UNAVAILABLE') throw new InvitationError(503);
   // Validate before the expensive KDF, then revalidate under the consume lock.
@@ -75,7 +77,7 @@ export async function acceptInvitation(token:string,password:string) {
     if(!invitation || invitation.status!=='PENDING' || invitation.expiresAt.getTime()<=Date.now())throw new InvitationError(410);
     if(invitation.email.trim().toLowerCase()===getOwnerEmail() || await existingEmail(tx,invitation.email))throw new InvitationError(410);
     const id=randomUUID();
-    await tx.insert(users).values({id,email:invitation.email,displayName:invitation.email.split('@')[0],role:'USER',accessState:'ACTIVE',authInitialized:true,passwordHash});
+    await tx.insert(users).values({id,legalReceipt:enrollmentReceipt(legal,'invitation'),email:invitation.email,displayName:invitation.email.split('@')[0],role:'USER',accessState:'ACTIVE',authInitialized:true,passwordHash});
     await tx.update(userInvitations).set({status:'ACCEPTED',acceptedAt:new Date()}).where(eq(userInvitations.id,invitation.id));
     if (features.kind === 'ENFORCED') {
       await queueAccountAction(tx, { id, email: invitation.email }, 'VERIFY_EMAIL', readAccountMailConfig());
