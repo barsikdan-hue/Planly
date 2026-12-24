@@ -34,6 +34,14 @@ beforeEach(async()=>{
  await db.insert(schema.libraryItemMedia).values({libraryItemId:source,mediaId:'shared-media',position:0});await db.insert(schema.sharedLibraryItems).values({id:shareId,sourceId:source});
 });
 after(async()=>{try{if(api)await db.delete(schema.users);}finally{await closeDb();if(server.listening)await new Promise<void>(r=>server.close(()=>r()));resetServerEnvForTests();}});
+test('publication interlock rejects LIKE before media copy and restores no phantom receipt',async t=>{
+ const previous=process.env.LENTARO_PUBLICATION_MODE;
+ t.after(()=>{if(previous===undefined)delete process.env.LENTARO_PUBLICATION_MODE;else process.env.LENTARO_PUBLICATION_MODE=previous;});
+ process.env.LENTARO_PUBLICATION_MODE='blocked';
+ await assert.rejects(decide(),code('PUBLICATION_DISABLED'));
+ assert.deepEqual(await counts(),{posts:0,receipts:0,publications:0,copies:0});
+ assert.deepEqual(puts,[]);assert.deepEqual(mirrors,[]);
+});
 test('one direct LIKE atomically copies bytes, creates personal Post, binding publications and swipe receipt',async()=>{
  const saved=await decide();assert.equal(saved.replayed,false);assert.deepEqual(await counts(),{posts:1,receipts:1,publications:2,copies:1});assert.equal(mirrors.length,1);
  const [post]=await db.select().from(schema.posts),[copy]=await db.select().from(schema.libraryItems).where(eq(schema.libraryItems.id,saved.receipt.personalItemId));assert.equal(post.userId,owner);assert.equal(post.sourceLibraryItemId,copy.id);assert.equal(copy.status,'USED');assert.equal(copy.bodyText,'Shared body');

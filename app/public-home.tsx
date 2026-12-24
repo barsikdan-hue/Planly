@@ -1,5 +1,6 @@
 import Image from 'next/image';
 import Link from 'next/link';
+import PublicSupportLink from './public-support-link';
 
 const examples = [
   ['ПН', '10:00', 'Как подготовить квартиру к показу', 'Telegram', '#147cb5'],
@@ -8,8 +9,6 @@ const examples = [
 ] as const;
 
 export default function PublicHome() {
-  const support = process.env.LENTARO_PUBLIC_SUPPORT_EMAIL?.trim();
-  const contact = support && /^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(support) ? support : null;
   return (
     <main className="min-h-screen bg-[#f5f8ff] text-[#122044]">
       <div className="mx-auto max-w-6xl px-5 sm:px-10">
@@ -47,7 +46,8 @@ export default function PublicHome() {
         </section>
         <footer className="flex flex-wrap justify-between gap-4 py-8 text-sm text-slate-600">
           <span>Lentaro · Telegram, MAX и ВКонтакте</span>
-          {contact && <a className="break-all text-blue-700 underline" href={'mailto:' + contact}>Поддержка · {contact}</a>}
+          <Link href="/legal">Условия и политика</Link>
+          <PublicSupportLink className="break-all text-blue-700 underline" />
         </footer>
       </div>
     </main>

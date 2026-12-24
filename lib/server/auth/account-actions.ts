@@ -11,6 +11,7 @@ import { lockAccountEmail } from './account-email-lock.ts';
 import { sealAccountMail } from './mail-envelope.ts';
 import { hashOwnerPassword, verifyOwnerPassword } from './password.ts';
 
+import { enrollmentReceipt } from './legal.ts';
 const emailInput = z.string().trim().email().max(320).transform(value => value.toLowerCase());
 const passwordInput = z.string().min(12).max(128);
 const tokenInput = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -57,7 +58,7 @@ export async function queueAccountAction(tx: AuthTransaction, user: { id: string
   });
 }
 
-export async function registerAccount(emailValue: string, passwordValue: string, config: MailConfig) {
+export async function registerAccount(emailValue: string, passwordValue: string, config: MailConfig, legal: unknown) {
   const email = emailInput.parse(emailValue);
   const passwordHash = await hashOwnerPassword(passwordInput.parse(passwordValue));
   if (email === getOwnerEmail()) return accepted;
@@ -71,7 +72,7 @@ export async function registerAccount(emailValue: string, passwordValue: string,
       .where(and(eq(userInvitations.email, email), eq(userInvitations.status, 'PENDING'))).limit(1);
     if (pending) return accepted;
     const id = randomUUID();
-    await tx.insert(users).values({ id, email, displayName: email.split('@')[0].slice(0, 40), role: 'USER',
+    await tx.insert(users).values({ id, email, legalReceipt: enrollmentReceipt(legal, 'registration'), displayName: email.split('@')[0].slice(0, 40), role: 'USER',
       accessState: 'ACTIVE', authInitialized: true, passwordHash });
     await queueAccountAction(tx, { id, email }, 'VERIFY_EMAIL', config);
     return accepted;

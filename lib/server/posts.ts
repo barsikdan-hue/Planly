@@ -1,3 +1,4 @@
+import { publicationBlocked, requirePublicationEnabled, UncommittedPublicationDisabledError } from './publication-interlock.ts';
 import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { ForbiddenError } from './auth/access.ts';
@@ -126,6 +127,7 @@ export async function createPost(
 ): Promise<PostDto> {
   const input = savePostInputSchema.parse(rawInput);
   const { sourceLibraryItemId, sourceLibraryUpdatedAt, requireFreeSlot, swipeReview } = createPostSourceSchema.parse(options);
+  const wantsPublication = input.status === 'READY' && input.targets.some(target => target.scheduledAt !== null);
   const postId = randomUUID();
   const creationKey = options.creationKey === undefined ? null : creationKeySchema.parse(options.creationKey);
   if (swipeReview && !creationKey) throw new SwipeApprovalValidationError([{code:'custom',path:['creationKey'],message:'Swipe approval requires an immutable operation key'}]);
@@ -144,7 +146,7 @@ export async function createPost(
     };
     if(swipeReview && creationKey) {
       const receipt=await readSwipeReceipt(tx,userId,creationKey,inputHash!,'LIKE');
-      if(receipt) return replay(receipt.resultPostId!);
+      if(receipt) { if(wantsPublication) requirePublicationEnabled(); return replay(receipt.resultPostId!); }
     }
     const readExisting = async () => {
       const [existing] = await tx.select({ id: posts.id, inputHash: posts.creationInputHash }).from(posts)
@@ -154,8 +156,12 @@ export async function createPost(
     };
     if (creationKey) {
       const existing = await readExisting();
-      if (existing) return swipeReview ? replay(existing.id) : { postId: existing.id, changes: [] as PublicationQueueChange[], created: false };
+      if (existing) {
+        if(wantsPublication) requirePublicationEnabled(); // Prior commit: never tell the client this was a fresh rollback.
+        return swipeReview ? replay(existing.id) : { postId: existing.id, changes: [] as PublicationQueueChange[], created: false };
+      }
     }
+    if (wantsPublication && publicationBlocked()) throw new UncommittedPublicationDisabledError();
     if (sourceLibraryItemId) {
       const [source] = await tx.select().from(libraryItems)
         .where(and(eq(libraryItems.id, sourceLibraryItemId), eq(libraryItems.userId, userId))).limit(1).for('update');
@@ -266,6 +272,7 @@ export async function updatePost(
       if (current.status !== 'READY' || !current.targets.some(target => target.provider === provider && target.scheduledAt)) throw new Error('Scheduled target not found');
       input = savePostInputSchema.parse({ ...current, targets: current.targets.map(target => target.provider === provider ? { ...target, scheduledAt } : target) });
     }
+    if (input.status === 'READY' && input.targets.some(target => target.scheduledAt !== null)) requirePublicationEnabled();
     const reviewedHolds: string[] = [];
     if (input.status === 'READY' && !options.rescheduleOnly) {
       for (const held of history.filter(row => row.status === 'BILLING_HOLD')) {
