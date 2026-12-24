@@ -1,3 +1,4 @@
+import { requireDisposableFixture } from '../helpers/disposable-fixture.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { test as base, expect } from '@playwright/test';
@@ -6,6 +7,7 @@ import { test as base, expect } from '@playwright/test';
 // this spec alone. Port zero allocates a free loopback port per test.
 const test = base.extend<{ guideOrigin: string }>({
   guideOrigin: async ({}, provide) => {
+    await requireDisposableFixture();
     const server = spawn(process.execPath, [
       'node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '0',
     ], { env: { ...process.env, NODE_ENV: 'production' }, stdio: ['ignore', 'pipe', 'inherit'] });

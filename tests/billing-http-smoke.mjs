@@ -10,6 +10,9 @@ import { openAccountMail } from "../lib/server/auth/mail-envelope.ts";
 import { accountMailOutbox, accountEmailVerifications, billingEntitlements, billingInvoices, billingPayments, billingPeriods, users } from '../db/schema.ts';
 import { createOwnerSession, SESSION_COOKIE_NAME } from '../lib/server/auth/session.ts';
 
+import { requireHttpFixture } from '../tests/helpers/disposable-fixture.mjs';
+await requireHttpFixture();
+
 const database = new URL(process.env.DATABASE_URL || '');
 assert.ok(['localhost', '127.0.0.1'].includes(database.hostname) && database.pathname === '/planly_test');
 assert.ok(process.env.OWNER_EMAIL?.endsWith('@example.test'));

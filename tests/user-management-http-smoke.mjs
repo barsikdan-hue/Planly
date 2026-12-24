@@ -10,6 +10,9 @@ import { users, sessions, posts, mediaAssets, libraryItems, socialAccounts } fro
 import { ensureOwner } from '../lib/server/auth/owner.ts';
 import { hashOwnerPassword } from '../lib/server/auth/password.ts';
 
+import { requireHttpFixture } from '../tests/helpers/disposable-fixture.mjs';
+await requireHttpFixture();
+
 const database = new URL(process.env.DATABASE_URL || '');
 const local = ['127.0.0.1', 'localhost'].includes(database.hostname) && database.pathname === '/planly_test';
 const docker = process.env.PLANLY_MULTIUSER_HTTP_TEST === 'isolated-ci' && database.hostname === 'postgres' && database.pathname === '/planly';

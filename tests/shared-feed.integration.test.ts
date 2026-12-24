@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import test,{before,beforeEach,after,mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';

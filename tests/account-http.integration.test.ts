@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import { testEvidence } from './helpers/legal-fixture.ts';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';

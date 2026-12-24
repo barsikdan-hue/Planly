@@ -9,6 +9,9 @@ import { getDb, closeDb } from '../db/index.ts';
 import { users, userInvitations, posts, mediaAssets, libraryItems, sessions } from '../db/schema.ts';
 import { ensureOwner } from '../lib/server/auth/owner.ts';
 
+import { requireHttpFixture } from '../tests/helpers/disposable-fixture.mjs';
+await requireHttpFixture();
+
 const database = new URL(process.env.DATABASE_URL || '');
 const local = ['127.0.0.1', 'localhost'].includes(database.hostname) && database.pathname === '/planly_test';
 const docker = process.env.PLANLY_MULTIUSER_HTTP_TEST === 'isolated-ci' && database.hostname === 'postgres' && database.pathname === '/planly';

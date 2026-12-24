@@ -1,3 +1,4 @@
+import { requireDisposableFixture } from '../helpers/disposable-fixture.mjs';
 import { test, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { randomUUID, randomBytes } from 'node:crypto';
@@ -6,6 +7,7 @@ import { getPool, closeDb } from '../../db/index.ts';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test('registration requires both TEST documents before creating an account', async ({page}) => {
+  await requireDisposableFixture();
   const db = new URL(process.env.DATABASE_URL!);
   expect(db.hostname).toBe('127.0.0.1');
   expect(db.pathname).toBe('/planly_test');

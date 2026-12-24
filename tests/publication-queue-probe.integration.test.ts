@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
