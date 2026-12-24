@@ -48,7 +48,10 @@ async function fixture({mode='healthy'}={}){
   const queue=await load('lib/server/scheduler/queue.ts',{'../publication-interlock.ts':interlock,'bullmq':{Queue:FakeQueue},'./redis.ts':redis});
   const deletionTable={id:'fixture-task-id'},schema={publications:{},accountDeletionTasks:deletionTable,billingEntitlements:{},billingInvoices:{},mediaAssets:{},mediaUploadIntents:{},userInvitations:{},users:{}};
   const db={select:()=>({from:t=>{assert.equal(t,deletionTable);return {limit:async()=>state.deletionTasks.map(task=>({...task}))};}}),delete:t=>{assert.equal(t,deletionTable);return {where:async()=>{state.deletionCompletions++;state.deletionTasks=[];}};}};
-  const orm={inArray:never,and:never,eq:(a,b)=>{assert.equal(a,deletionTable.id);return b;},ne:never,or:never,sql:never};
+  // B13C imports its keyset operators from the same reconciliation module.
+  // This B13B seam exercises queue changes, not periodic DB queries: any
+  // accidental use of the additional operators must fail, not fake a result.
+  const orm={inArray:never,and:never,asc:never,desc:never,gt:never,isNotNull:never,lte:never,eq:(a,b)=>{assert.equal(a,deletionTable.id);return b;},ne:never,or:never,sql:never};
   const reconcile=await load('lib/server/scheduler/reconcile.ts',{'../publication-interlock.ts':interlock,'drizzle-orm':orm,'../../../db/index.ts':{getDb:()=>db},'../../../db/schema.ts':schema,'./queue.ts':queue});
   const deletion=await load('lib/server/auth/account-deletion.ts',{'node:crypto':{randomUUID:never},'drizzle-orm':orm,'../../../db/index.ts':{getDb:()=>db},'../../../db/schema.ts':schema,'../storage.ts':{getObjectStorage:never},'../scheduler/queue.ts':queue});
   const postSource=stripTypeScriptTypes(await source('lib/server/posts.ts'),{mode:'strip'}),from=postSource.indexOf('async function mirrorQueueBestEffort('),to=postSource.indexOf('async function readOwnedPost(',from+1);assert.ok(from>=0&&to>from);context.applyPublicationQueueChanges=reconcile.namespace.applyPublicationQueueChanges;const mirror=vm.runInContext(`(${postSource.slice(from,to).trim()})`,context);
