@@ -115,7 +115,15 @@ export function Composer({ draft, publishMode: controlledMode, onPublishModeChan
                 : 'Подключи сообщество VK в разделе «Соцсети», чтобы запланировать отправку.'}
         </p>}
     </>;
-    const timing = <div className="date-inputs"><label><span className="sr-only">Дата публикации</span><input aria-label="Дата публикации" type="date" value={draft.date} onChange={e => patch({ date: e.target.value })}/></label><label><span className="sr-only">Время публикации МСК</span><input aria-label="Время публикации МСК" type="time" value={draft.time} onChange={e => patch({ time: e.target.value })}/></label></div>;
+    const changeTiming = (field: 'date' | 'time', value: string) => {
+        if (value === draft[field]) return;
+        // Calendar date/time are visible even when the shared editor is in Now mode.
+        // An actual timing change explicitly selects scheduling; preserve this intent
+        // in the existing owner-bound editor state before expanding the full editor.
+        if (calendar) setPublishMode('scheduled');
+        patch({ [field]: value });
+    };
+    const timing = <div className="date-inputs"><label><span className="sr-only">Дата публикации</span><input aria-label="Дата публикации" type="date" value={draft.date} onChange={e => changeTiming('date', e.target.value)}/></label><label><span className="sr-only">Время публикации МСК</span><input aria-label="Время публикации МСК" type="time" value={draft.time} onChange={e => changeTiming('time', e.target.value)}/></label></div>;
     const calendarEditor = calendar && <div className="calendar-compose">
         <label className="field-label" htmlFor="post-text">Текст публикации</label>
         <div className="calendar-text-box">{editor}</div>

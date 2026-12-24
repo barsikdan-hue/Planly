@@ -55,3 +55,53 @@ test('calendar workbench uses the actual post, Moscow time and confirmation with
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   expect(writes).toEqual([]);
 });
+
+
+for (const field of ['date', 'time'] as const) test(`calendar ${field} change keeps scheduled intent in full editor and across reload`, async ({page}, info) => {
+  test.skip(info.project.name === 'mobile', 'Auto-open right composer is desktop-only.');
+  await page.clock.setFixedTime(new Date('2026-12-23T09:00:00Z'));
+  await page.goto('/#calendar');
+  const panel=page.getByRole('complementary',{name:'Редактор календаря'});
+  const date='2026-12-25', time='18:30';
+  await panel.getByLabel('Текст публикации',{exact:true}).fill('Проверка календаря');
+  await panel.getByLabel(field==='date'?'Дата публикации':'Время публикации МСК').fill(field==='date'?date:time);
+  const expectedDate=field==='date'?date:'2026-12-24', expectedTime=field==='time'?time:'10:00';
+  await panel.getByRole('button',{name:'Полный редактор',exact:true}).click();
+  const schedule=page.getByRole('tab',{name:'Запланировать',exact:true}), now=page.getByRole('tab',{name:'Сейчас',exact:true});
+  const assertSchedule=async()=>{
+    await expect(schedule).toHaveAttribute('aria-selected','true');
+    await expect(page.getByLabel('Дата публикации')).toHaveValue(expectedDate);
+    await expect(page.getByLabel('Время публикации МСК')).toHaveValue(expectedTime);
+    await expect(page.getByRole('button',{name:'Опубликовать сейчас',exact:true})).toHaveCount(0);
+  };
+  await assertSchedule();
+  await page.reload(); await assertSchedule();
+  await expect(page.getByLabel('Текст публикации',{exact:true})).toHaveValue('Проверка календаря');
+  await now.click(); await expect(now).toHaveAttribute('aria-selected','true');
+  await page.goto('/#calendar');
+  await panel.getByRole('button',{name:'Полный редактор',exact:true}).click();
+  await expect(now).toHaveAttribute('aria-selected','true');
+  await expect(page.getByLabel('Время публикации МСК')).toHaveCount(0);
+});
+
+test('calendar without a timing change keeps the generic default now', async ({page}, info) => {
+  test.skip(info.project.name==='mobile', 'Auto-open right composer is desktop-only.');
+  await page.goto('/#calendar');
+  const panel=page.getByRole('complementary',{name:'Редактор календаря'});
+  await panel.getByLabel('Текст публикации',{exact:true}).fill('Обычный новый пост');
+  await panel.getByRole('button',{name:'Полный редактор',exact:true}).click();
+  await expect(page.getByRole('tab',{name:'Сейчас',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(page.getByLabel('Время публикации МСК')).toHaveCount(0);
+});
+
+test('calendar explicit slot selection keeps schedule and Moscow hour on expansion', async ({page}) => {
+  await page.clock.setFixedTime(new Date('2026-12-23T09:00:00Z'));
+  await page.goto('/#calendar');
+  await page.getByRole('tab',{name:'Неделя',exact:true}).click();
+  await page.getByRole('button',{name:'Новый пост 2026-12-24, 18:00',exact:true}).click();
+  const panel=page.getByRole('complementary',{name:'Редактор календаря'});
+  await panel.getByRole('button',{name:'Полный редактор',exact:true}).click();
+  await expect(page.getByRole('tab',{name:'Запланировать',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(page.getByLabel('Дата публикации')).toHaveValue('2026-12-24');
+  await expect(page.getByLabel('Время публикации МСК')).toHaveValue('18:00');
+});
