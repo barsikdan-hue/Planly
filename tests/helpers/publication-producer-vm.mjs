@@ -16,16 +16,21 @@ function clock(){let now=0,id=0;const pending=new Map(),wall=Date.parse('2026-12
   return {advance,schedule,clear:t=>pending.delete(t?.id),now:()=>now,wall:()=>wall+now,pending:()=>pending.size,FakeDate};
 }
 async function fixture({mode='healthy'}={}){
-  const time=clock(),state={mode,delay:0,endDelay:0,connections:[],queues:[],jobs:new Map(),operations:[],adds:[],errors:[],blocked:false,deletionTasks:[],deletionCompletions:0};
+  const time=clock(),state={mode,delay:0,endDelay:0,connections:[],queues:[],vmSets:[],jobs:new Map(),operations:[],adds:[],errors:[],blocked:false,deletionTasks:[],deletionCompletions:0};
   const disconnection=()=>new Error('fixture connection ended; no private data');
   class FakeRedis extends EventEmitter {
     constructor(first,second){super();const url=typeof first==='string'?first:second,options=typeof first==='string'?second:first;assert.equal(url,'fixture-only');this.optionsFirst=typeof first==='object';this.options=options;this.status='wait';this.pending=new Set();this.ready=deferred();this.ready.promise.catch(()=>{});this.disconnects=0;this.quits=0;state.connections.push(this);}
     connect(){if(this.status==='end')return Promise.reject(disconnection());if(this.status==='wait'){this.status='connecting';if(state.mode!=='never-ready'){this.status='ready';this.ready.resolve(this);}}return this.ready.promise;}
-    disconnect(){if(this.status==='end'||this.status==='closing')return;this.disconnects++;this.status='closing';const finish=()=>{this.status='end';this.ready.reject(disconnection());for(const p of this.pending)p.reject(disconnection());this.pending.clear();this.emit('end');};if(state.endDelay)time.schedule(finish,state.endDelay);else finish();}
+    disconnect(){if(this.status==='end'||this.status==='closing')return;this.disconnects++;this.status='closing';const holdCommands=state.holdCommands;const finish=()=>{this.status='end';this.ready.reject(disconnection());if(!holdCommands){for(const p of this.pending)p.reject(disconnection());this.pending.clear();}this.emit('end');};this.finishDisconnect=finish;if(state.holdEnd)return;if(state.endDelay)time.schedule(finish,state.endDelay);else finish();}
     quit(){this.quits++;this.disconnect();return Promise.resolve();}
   }
   class FakeQueue extends EventEmitter {
-    constructor(name,{connection}){super();assert.equal(name,'planly-publications');this.connection=connection;this.closes=0;this.closing=false;state.queues.push(this);connection.connect().catch(()=>{});}
+    constructor(name,{connection}){super();assert.equal(name,'planly-publications');this.connection=connection;this.closes=0;this.closing=false;state.queues.push(this);
+      if(state.strictInitErrors){this.inner=new EventEmitter();this.inner.on('error',error=>this.emit('error',error));}
+      // Model BullMQ 5.81.5 shared RedisConnection's separate EventEmitter:
+      // its initializing.catch emits an error AFTER raw connect rejection.
+      connection.connect().catch(error=>{if(this.inner)this.inner.emit('error',error);});
+    }
     waitUntilReady(){return this.connection.connect();}
     async command(op,id,apply){await this.waitUntilReady();if(this.closing||this.connection.status!=='ready')throw disconnection();state.operations.push([op,id]);
       if(state.mode==='never-command'||state.mode===`hang-${op}`){const d=deferred();this.connection.pending.add(d);try{return await d.promise;}finally{this.connection.pending.delete(d);}}
@@ -37,9 +42,10 @@ async function fixture({mode='healthy'}={}){
     job(id){const stored=state.jobs.get(id);if(!stored)return undefined;return {id,timestamp:stored.timestamp,opts:stored.opts,getState:()=>this.command('state',id,()=>stored.state),remove:()=>this.command('remove',id,()=>{if(state.mode==='locked-remove'){stored.state='active';throw new Error(`Job ${id} could not be removed because it is locked by another worker`);}if(state.mode!=='ghost-remove')state.jobs.delete(id);})};}
     getJob(id){return this.command('get',id,()=>this.job(id));}
     add(name,data,opts){assert.equal(name,'publish');assert.equal(data.publicationId,opts.jobId);const timestamp=opts.timestamp||time.wall()+5;return this.command('add',opts.jobId,()=>{state.adds.push(opts.jobId);if(!state.jobs.has(opts.jobId))state.jobs.set(opts.jobId,{timestamp,opts,state:'delayed'});return this.job(opts.jobId);});}
-    close(){this.closing=true;this.closes++;if(state.closeEmitsError&&this.listenerCount('error'))this.emit('error',disconnection());return Promise.resolve();}
+    close(){this.closing=true;this.closes++;if(state.closeEmitsError&&this.listenerCount('error'))this.emit('error',disconnection());this.inner?.removeAllListeners();if(state.holdClose){this.closeGate=deferred();return this.closeGate.promise;}return Promise.resolve();}
   }
-  const context=vm.createContext({Error,Date:time.FakeDate,performance:{now:time.now},process:{env:{}},setTimeout:time.schedule,clearTimeout:time.clear,console:{error(...args){state.errors.push(args[0]);},warn(){},info(){}}});
+  class ProbeSet extends Set {constructor(...args){super(...args);state.vmSets.push(this);}}
+  const context=vm.createContext({Error,Set:ProbeSet,Date:time.FakeDate,performance:{now:time.now},process:{env:{}},setTimeout:time.schedule,clearTimeout:time.clear,console:{error(...args){state.errors.push(args[0]);},warn(){},info(){}}});
   const stubs=new Map();const never=()=>{throw new Error('Unexpected non-fixture operation');};
   function stub(spec,values){if(stubs.has(spec))return stubs.get(spec);const m=new vm.SyntheticModule(Object.keys(values),function(){for(const [k,v] of Object.entries(values))this.setExport(k,v);},{context,identifier:spec});stubs.set(spec,m);return m;}
   async function load(path,deps){const m=new vm.SourceTextModule(stripTypeScriptTypes(await source(path),{mode:'strip'}),{context,identifier:path,importModuleDynamically:never});await m.link(spec=>{assert.ok(Object.hasOwn(deps,spec),'Unexpected import: '+spec);return deps[spec] instanceof vm.Module?deps[spec]:stub(spec,deps[spec]);});await m.evaluate();return m;}
@@ -60,6 +66,46 @@ async function fixture({mode='healthy'}={}){
 const cases={
   'producer and blocking consumer have separate lifecycle and finite options':async()=>{const f=await fixture();const consumer=f.redis.getRedisConnection();const q=f.queue.getPublicationQueue();await q.waitUntilReady();assert.equal(f.state.connections.length,2);const p=f.state.connections[1];assert.notEqual(p,consumer);assert.equal(p.optionsFirst,true);assert.equal(consumer.optionsFirst,false);assert.equal(consumer.options.maxRetriesPerRequest,null);assert.equal(consumer.options.commandTimeout,undefined);assert.equal(p.options.enableOfflineQueue,false);assert.equal(p.options.autoResendUnfulfilledCommands,false);assert.equal(p.options.retryStrategy(1),null);assert.ok(p.options.maxRetriesPerRequest!==null);assert.ok(p.options.commandTimeout>0&&p.options.connectTimeout>0&&p.options.disconnectTimeout>0);assert.equal(p.options.maxLoadingRetryTime,100);await f.queue.closePublicationQueue();assert.equal(p.disconnects,1);assert.equal(q.closes,1);assert.equal(consumer.disconnects,0);assert.equal(f.redis.getRedisConnection(),consumer);await f.redis.closeRedisConnection();assert.equal(consumer.quits,1);await f.drained();},
   'never-ready mirror fails within bound and disposes old generation':async()=>{const f=await fixture({mode:'never-ready'});const pending=track(f.queue.ensurePublicationJob('never-ready',f.when()));await turn();assert.equal(pending.done,false);f.time.advance(5000);await turn();assert.equal(pending.done,true);assert.match(pending.error?.message??'',/PUBLICATION_QUEUE_UNAVAILABLE/);assert.equal(f.state.connections[0].disconnects,1);assert.equal(f.state.queues[0].closes,1);assert.equal(f.state.adds.length,0);await f.drained();f.state.mode='healthy';assert.equal(await f.queue.ensurePublicationJob('never-ready',f.when()),true);assert.equal(f.state.connections.length,2);await f.queue.closePublicationQueue();await f.drained();},
+  'initializing shared wrapper keeps error forwarding until raw readiness settles':async()=>{
+    const f=await fixture({mode:'never-ready'});f.state.strictInitErrors=true;
+    const p=track(f.queue.ensurePublicationJob('loading-order',f.when()));await turn();
+    const [raw]=f.state.connections,[wrapper]=f.state.queues;assert.equal(wrapper.inner.listenerCount('error'),1);
+    f.time.advance(1500);await turn();assert.equal(p.done,true);assert.match(p.error?.message??'',/PUBLICATION_QUEUE_UNAVAILABLE/);
+    assert.equal(raw.disconnects,1);assert.equal(raw.status,'end');assert.equal(wrapper.closes,1);assert.equal(wrapper.inner.listenerCount('error'),0);
+    assert.equal(f.state.operations.length,0);await f.drained();assert.ok(f.state.vmSets.every(s=>s.size===0));
+  },
+  'stalled ready and end are bounded, then late initialization safely closes the old wrapper':async()=>{
+    const f=await fixture({mode:'never-ready'});f.state.strictInitErrors=true;f.state.holdEnd=true;
+    const p=track(f.queue.ensurePublicationJob('stalled-ready',f.when()));await turn();
+    const [raw]=f.state.connections,[wrapper]=f.state.queues;
+    f.time.advance(1499);await turn();assert.equal(p.done,false);assert.equal(raw.disconnects,0);
+    f.time.advance(1);await turn();assert.equal(raw.disconnects,1);assert.equal(raw.status,'closing');assert.equal(wrapper.closes,0);assert.equal(wrapper.inner.listenerCount('error'),1);assert.equal(p.done,false);
+    f.time.advance(149);await turn();assert.equal(p.done,false);
+    f.time.advance(1);await turn();assert.equal(p.done,true);assert.match(p.error?.message??'',/PUBLICATION_QUEUE_UNAVAILABLE/);
+    assert.equal(raw.listenerCount('end'),0);assert.equal(wrapper.closes,0);assert.equal(wrapper.inner.listenerCount('error'),1);assert.ok(f.state.vmSets.every(s=>s.size===0));assert.equal(f.time.pending(),0);
+    await f.queue.closePublicationQueue();f.state.mode='healthy';f.state.holdEnd=false;
+    assert.equal(await f.queue.ensurePublicationJob('stalled-ready',f.when()),true);assert.equal(f.state.connections.length,2);
+    const current=f.state.connections[1];raw.finishDisconnect();await turn();assert.equal(raw.status,'end');assert.equal(wrapper.closes,1);assert.equal(wrapper.inner.listenerCount('error'),0);assert.equal(current.disconnects,0);assert.equal(f.state.adds.length,1);
+    await f.queue.closePublicationQueue();await f.drained();assert.ok(f.state.vmSets.every(s=>s.size===0));
+  },
+  'stalled command and wrapper close cannot pin caller or retired generation':async()=>{
+    const f=await fixture({mode:'never-command'});f.state.holdCommands=true;f.state.holdClose=true;
+    const p=track(f.queue.ensurePublicationJob('stalled-command',f.when())),q=track(f.queue.ensurePublicationJob('other-waiter',f.when(),6000));await turn();
+    const [raw]=f.state.connections,[wrapper]=f.state.queues;assert.equal(raw.pending.size,2);
+    f.time.advance(2999);await turn();assert.equal(p.done,false);assert.equal(q.done,false);
+    f.time.advance(1);await turn();assert.equal(raw.disconnects,1);assert.equal(raw.status,'end');assert.equal(wrapper.closes,1);assert.ok(wrapper.closeGate);assert.equal(p.done,false);assert.equal(q.done,false);
+    f.time.advance(149);await turn();assert.equal(p.done,false);assert.equal(q.done,false);
+    f.time.advance(1);await turn();assert.equal(p.done,true);assert.equal(q.done,true);assert.match(p.error?.message??'',/PUBLICATION_QUEUE_UNAVAILABLE/);assert.match(q.error?.message??'',/PUBLICATION_QUEUE_UNAVAILABLE/);
+    assert.equal(raw.listenerCount('end'),0);assert.ok(f.state.vmSets.every(s=>s.size===0));assert.equal(f.time.pending(),0);await f.queue.closePublicationQueue();
+    f.state.mode='healthy';f.state.holdCommands=false;f.state.holdClose=false;
+    const runAt=f.when();assert.equal(await f.queue.ensurePublicationJob('stalled-command',runAt),true);assert.equal(await f.queue.ensurePublicationJob('stalled-command',runAt),false);
+    assert.equal(f.state.connections.length,2);assert.ok(f.state.vmSets.every(s=>s.size===0));const current=f.state.connections[1],before=f.state.operations.length;
+    // A pathological late command result/rejection and wrapper close are
+    // observed but cannot dispatch anything else or touch the new generation.
+    const [lateResult,lateError]=[...raw.pending];lateResult.resolve(undefined);lateError.reject(new Error('late fixture error'));wrapper.closeGate.resolve();await turn();
+    assert.equal(raw.pending.size,0);assert.equal(f.state.operations.length,before);assert.equal(f.state.adds.length,1);assert.equal(current.disconnects,0);
+    await f.queue.closePublicationQueue();await f.drained();assert.ok(f.state.vmSets.every(s=>s.size===0));
+  },
   'explicit shutdown retires a never-ready producer and drains waiting operation':async()=>{const f=await fixture({mode:'never-ready'});const p=track(f.queue.ensurePublicationJob('shutdown',f.when()));await turn();assert.equal(p.done,false);await f.queue.closePublicationQueue();await turn();assert.equal(p.done,true);assert.ok(p.error);assert.equal(f.state.connections[0].disconnects,1);assert.equal(f.state.queues[0].closes,1);await f.drained();},
   'raw queue readiness is bounded without a publication request':async()=>{const f=await fixture({mode:'never-ready'});const q=f.queue.getPublicationQueue();const p=track(q.waitUntilReady());await turn();f.time.advance(5000);await turn();assert.equal(p.done,true);assert.ok(p.error);assert.equal(f.state.connections[0].disconnects,1);assert.equal(q.closes,1);await f.drained();},
   'unanswered command disconnects and drains, never adds after deadline':async()=>{const f=await fixture({mode:'never-command'});const p=track(f.queue.ensurePublicationJob('no-command',f.when()));await turn();assert.equal(f.state.connections[0].pending.size,1);f.time.advance(5000);await turn();assert.equal(p.done,true);assert.match(p.error?.message??'',/PUBLICATION_QUEUE_UNAVAILABLE/);assert.equal(f.state.connections[0].disconnects,1);assert.equal(f.state.adds.length,0);assert.equal(f.state.operations.length,1);await f.drained();},

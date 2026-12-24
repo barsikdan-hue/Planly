@@ -9,6 +9,9 @@ export type PublicationJob = { publicationId: string; retryDelayMs?: number };
 // Redis is a rebuildable mirror, not the source of truth for saved publications.
 export const PUBLICATION_MIRROR_BUDGET_MS = 3_000;
 const PRODUCER_READY_BUDGET_MS = 1_500;
+// The owned socket's disconnectTimeout is 100ms. Allow a small scheduling
+// margin for end/close callbacks, never an unbounded wait for a driver promise.
+const PRODUCER_RETIREMENT_GRACE_MS = 150;
 
 export class PublicationQueueUnavailableError extends Error {
   constructor() { super('PUBLICATION_QUEUE_UNAVAILABLE'); }
@@ -28,28 +31,48 @@ type PublicationProducer = {
   ready: Promise<unknown>;
   readyTimer?: ReturnType<typeof setTimeout>;
   retired: boolean;
+  waiters: Set<() => void>;
   closing?: Promise<void>;
 };
 let publicationProducer: PublicationProducer | undefined;
 const retiringProducers = new Set<Promise<void>>();
 
-// Stop the exact generation, not a possibly newer shared client. BullMQ closes
-// its wrapper; ioredis disconnect ends the privately owned socket, flushes
-// pending commands and disables reconnect/resend. Await end as well as wrapper
-// and readiness settlement before reporting the failed mirror.
+// Stop the exact generation, not a possibly newer shared client. Disconnect
+// the privately owned socket immediately, with no reconnect/resend. BullMQ
+// 5.81.5 removes its shared RedisConnection error listeners on close; closing
+// BEFORE its initialization settles can crash on the subsequent connect reject.
 function retireProducer(producer: PublicationProducer): Promise<void> {
-  // An error emitted synchronously during wrapper close must not re-enter.
   if (producer.retired) return producer.closing ?? Promise.resolve();
   producer.retired = true;
   if (publicationProducer === producer) publicationProducer = undefined;
   clearTimeout(producer.readyTimer);
+
+  let onEnd: (() => void) | undefined;
   const ended = producer.connection.status === 'end' ? Promise.resolve() : new Promise<void>(resolve => {
-    producer.connection.once('end', resolve);
+    onEnd = resolve;
+    producer.connection.once('end', onEnd);
   });
-  const closed = producer.queue.close();
-  const closing = producer.closing = Promise.allSettled([ended, closed, producer.ready]).then(() => undefined);
+  // Keep the wrapper's error forwarding alive until initialization settles,
+  // then observe its close even if the bounded caller has already returned.
+  const closed = producer.ready.then(
+    () => producer.queue.close(),
+    () => producer.queue.close(),
+  ).then(() => undefined, () => undefined);
+  const disposed = Promise.allSettled([ended, closed]).then(() => undefined);
+  let graceTimer: ReturnType<typeof setTimeout>;
+  const grace = new Promise<void>(resolve => {
+    graceTimer = setTimeout(resolve, PRODUCER_RETIREMENT_GRACE_MS);
+  });
+  const closing = producer.closing = Promise.race([disposed, grace]).finally(() => {
+    clearTimeout(graceTimer);
+    if (onEnd) producer.connection.removeListener('end', onEnd);
+  });
+  // Publish the retirement join before any synchronous error/re-entry, and
+  // drop the global reference at the grace cap even for a wedged driver.
   retiringProducers.add(closing);
   void closing.then(() => retiringProducers.delete(closing));
+  for (const cancel of producer.waiters) cancel();
+  producer.waiters.clear();
   if (producer.connection.status !== 'end') producer.connection.disconnect(false);
   return closing;
 }
@@ -61,7 +84,7 @@ function getPublicationProducer(): PublicationProducer {
   let queue: Queue<PublicationJob>;
   try { queue = new Queue<PublicationJob>(PUBLICATION_QUEUE_NAME, { connection }); }
   catch { connection.disconnect(false); throw new PublicationQueueUnavailableError(); }
-  const producer: PublicationProducer = { connection, queue, ready: queue.waitUntilReady(), retired: false };
+  const producer: PublicationProducer = { connection, queue, ready: queue.waitUntilReady(), retired: false, waiters: new Set() };
   publicationProducer = producer;
   // BullMQ initialization can wait for Redis readiness/loading or INFO, not
   // just a TCP connect. Actively retire even a never-ready raw Queue handle.
@@ -80,19 +103,35 @@ async function withPublicationProducer<T>(deadline: number, operation: (queue: Q
     assertPublicationQueueBudget(deadline);
     if (producer.retired || producer.connection.status !== 'ready') throw new PublicationQueueUnavailableError();
   };
+  // A driver promise can fail to settle even after disconnect. Race both
+  // readiness and the operation with generation retirement; settled healthy
+  // calls remove their waiter instead of accumulating handlers on a singleton.
+  let cancel!: () => void;
+  const retired = new Promise<never>((_, reject) => {
+    cancel = () => reject(new PublicationQueueUnavailableError());
+  });
+  producer.waiters.add(cancel);
   const timeout = setTimeout(() => { void retireProducer(producer); }, Math.max(1, Math.ceil(deadline - performance.now())));
-  try {
+  const execute = async () => {
     await producer.ready;
     check();
     const result = await operation(producer.queue, check);
     check();
     return result;
+  };
+  try {
+    // The race also observes late success/rejection of the discarded operation;
+    // check() prevents that generation from dispatching any further command.
+    return await Promise.race([retired, execute()]);
   } catch {
     await retireProducer(producer);
     // Never log a driver error containing the connection URL or report a
     // committed DB save as rejected. Reconciliation will use the same job ID.
     throw new PublicationQueueUnavailableError();
-  } finally { clearTimeout(timeout); }
+  } finally {
+    clearTimeout(timeout);
+    producer.waiters.delete(cancel);
+  }
 }
 
 export function buildPublicationJobOptions(
