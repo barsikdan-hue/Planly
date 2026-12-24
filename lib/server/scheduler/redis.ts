@@ -19,7 +19,7 @@ export function getRedisConnection(): Redis {
 // singleton and unlimited blocking retries separate from every producer.
 export function createPublicationProducerConnection(): Redis {
   const { REDIS_URL } = getRedisEnv();
-  const connection = new Redis(REDIS_URL, {
+  const producerOptions = {
     lazyConnect: true,
     maxRetriesPerRequest: 0,
     enableOfflineQueue: false,
@@ -30,7 +30,14 @@ export function createPublicationProducerConnection(): Redis {
     commandTimeout: 1_000,
     disconnectTimeout: 100,
     maxLoadingRetryTime: 100,
-  });
+    enableReadyCheck: true,
+    enableAutoPipelining: false,
+    reconnectOnError: null,
+  } satisfies import('ioredis').RedisOptions;
+  // ioredis 5.11.1 parses constructor arguments with first-value-wins defaults.
+  // URL query options must not override finite producer limits. The runtime
+  // accepts options followed by URL although its TS overload omits that order.
+  const connection = Reflect.construct(Redis, [producerOptions, REDIS_URL]) as Redis;
   // BullMQ reports command failures via the bounded operation. Keep driver
   // errors (possibly containing private connection details) out of late logs.
   connection.on('error', () => undefined);

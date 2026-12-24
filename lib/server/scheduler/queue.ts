@@ -102,6 +102,10 @@ export function buildPublicationJobOptions(
 ): JobsOptions {
   return {
     jobId: publicationId,
+    // Use the same timestamp for the delay calculation and BullMQ job.
+    // Otherwise a millisecond of constructor drift makes recovery replace
+    // a correctly scheduled future job despite its stable publication ID.
+    timestamp: now,
     delay: Math.max(0, runAt.getTime() - now),
     attempts: PUBLICATION_MAX_ATTEMPTS,
     backoff: { type: 'custom', delay: 0 },
