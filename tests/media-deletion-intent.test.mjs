@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 
 // Execute the actual media service, never its real DB, config or transport.
 // This read-committed model simulates row/FK blocking, atomic commits and lost
@@ -13,6 +14,8 @@ const compile = path => ts.transpileModule(readFileSync(new URL(path, import.met
 }).outputText;
 const source = compile('../lib/server/media.ts');
 const deletionSource = compile('../lib/server/auth/account-deletion.ts');
+const httpSource = compile('../lib/server/http.ts');
+const routeSource = compile('../app/api/media/[id]/route.ts');
 const table = (name, keys) => Object.fromEntries([['name', name], ...keys.map(key => [key, { key }])]);
 const schema = {
   users: table('users', ['id']),
@@ -84,7 +87,7 @@ function fixture() {
         change(tx, next => {
           if (name === 'intents') {
             assert.ok(next.users.some(user => user.id === row.userId), 'intent owner FK');
-            if (next.intents.some(intent => intent.id === row.id || intent.storageKey === row.storageKey)) throw new Error('unique intent collision');
+            if (next.intents.some(intent => intent.id === row.id || intent.storageKey === row.storageKey)) throw new DrizzleQueryError('insert into media_upload_intents values (...)', [row.id, row.userId, row.storageKey, row.cleanupReady], new Error('fixture duplicate key'));
           }
           if (name === 'postMedia' || name === 'libraryItemMedia') {
             if (!next.assets.some(media => media.id === row.mediaId)) throw new Error('attachment FK');
@@ -120,9 +123,9 @@ function fixture() {
     try {
       const result = await work(dbFor(tx));
       if (pause) { pause.entered.resolve(); await pause.release.promise; }
-      if (fault === 'rollback') throw new Error('fixture rollback before COMMIT');
+      if (fault === 'rollback') throw new Error('fixture rollback before COMMIT: ' + key);
       state = view(tx);
-      if (fault === 'lostAck') throw new Error('fixture lost COMMIT acknowledgment');
+      if (fault === 'lostAck') throw new Error('fixture lost COMMIT acknowledgment, attached or not found: ' + key);
       return result;
     } finally { unlock(tx); }
   };
@@ -144,11 +147,50 @@ function fixture() {
   };
   const mediaModule = { exports: {} };
   runInNewContext(source, {
-    module: mediaModule, exports: mediaModule.exports,
+    module: mediaModule, exports: mediaModule.exports, Error,
     require: name => { assert.ok(Object.hasOwn(allowed, name), 'unexpected real import ' + name); return allowed[name]; },
     console: { warn: (...args) => logs.push(args.join(' ')), error: (...args) => logs.push(args.join(' ')) },
   }, { filename: 'media.ts' });
   const { deleteMediaAsset, processPendingMediaCleanup } = mediaModule.exports;
+  // Actual HTTP error mapper and exact DELETE route; all other domain errors
+  // are inert stand-ins, with real provider/DB/auth/network imports forbidden.
+  class UnrelatedDomainError extends Error {}
+  const classes = (...names) => Object.fromEntries(names.map(name => [name, UnrelatedDomainError]));
+  const httpAllowed = {
+    './publication-interlock.ts': classes('PublicationDisabledError', 'UncommittedPublicationDisabledError'),
+    zod: classes('ZodError'),
+    './auth/access.ts': classes('ForbiddenError', 'rejectIdentityPayload'),
+    './swipe-feedback.ts': classes('DecisionResultDeletedError'),
+    './auth/owner.ts': classes('UnauthorizedError'),
+    '../publication-content.ts': classes('PublicationContentError'),
+    './post-idempotency.ts': classes('CreationConflictError'),
+    './library-creation.ts': classes('LibraryCreationConflictError', 'LibraryCreationDeletedError'),
+    './post-editability.ts': classes('PostEditConflictError'),
+    './post-relations.ts': classes('VkDestinationChangedError'),
+    './library-conversion-error.ts': classes('LibrarySourceConflictError'),
+    './planner-slots.ts': classes('LibrarySourceStaleError', 'PlannerAccountUnavailableError', 'PlannerSlotConflictError', 'SwipeApprovalValidationError'),
+    './auth/manual-access.ts': classes('ManualAccessExpiredError'),
+    './billing/access.ts': classes('BillingWriteDenied'),
+  };
+  const httpModule = { exports: {} };
+  runInNewContext(httpSource, {
+    module: httpModule, exports: httpModule.exports, Error, Response,
+    require: name => { assert.ok(Object.hasOwn(httpAllowed, name), 'unexpected real import ' + name); return httpAllowed[name]; },
+    console: { error: (...args) => logs.push(args.join(' ')) },
+  }, { filename: 'http.ts' });
+  const routeDelete = async (actor = owner, id = assetId, supplied = storage) => {
+    const routeModule = { exports: {} };
+    const routeAllowed = {
+      '../../../../lib/server/auth/owner.ts': { requireApiOwner: async () => ({ id: actor }) },
+      '../../../../lib/server/http.ts': httpModule.exports,
+      '../../../../lib/server/media.ts': { ...mediaModule.exports, deleteMediaAsset: (userId, mediaId) => deleteMediaAsset(userId, mediaId, supplied) },
+    };
+    runInNewContext(routeSource, {
+      module: routeModule, exports: routeModule.exports, Error, Response,
+      require: name => { assert.ok(Object.hasOwn(routeAllowed, name), 'unexpected real import ' + name); return routeAllowed[name]; },
+    }, { filename: 'media/[id]/route.ts' });
+    return routeModule.exports.DELETE({}, { params: Promise.resolve({ id }) });
+  };
   const deletionModule = { exports: {} };
   const deletionAllowed = {
     'node:crypto': { randomUUID },
@@ -186,8 +228,14 @@ function fixture() {
     failIntentRemoval() { failIntentRemoval = true; },
     pauseNextCommit() { pauseCommit = { entered: deferred(), release: deferred() }; return pauseCommit; },
     waitBlocked: lockKey => blocked(lockKey).promise,
-    attach, accountDeletion,
+    attach, accountDeletion, routeDelete,
   };
+}
+function assertSanitized(error) {
+  assert.equal(error.message, 'Media deletion transaction failed');
+  assert.equal(error.cause, undefined);
+  assert.ok(!String(error).includes(key));
+  return true;
 }
 function pendingOwned(f) {
   const intent = f.state.intents.find(row => row.storageKey === key);
@@ -245,7 +293,7 @@ test('successful DELETE clears only its committed task after acknowledgment', as
 test('rollback before COMMIT leaves metadata and object intact, with no intent or storage mutation', async () => {
   const f = fixture();
   f.fault('rollback');
-  await assert.rejects(f.remove(), /rollback/);
+  await assert.rejects(f.remove(), assertSanitized);
   assert.deepEqual(f.state.assets, [asset, foreign]);
   assert.deepEqual(f.state.intents, []);
   assert.deepEqual(f.calls, []);
@@ -256,7 +304,7 @@ test('rollback before COMMIT leaves metadata and object intact, with no intent o
 test('lost COMMIT acknowledgement performs no direct DELETE; durable task remains recoverable', async () => {
   const f = fixture();
   f.fault('lostAck');
-  await assert.rejects(f.remove(), /lost COMMIT/);
+  await assert.rejects(f.remove(), assertSanitized);
   assert.equal(f.state.assets.some(row => row.id === assetId), false);
   pendingOwned(f);
   assert.deepEqual(f.calls, []);
@@ -283,7 +331,7 @@ test('existing UNKNOWN intent for exact key fails closed rather than replacing i
   const f = fixture();
   const unknown = { id: 'unknown-row', userId: owner, storageKey: key, cleanupReady: false };
   f.seedIntent(unknown);
-  await assert.rejects(f.remove(), /unique intent collision/);
+  await assert.rejects(f.remove(), assertSanitized);
   assert.deepEqual(f.state.assets, [asset, foreign]);
   assert.deepEqual(f.state.intents, [unknown]);
   assert.deepEqual(f.calls, []);
@@ -359,4 +407,57 @@ test('managed account deletion waits on owner lifecycle lock and sees the commit
   assert.ok(f.state.users.some(user => user.id === owner));
   assert.equal(await f.cleanup(), 1);
   assertOther(f);
+});
+
+test('actual DELETE route sanitizes a Drizzle unique-intent error before HTTP logging', async () => {
+  const f = fixture();
+  const unknown = { id: 'unknown-row', userId: owner, storageKey: key, cleanupReady: false };
+  f.seedIntent(unknown);
+  const response = await f.routeDelete();
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Internal server error' });
+  assert.deepEqual(f.logs, ['API request failed Media deletion transaction failed']);
+  assert.deepEqual(f.state.assets, [asset, foreign]);
+  assert.deepEqual(f.state.intents, [unknown]);
+  assert.deepEqual(f.calls, []);
+  assertOther(f);
+});
+
+test('actual DELETE route sanitizes lost COMMIT acknowledgment without misclassifying vendor text or deleting storage', async () => {
+  const f = fixture();
+  f.fault('lostAck');
+  const response = await f.routeDelete();
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Internal server error' });
+  assert.deepEqual(f.logs, ['API request failed Media deletion transaction failed']);
+  pendingOwned(f);
+  assert.equal(f.state.assets.some(row => row.id === assetId), false);
+  assert.deepEqual(f.calls, []);
+  assert.ok(f.objects.has(key));
+  assert.equal(await f.cleanup(), 1);
+  assert.deepEqual(f.calls, [key]);
+  assertOther(f);
+});
+
+test('actual DELETE route preserves controlled 404, 409 and successful 204', async () => {
+  const f = fixture();
+  const missing = await f.routeDelete(outsider);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { error: 'Not found' });
+  f.seedAttachment('libraryItemMedia');
+  const attached = await f.routeDelete();
+  assert.equal(attached.status, 409);
+  assert.deepEqual(await attached.json(), { error: 'Media is attached to content' });
+  assert.deepEqual(f.logs, []);
+  assert.deepEqual(f.state.intents, []);
+  assert.deepEqual(f.calls, []);
+  assertOther(f);
+  const successful = fixture();
+  const deleted = await successful.routeDelete();
+  assert.equal(deleted.status, 204);
+  assert.equal(await deleted.text(), '');
+  assert.deepEqual(successful.logs, []);
+  assert.deepEqual(successful.calls, [key]);
+  assert.deepEqual(successful.state.intents, []);
+  assertOther(successful);
 });
