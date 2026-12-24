@@ -15,11 +15,14 @@ import { PATCH as accountPATCH } from '../app/api/social-accounts/[id]/route.ts'
 import { getPublicationQueue, closePublicationQueue } from '../lib/server/scheduler/queue.ts';
 import { closeRedisConnection } from '../lib/server/scheduler/redis.ts';
 import { startPublicationWorker } from '../lib/server/scheduler/worker.ts';
+import { requireDisposableFixture } from '../tests/helpers/disposable-fixture.mjs';
 
 const token = (process.env.MAX_BOT_TOKEN ?? '').trim();
 if (process.env.PLANLY_MAX_LIVE_TEST !== 'confirmed-owner-channel' || process.env.PLANLY_MAX_LIVE_E2E !== 'confirmed-owner-planly-chain' || !token) {
   throw new Error('Explicit live-test opt-in and private MAX token required.');
 }
+// The live-provider authorization is not authorization to wipe inherited DB/Redis targets.
+await requireDisposableFixture('max-live');
 
 const destination = '-78857616977254';
 

@@ -1,3 +1,4 @@
+import { requirePublicationEnabled } from '../publication-interlock.ts';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import type { ConnectorResolver } from '../connectors/types.ts';
 import { processPublication } from './processor.ts';
@@ -24,6 +25,7 @@ export async function processPublicationJob(
   options: PublicationWorkerOptions = {},
   token?: string,
 ): Promise<void> {
+  requirePublicationEnabled();
   const result = await processPublication(job.data.publicationId, resolveConnector, new Date());
   if (result.deferUntil !== undefined && token) {
     // Keep ownership of the active job until Redis has recorded the new deadline.
@@ -41,20 +43,33 @@ export async function processPublicationJob(
   throw new Error('Temporary publication failure; retry scheduled');
 }
 
+// Emit only from the existing periodic loop, never from startup or a separate timer.
+export async function reconcileAndSignal(
+  worker: Pick<Worker, 'isRunning' | 'isPaused'>,
+  reconcile: () => Promise<unknown>,
+  emit: (line: string) => void,
+  connection: { readonly status: string },
+): Promise<void> {
+  await reconcile();
+  if (connection.status === 'ready' && worker.isRunning() && !worker.isPaused()) emit('LENTARO_PUBLICATION_RECONCILED');
+}
+
 export async function startPublicationWorker(
   resolveConnector?: ConnectorResolver,
   options: PublicationWorkerOptions = {},
 ): Promise<PublicationWorkerRuntime> {
   const retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+  requirePublicationEnabled();
   await reconcileScheduledJobs();
   await processAccountDeletionTasks();
   await processPendingMediaCleanup();
 
+  const connection = getRedisConnection();
   const worker = new Worker<PublicationJob>(
     PUBLICATION_QUEUE_NAME,
     (job, token) => processPublicationJob(job, resolveConnector, options, token),
     {
-      connection: getRedisConnection(),
+      connection,
       settings: {
         backoffStrategy: (attemptsMade, _type, _error, job) => job?.data.retryDelayMs ?? retryDelayMs(attemptsMade, retryDelays),
       },
@@ -65,7 +80,7 @@ export async function startPublicationWorker(
   const reconcileIntervalMs = options.reconcileIntervalMs ?? 60_000;
   if (reconcileIntervalMs > 0) {
     interval = setInterval(() => {
-      void reconcileScheduledJobs().catch(error => {
+      void reconcileAndSignal(worker, reconcileScheduledJobs, console.info, connection).catch(error => {
         console.error('Scheduler reconciliation failed', error instanceof Error ? error.message : 'unknown error');
       });
       void processAccountDeletionTasks().catch(() => { console.warn('Account deletion reconciliation pending'); });

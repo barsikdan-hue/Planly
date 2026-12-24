@@ -84,3 +84,12 @@ test('past Calendar selection stays explicit and existing future-time validation
   assert.ok(validatePost({ ...harness.composer().draft, text: 'Valid text' }, 'scheduled'));
   assert.equal(requests.length, 0);
 });
+
+test('calendar slot opens beside the current week, without navigating or issuing a write', async () => {
+  const { requests } = fixture(); await harness.settle();
+  harness.find('Calendar').props.createPost(day(2), '18:00'); await harness.settle();
+  assert.ok(harness.find('Calendar'), 'keep the visible Calendar mounted');
+  assert.equal(window.location.hash, '#calendar');
+  assertSchedule(day(2), '18:00');
+  assert.deepEqual(requests, []);
+});
