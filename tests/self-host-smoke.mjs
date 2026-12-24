@@ -1,15 +1,33 @@
 // Destructive Redis-loss probe for a fresh, disposable CI Compose stack only.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import {createHash} from 'node:crypto';
 import {collectReleaseCssChecks} from '../scripts/release-css-contract.mjs';
 
-assert.equal(process.env.PLANLY_SELF_HOST_TEST, 'isolated-ci', 'Run this only against an empty disposable CI stack.');
 const base = process.env.PLANLY_BASE_URL;
-assert.equal(new URL(base).hostname, 'localhost');
+if (process.env.PLANLY_SELF_HOST_TEST !== 'isolated-ci' || base !== 'http://localhost:3000' ||
+    !/^planly-qa-[0-9]+-[0-9]+$/.test(process.env.COMPOSE_PROJECT_NAME ?? '') ||
+    process.env.PLANLY_TEST_ALLOW_DESTRUCTIVE !== 'disposable-fixture-v1' ||
+    !/^[a-f0-9]{64}$/.test(process.env.PLANLY_TEST_FIXTURE_ID ?? '')) {
+  throw new Error('DISPOSABLE_FIXTURE_REQUIRED:SELF_HOST_PROFILE');
+}
 const compose = (...args) => execFileSync('docker', ['compose', '--env-file', '.env.self-host', ...args], {
   encoding: 'utf8', timeout: 180000, stdio: ['ignore', 'pipe', 'pipe'],
 });
+// Check the actual web container's DB and Redis using the same read-only
+// admission as direct tests. Stdin avoids adding test code to the runtime image.
+const fixtureAdmission = readFileSync(new URL('./helpers/disposable-fixture.mjs', import.meta.url), 'utf8');
+function admitComposeFixture() {
+  execFileSync('docker', ['compose', '--env-file', '.env.self-host', 'exec', '-T',
+    '-e', 'PLANLY_TEST_ALLOW_DESTRUCTIVE', '-e', 'PLANLY_TEST_FIXTURE_ID',
+    '-e', 'PLANLY_SELF_HOST_TEST', '-e', 'PLANLY_MULTIUSER_BASE_URL=http://localhost:3000',
+    'web', 'node', '--experimental-strip-types', '--input-type=module'], {
+    input: fixtureAdmission + "\nawait requireDisposableFixture('self-host');\n",
+    timeout: 15000, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+}
+admitComposeFixture();
 const smoke = phase => execFileSync(process.execPath, ['tests/foundation-smoke.mjs'], {
   env: { ...process.env, PLANLY_SMOKE_PHASE: phase }, encoding: 'utf8', timeout: 60000,
 });
@@ -122,6 +140,7 @@ assert.equal(compose('exec', '-T', 'redis', 'redis-cli', 'FLUSHDB').trim(), 'OK'
 compose('down'); // Named volumes intentionally preserved.
 compose('up', '-d', '--wait', '--wait-timeout', '120');
 await waitFor(async () => (await fetch(`${base}/api/health`)).ok, 'web did not recover');
+admitComposeFixture();
 
 const snapshot = await (await api('/api/bootstrap')).json();
 const restartedLibrary = await createLibrary(libraryKey);
