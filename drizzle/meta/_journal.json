@@ -183,6 +183,13 @@
       "when": 1797953950681,
       "tag": "0025_enrollment_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798119374936,
+      "tag": "0026_login_admission_reservation",
+      "breakpoints": true
     }
   ]
 }

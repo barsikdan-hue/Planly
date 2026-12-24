@@ -185,6 +185,7 @@ export const loginRateLimits = pgTable('login_rate_limits', {
   keyHash: text('key_hash').primaryKey(),
   failedCount: integer('failed_count').notNull().default(0),
   windowStartedAt: timestamp('window_started_at', { withTimezone: true, mode: 'date' }).notNull(),
+  reservationId: uuid('reservation_id'),
   updatedAt,
 });
 

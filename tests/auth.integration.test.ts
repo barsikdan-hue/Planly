@@ -14,7 +14,7 @@ import {
 import {
   checkLoginRateLimit,
   clearLoginFailures,
-  recordLoginFailure,
+  reserveLoginAttempt,
 } from '../lib/server/auth/rate-limit.ts';
 
 beforeEach(async () => {
@@ -66,13 +66,21 @@ test('persistent login rate limit blocks the sixth attempt and clears after succ
   const fingerprint = `test-${randomUUID()}`;
   assert.equal((await checkLoginRateLimit(fingerprint)).allowed, true);
 
-  for (let i = 0; i < 5; i += 1) await recordLoginFailure(fingerprint);
+  let last: Awaited<ReturnType<typeof reserveLoginAttempt>> | undefined;
+  for (let i = 0; i < 5; i += 1) {
+    last = await reserveLoginAttempt(fingerprint);
+    assert.ok(last.allowed);
+    assert.equal(last.reservation.failedCount, i + 1);
+  }
+  assert.equal((await reserveLoginAttempt(fingerprint)).allowed, false);
   const blocked = await checkLoginRateLimit(fingerprint);
   assert.equal(blocked.allowed, false);
   assert.ok(blocked.retryAfterSeconds > 0 && blocked.retryAfterSeconds <= 15 * 60);
 
-  await clearLoginFailures(fingerprint);
+  assert.ok(last?.allowed);
+  await clearLoginFailures(last.reservation);
   assert.equal((await checkLoginRateLimit(fingerprint)).allowed, true);
+  assert.deepEqual(await db.select().from(loginRateLimits).where(eq(loginRateLimits.keyHash, last.reservation.keyHash)), []);
 
   await db.delete(loginRateLimits);
 });
