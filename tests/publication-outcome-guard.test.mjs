@@ -14,7 +14,9 @@ for (const name of [
   'late AUTH after ambiguity does not mutate observed or owner connection',
   'valid current AUTH and TEMPORARY preserve existing failure policy',
   'late outcome cannot overwrite a newer active attempt or different terminal state',
-  'known receipt is never reclassified or overwritten',
+  'already observed historical PUBLISHING receipts retain exact values and receive legacy permanent ambiguity diagnosis',
+  'claimed late success or failure cannot replace any newly attached receipt marker',
+  'observer CAS protects every changed nullable receipt and sub-millisecond timestamp',
   'blocked before claim and after claim cannot call sender or retry',
   'stale observer cannot touch a separately advanced attempt',
 ]) test(name, () => {

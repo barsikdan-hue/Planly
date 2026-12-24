@@ -68,6 +68,9 @@ async function admitBillingHandoff(tx: AuthTransaction, publication: typeof publ
 async function readPublication(publicationId: string, db: PublicationDb = getDb()) {
   const [row] = await db.select({
     publication: publications,
+    // Preserve PostgreSQL's exact timestamp (including sub-millisecond digits)
+    // for the observer CAS. The ordinary publication field is a JS Date.
+    publishedAtReceipt: sql<string | null>`extract(epoch from ${publications.publishedAt})::text`,
     target: postTargets,
     account: socialAccounts,
     post: posts,
@@ -146,8 +149,31 @@ async function markAccessExpired(publicationId: string, claimedAttempt?: number,
   return { status: latest.publication.status, skipped: true };
 }
 
-// Outcomes belong to one claim, not just the publication ID. Preserve an
-// already persisted receipt even on an inconsistent historical status.
+// A PUBLISHING row may already contain an uncertain historical receipt. An
+// observer must diagnose that row as ambiguous without changing receipt fields
+// or resending. Compare exactly what it read: neither a new receipt nor a newer
+// attempt/confirmed status can be relabelled by this stale observation.
+async function markObservedAmbiguity(initial: Awaited<ReturnType<typeof readPublication>>): Promise<ProcessPublicationResult> {
+  const { publication: observed, publishedAtReceipt } = initial;
+  const [failed] = await getDb().update(publications).set({
+    status: 'FAILED', normalizedErrorType: 'PERMANENT',
+    providerErrorCode: 'AMBIGUOUS_DELIVERY',
+    providerErrorMessage: 'Previous delivery outcome is unknown; refusing a blind retry.',
+    nextRetryAt: null, updatedAt: new Date(),
+  }).where(and(
+    eq(publications.id, observed.id), eq(publications.status, 'PUBLISHING'),
+    eq(publications.attemptCount, observed.attemptCount),
+    observed.providerRemoteId === null ? isNull(publications.providerRemoteId) : eq(publications.providerRemoteId, observed.providerRemoteId),
+    observed.providerUrl === null ? isNull(publications.providerUrl) : eq(publications.providerUrl, observed.providerUrl),
+    observed.analyticsDestinationId === null ? isNull(publications.analyticsDestinationId) : eq(publications.analyticsDestinationId, observed.analyticsDestinationId),
+    sql`extract(epoch from ${publications.publishedAt})::text is not distinct from ${publishedAtReceipt}::text`,
+  )).returning({ id: publications.id });
+  if (failed) return { status: 'FAILED', errorType: 'PERMANENT' };
+  return { status: (await readPublication(observed.id)).publication.status, skipped: true };
+}
+
+// Claimed sender outcomes belong to one claim, not just the publication ID.
+// A sender must never replace a receipt which is already present.
 function unconfirmedAttempt(publicationId: string, attempt: number) {
   return and(eq(publications.id, publicationId), eq(publications.attemptCount, attempt),
     isNull(publications.providerRemoteId), isNull(publications.publishedAt),
@@ -213,13 +239,7 @@ export async function processPublication(
     return { status: initial.publication.status, skipped: true };
   }
   if (initial.publication.status === 'PUBLISHING') {
-    return markFailure(
-      publicationId,
-      initial.publication.attemptCount,
-      'PERMANENT',
-      'AMBIGUOUS_DELIVERY',
-      'Previous delivery outcome is unknown; refusing a blind retry.',
-    );
+    return markObservedAmbiguity(initial);
   }
 
   if (!isDue(initial.publication, dueBy)) {
