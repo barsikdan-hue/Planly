@@ -138,8 +138,9 @@ export const accountDeletionTasks = pgTable('account_deletion_tasks', {
   createdAt,
 });
 
-// Registered before external PUT. Unknown outcomes remain held for readback;
-// only completed PUTs with failed metadata can enter automatic compensation.
+// Registered before external PUT. Unknown outcomes remain held for readback.
+// Cleanup-ready intents cover confirmed PUTs with failed metadata, or known
+// owned objects whose media metadata was deleted in the same transaction.
 export const mediaUploadIntents = pgTable('media_upload_intents', {
   id: uuid('id').primaryKey(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
