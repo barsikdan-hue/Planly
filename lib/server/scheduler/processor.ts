@@ -1,3 +1,4 @@
+import { publicationBlocked, PublicationDisabledError, requirePublicationEnabled } from '../publication-interlock.ts';
 import { and, asc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
 import { mediaAssets, postMedia, posts, postTargets, publications, socialAccounts, users } from '../../../db/schema.ts';
@@ -188,6 +189,7 @@ export async function processPublication(
   dueBy?: Date,
 ): Promise<ProcessPublicationResult> {
   const initial = await readPublication(publicationId);
+  if (publicationBlocked()) return { status: initial.publication.status, skipped: true };
 
   if (initial.publication.status === 'PUBLISHED') {
     return { status: 'PUBLISHED', skipped: true };
@@ -324,7 +326,7 @@ export async function processPublication(
     }
 
     let result:PublishResult;
-    const start=()=>{handedOff=true;return connector.publish(input);};
+    const start=()=>{requirePublicationEnabled();handedOff=true;return connector.publish(input);};
     const checkBilling = billingEnabled ? (tx: AuthTransaction) => admitBillingHandoff(tx, row.publication, claimed.attemptCount) : undefined;
     if(resolveConnector===resolveRegisteredConnector) {
       const started = personalVk
@@ -381,7 +383,10 @@ export async function processPublication(
       updatedAt: new Date(),
     }).where(eq(publications.id, publicationId));
     return { status: 'PUBLISHED' };
-  } catch {
+  } catch (error) {
+    // The local interlock rejected the handoff before any sender was called.
+    // If it changed after claim, report a known non-delivery, never ambiguity/retry.
+    if (error instanceof PublicationDisabledError) return markFailure(publicationId, 'PERMANENT', error.code, error.message);
     return markFailure(
       publicationId,
       handedOff ? 'PERMANENT' : 'TEMPORARY',
