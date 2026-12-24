@@ -491,6 +491,7 @@ test('dense week exposes all 42 posts in readable groups and list',async({page,f
  });
  feed.posts.set(feed.owner,[...posts].reverse());
  await page.goto('/#calendar');
+ await page.getByRole('tab',{name:'Неделя',exact:true}).click();
  const groups=page.locator('.calendar-group');
  await expect(groups).toHaveCount(7);
  expect(await groups.evaluateAll(nodes=>nodes.every(el=>el.clientWidth>=92 && el.scrollWidth<=el.clientWidth))).toBe(true);

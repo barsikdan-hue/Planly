@@ -1,6 +1,6 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
-import { FileText, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { FileText, ChevronLeft, ChevronRight, Plus, CalendarDays, PencilLine, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Socials, dateLabel } from './common';
@@ -45,16 +45,38 @@ function CalendarGroup({ entries, openPost }: { entries: Post[]; openPost: (post
     </>;
 }
 
-export function Calendar({ media = [], posts, openPost, createPost, reschedule }: {
+export function Calendar({ media = [], posts, openPost, createPost, reschedule, selected, pane = 'auto', setPane, editorKey, children }: {
     posts: Post[];
+    selected?: Post;
+    pane?: 'auto' | 'open' | 'closed';
+    setPane?: (pane: 'auto' | 'open' | 'closed') => void;
+    editorKey?: string;
+    children?: ReactNode;
     media?: Media[];
     openPost: (p: Post) => void;
     createPost: (date: string, time: string) => void;
     reschedule: (p: Post, date: string, time: string) => void;
 }) {
     const [anchor, setAnchor] = useState(day());
-    const [mode, setMode] = useState('week');
+    // PlannerApp mounts Calendar only after the client bootstrap has completed.
+    const [mode, setMode] = useState(typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches ? 'list' : 'week');
     const scroll = useRef<HTMLDivElement>(null);
+    const panel = useRef<HTMLElement>(null);
+    const newButton = useRef<HTMLButtonElement>(null);
+    const previousFocus = useRef<HTMLElement | null>(null);
+    useEffect(() => {
+        if (pane === 'open' && panel.current) panel.current.focus({ preventScroll: window.matchMedia('(min-width:1200px)').matches });
+    }, [pane, editorKey]);
+    const startPost = (date: string, time: string) => {
+        if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) previousFocus.current = document.activeElement;
+        createPost(date, time);
+    };
+    const closePanel = () => {
+        setPane?.('closed');
+        const origin = previousFocus.current;
+        (origin?.isConnected && !panel.current?.contains(origin) ? origin : newButton.current)?.focus();
+    };
+    const selectedDate = pane !== 'closed' && selected?.date ? selected.date : anchor;
     const dayNumber = new Date(`${anchor}T12:00:00Z`).getUTCDay();
     const start = addDays(anchor, -((dayNumber + 6) % 7));
     const dates = mode === 'day' ? [anchor] : Array.from({ length: 7 }, (_, i) => addDays(start, i));
@@ -64,7 +86,7 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule }
     const monthDates = Array.from({ length: 42 }, (_, i) => addDays(monthGridStart, i));
     const visible = posts.filter(p => p.status !== 'draft');
     useEffect(() => { if (scroll.current)
-        scroll.current.scrollTop = 8 * 56; }, [mode]);
+        scroll.current.scrollTop = 9 * 56; }, [mode]);
     const shift = (direction: number) => { if (mode === 'month') {
         const d = new Date(`${anchor}T12:00Z`);
         d.setUTCDate(1);
@@ -75,8 +97,29 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule }
         setAnchor(addDays(anchor, direction * ((mode === 'week' || mode === 'list') ? 7 : 1))); };
     const drop = (e: React.DragEvent, date: string, time?: string) => { e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); const p = posts.find(x => x.id === id); if (p && p.status === 'scheduled' && !p.editBlockedReason)
         reschedule(p, date, time ?? p.time); };
-    const event = (p: Post) => <button key={p.id} draggable={p.status === 'scheduled' && !p.editBlockedReason} onDragStart={e => { if (p.editBlockedReason) { e.preventDefault(); return; } e.dataTransfer.setData('text/plain', p.id); }} className={`calendar-event ${p.networks[0]} ${p.status}`} onClick={e => { e.stopPropagation(); openPost(p); }}><div><b>{p.time}</b><Socials networks={p.networks}/></div><strong>{p.text.split('\n')[0]}</strong><small>{publicationLabel(p)}</small></button>;
-    return <><div className="page-heading"><div><div className="eyebrow">ПЛАНИРУЙ БЕЗ СУЕТЫ</div><h1>Календарь</h1><p>Открой пост, чтобы проверить текст, обложку и время.</p></div><Button className="action" onClick={() => createPost(anchor, '10:00')}><Plus size={17}/>Новый пост</Button></div><Tabs className="calendar-shell" value={mode} onValueChange={setMode}><div className="calendar-toolbar"><div><Button variant="outline" size="icon" aria-label="Предыдущий период" onClick={() => shift(-1)}><ChevronLeft size={17}/></Button><Button variant="outline" size="icon" aria-label="Следующий период" onClick={() => shift(1)}><ChevronRight size={17}/></Button><h2>{(mode === 'week' || mode === 'list') ? `${dateLabel(start)} — ${dateLabel(addDays(start, 6))}` : mode === 'day' ? dateLabel(anchor) : new Date(`${anchor}T12:00Z`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</h2><Button variant="ghost" onClick={() => setAnchor(day())}>Сегодня</Button></div><TabsList aria-label="Вид календаря"><TabsTrigger value="day">День</TabsTrigger><TabsTrigger value="week">Неделя</TabsTrigger><TabsTrigger value="month">Месяц</TabsTrigger><TabsTrigger value="list">Список</TabsTrigger></TabsList></div>
+    const event = (p: Post, tall = false) => {
+        const asset = tall ? orderedPostMedia(p.mediaIds ?? [], media)[0] : null;
+        const title = p.title?.trim() || p.text.split('\n')[0] || 'Без названия';
+        return <button key={p.id} type="button" draggable={p.status === 'scheduled' && !p.editBlockedReason}
+            onDragStart={e => { if (p.editBlockedReason) { e.preventDefault(); return; } e.dataTransfer.setData('text/plain', p.id); }}
+            className={`calendar-event ${p.networks[0]} ${p.status}${asset ? ' has-cover' : ''}`}
+            aria-label={`${p.time} МСК · ${title} · ${p.networks.map(n => networkNames[n]).join(', ')} · ${publicationLabel(p)}`}
+            onClick={e => { e.stopPropagation(); openPost(p); }}>
+            <div><Socials networks={p.networks}/><b>{p.time}</b></div><strong>{title}</strong>
+            {asset?.type.startsWith('image/') && <img alt="" loading="lazy" src={asset.url}/>}
+            {asset?.type.startsWith('video/') && <video aria-hidden="true" muted playsInline preload="metadata" src={asset.url}/>}
+            <small>{publicationLabel(p)}</small>
+        </button>;
+    };
+    return <><header className="calendar-heading"><div><span className="calendar-kicker">РАСПИСАНИЕ ПУБЛИКАЦИЙ</span><h1>Календарь</h1></div>
+        <span className="calendar-today"><CalendarDays size={17}/>{new Date(`${day()}T12:00Z`).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}</span>
+        {pane === 'closed' && <Button variant="outline" className="calendar-resume" onClick={() => setPane?.('open')}>Открыть редактор</Button>}
+        <Button ref={newButton} className="action" onClick={() => startPost(anchor, '10:00')}><Plus size={17}/>Новый пост</Button></header>
+        <div className={`calendar-layout pane-${pane}`}><Tabs className="calendar-shell" value={mode} onValueChange={setMode}><div className="calendar-toolbar"><div>
+        <Button variant="outline" size="icon" aria-label="Предыдущий период" onClick={() => shift(-1)}><ChevronLeft size={17}/></Button>
+        <h2>{(mode === 'week' || mode === 'list') ? `${dateLabel(start)} — ${dateLabel(addDays(start, 6))}` : mode === 'day' ? dateLabel(anchor) : new Date(`${anchor}T12:00Z`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</h2>
+        <Button variant="outline" size="icon" aria-label="Следующий период" onClick={() => shift(1)}><ChevronRight size={17}/></Button>
+        <Button variant="ghost" onClick={() => setAnchor(day())}>Сегодня</Button></div><TabsList aria-label="Вид календаря"><TabsTrigger value="day">День</TabsTrigger><TabsTrigger value="week">Неделя</TabsTrigger><TabsTrigger value="month">Месяц</TabsTrigger><TabsTrigger value="list">Список</TabsTrigger></TabsList></div>
         {['day','week','month','list'].map(view => <TabsContent key={view} value={view}>
         {mode !== view ? null : mode === 'list' ? <div className="agenda">{dates.map(date => {
         const entries = visible.filter(post => post.date === date).sort((a,b) => a.time.localeCompare(b.time));
@@ -96,8 +139,32 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule }
                 </button>;
             })}
         </section>;
-    })}</div> : mode === 'month' ? <div className="month-calendar"><div className="month-weekdays">{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(d => <span key={d}>{d}</span>)}</div><div className="month-grid">{monthDates.map(date => <div className={`month-day ${date.slice(0, 7) !== anchor.slice(0, 7) ? 'other-month' : ''} ${date === day() ? 'is-today' : ''}`} key={date} onDragOver={e => e.preventDefault()} onDrop={e => drop(e, date)}><button className="month-number" onClick={() => createPost(date, '10:00')}>{Number(date.slice(-2))}</button>{visible.filter(p => p.date === date).map(event)}</div>)}</div></div> : <div className={`time-calendar mode-${mode}`}><div className="week-head" style={{ gridTemplateColumns: `54px repeat(${dates.length},minmax(110px,1fr))` }}><span className="timezone">МСК</span>{dates.map(date => <div className={date === day() ? 'is-today' : ''} key={date}><span>{new Date(`${date}T12:00Z`).toLocaleDateString('ru-RU', { weekday: 'short' })}</span><b>{Number(date.slice(-2))}</b></div>)}</div><div className="week-scroll" ref={scroll}><div className="week-grid" style={{ gridTemplateColumns: `54px repeat(${dates.length},minmax(110px,1fr))` }}><div className="hour-labels">{Array.from({ length: 24 }, (_, i) => <span key={i}>{String(i).padStart(2, '0')}:00</span>)}</div>{dates.map(date => <div className={`day-column ${date === day() ? 'is-today' : ''}`} key={date}>{Array.from({ length: 24 }, (_, hour) => <button className="hour-slot" key={hour} aria-label={`Новый пост ${date}, ${hour}:00`} onClick={() => createPost(date, `${String(hour).padStart(2, '0')}:00`)} onDragOver={e => e.preventDefault()} onDrop={e => drop(e, date, `${String(hour).padStart(2, '0')}:00`)}/>)}{timeGroups(visible.filter(p => p.date === date)).map(entries =>
-        <div key={entries[0].id} className="positioned-event" style={{ top: minute(entries[0]) * 56 / 60, left: 4, right: 4 }}>
-            {entries.length === 1 ? event(entries[0]) : <CalendarGroup entries={entries} openPost={openPost}/>}
-        </div>)}</div>)}</div></div></div>}</TabsContent>)}<div className="calendar-footer"><span><i className="legend-dot telegram"/>Telegram</span><span><i className="legend-dot max"/>MAX</span><span><i className="legend-dot vk" style={{backgroundColor:'#0077FF'}}/>VK</span><small>{mode === 'list' ? 'Открой пост и выбери «Редактировать / перенести», чтобы изменить время.' : 'Перетащи отдельный пост или открой его и измени время в редакторе.'}</small></div></Tabs></>;
+    })}</div> : mode === 'month' ? <div className="month-calendar"><div className="month-weekdays">{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(d => <span key={d}>{d}</span>)}</div><div className="month-grid">{monthDates.map(date => <div className={`month-day ${date.slice(0, 7) !== anchor.slice(0, 7) ? 'other-month' : ''} ${date === day() ? 'is-today' : ''}`} key={date} onDragOver={e => e.preventDefault()} onDrop={e => drop(e, date)}><button className="month-number" onClick={() => startPost(date, '10:00')}>{Number(date.slice(-2))}</button>{visible.filter(p => p.date === date).map(p => event(p))}</div>)}</div></div> : <div className={`time-calendar mode-${mode}`} style={{ '--columns': dates.length } as React.CSSProperties}>
+        <div className="week-head"><span className="timezone">МСК</span>{dates.map(date =>
+            <div key={date} className={date === selectedDate ? 'selected-day' : ''} aria-current={date === day() ? 'date' : undefined}>
+                <span>{new Date(`${date}T12:00Z`).toLocaleDateString('ru-RU', { weekday: 'short' })}</span><b>{dateLabel(date)}{pane !== 'closed' && selected?.date === date && <small className="calendar-selected-clock">{selected.time}</small>}</b>
+            </div>)}</div>
+        <div className="week-scroll" ref={scroll}><div className="week-grid"><div className="hour-labels">{Array.from({ length: 24 }, (_, i) =>
+            <span key={i}>{String(i).padStart(2, '0')}:00</span>)}</div>{dates.map(date =>
+            <div className={`day-column ${date === selectedDate ? 'selected-day' : ''}`} key={date}>
+                {Array.from({ length: 24 }, (_, hour) => {
+                    const time = String(hour).padStart(2, '0') + ':00';
+                    const picked = pane !== 'closed' && selected?.date === date && selected.time?.slice(0, 2) === time.slice(0, 2);
+                    return <button type="button" className="hour-slot" key={hour} aria-label={`Новый пост ${date}, ${hour}:00`}
+                        onClick={() => startPost(date, time)} onDragOver={e => e.preventDefault()} onDrop={e => drop(e, date, time)}>
+                        {picked && <span className="picked-time" style={{ top: `${Math.min(Number(selected.time.slice(3)), 44) / 60 * 100}%` }}>{selected.time}</span>}
+                    </button>;
+                })}
+                {timeGroups(visible.filter(p => p.date === date)).map((entries, i, groups) => {
+                    const from = minute(entries[0]), until = groups[i + 1] ? minute(groups[i + 1][0]) : 24 * 60;
+                    return <div key={entries[0].id} className="positioned-event" style={{ top: from * 56 / 60, left: 3, right: 3 }}>
+                        {entries.length === 1 ? event(entries[0], until - from >= 112) : <CalendarGroup entries={entries} openPost={openPost}/>}
+                    </div>;
+                })}
+            </div>)}</div></div></div>}</TabsContent>)}<div className="calendar-footer"><span><i className="legend-dot telegram"/>Telegram</span><span><i className="legend-dot max"/>MAX</span><span><i className="legend-dot vk" style={{backgroundColor:'#0077FF'}}/>VK</span><small>{mode === 'list' ? 'Открой пост и выбери «Редактировать / перенести», чтобы изменить время.' : 'Перетащи отдельный пост или открой его и измени время в редакторе.'}</small></div></Tabs>
+        {children && pane !== 'closed' && <aside className="calendar-panel" aria-label="Редактор календаря" ref={panel} tabIndex={-1}>
+            <div className="calendar-panel-head"><span><PencilLine size={15}/>{selected?.id ? 'Редактирование' : 'Черновик'}</span>
+                <button type="button" onClick={closePanel} aria-label="Закрыть редактор календаря"><X size={18}/></button></div>
+            <h2>{selected?.title?.trim() || (selected?.id ? 'Редактировать пост' : 'Новый пост')}</h2>{children}
+        </aside>}</div></>;
 }
