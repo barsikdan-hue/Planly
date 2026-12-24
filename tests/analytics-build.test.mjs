@@ -102,10 +102,10 @@ test('build diagnostics identify emitted public assets by SHA256 without local p
   assert.ok(!result.stdout.includes(root));
 });
 
-test('Windows dynamic route styles are verified through the emitted root route manifest',async t=>{
+test('absolute native workspace root styles are verified through the emitted root route manifest',async t=>{
   const root=await fixture(t,validCss);
   await rm(path.join(root,'.next/server/app/index.html'));
-  const manifest={entryCSSFiles:{'C:\\project\\app\\layout':[{path:'static/chunks/entry.css',inlined:false}]}};
+  const manifest={entryCSSFiles:{[path.join(root,'app','layout')]:[{path:'static/chunks/entry.css',inlined:false}]}};
   await writeFile(path.join(root,'.next/server/app/page_client-reference-manifest.js'),`globalThis.__RSC_MANIFEST = globalThis.__RSC_MANIFEST || {};\nglobalThis.__RSC_MANIFEST["/page"] = ${JSON.stringify(manifest)};\n`);
   const result=run(root);assert.equal(result.status,0,result.stdout);
   assert.equal(JSON.parse(result.stdout).code,'ANALYTICS_CSS_OK');
@@ -214,4 +214,77 @@ test('compact minimal manifest with no prefixes, run factory or shared list tabl
   const root=await compactFixture(t,validCss,m);
   const result=run(root);assert.equal(result.status,0,result.stdout);
   assert.equal(JSON.parse(result.stdout).stylesheetCount,1);
+});
+
+async function legacyFixture(t,css,entries,webpack=false){
+  const root=await fixture(t,css);
+  await rm(path.join(root,'.next/server/app/index.html'));
+  const manifest={entryCSSFiles:typeof entries==='function'?entries(root):entries};
+  const initializer=webpack?'globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});':'globalThis.__RSC_MANIFEST = globalThis.__RSC_MANIFEST || {};\n';
+  await writeFile(path.join(root,'.next/server/app/page_client-reference-manifest.js'),initializer+'globalThis.__RSC_MANIFEST["/page"] = '+JSON.stringify(manifest)+';\n');
+  return root;
+}
+const externalResource={path:'static/chunks/entry.css',inlined:false};
+
+test('legacy unrelated app suffix cannot serve as root route CSS evidence',async t=>{
+  const root=await legacyFixture(t,validCss,{'[project]/archive/app/layout':[externalResource]});
+  const result=run(root);assert.equal(result.status,1,result.stdout);
+  const diagnostic=JSON.parse(result.stdout);
+  assert.equal(diagnostic.code,'ANALYTICS_CSS_ASSET_INVALID');assert.equal(diagnostic.stylesheetCount,0);
+});
+test('legacy valid unrelated CSS cannot rescue the actual stale root asset',async t=>{
+  const root=await legacyFixture(t,analyticsCss,{
+    '[project]/app/layout':[externalResource],
+    '[project]/archive/app/layout':[{path:'static/chunks/unrelated.css',inlined:false}]
+  });
+  await writeFile(path.join(root,'.next/static/chunks/unrelated.css'),validCss);
+  const result=run(root);assert.equal(result.status,1,result.stdout);
+  const diagnostic=JSON.parse(result.stdout);
+  assert.equal(diagnostic.code,'ANALYTICS_CSS_MISSING');assert.equal(diagnostic.stylesheetCount,1);
+  assert.deepEqual(diagnostic.assets.map(x=>x.path),['/_next/static/chunks/entry.css']);
+});
+test('legacy inline stylesheet cannot use misleading passing external bytes',async t=>{
+  const root=await legacyFixture(t,validCss,{'[project]/app/layout':[{path:'static/chunks/entry.css',inlined:true,content:analyticsCss}]});
+  const result=run(root);assert.equal(result.status,1,result.stdout);
+  assert.equal(JSON.parse(result.stdout).code,'ANALYTICS_CSS_ASSET_INVALID');
+  assert.equal(JSON.parse(result.stdout).stylesheetCount,0);
+});
+test('legacy actual absolute Webpack root still resolves external stylesheet',async t=>{
+  const root=await legacyFixture(t,validCss,r=>({[path.join(r,'app','layout')]:[externalResource],[path.join(r,'app','page')]:[externalResource]}),true);
+  const result=run(root);assert.equal(result.status,0,result.stdout);
+  assert.equal(JSON.parse(result.stdout).stylesheetCount,1);
+});
+test('legacy unrelated absolute workspace cannot pretend to serve this route',async t=>{
+  const root=await legacyFixture(t,validCss,{'C:\\project\\app\\layout':[externalResource]});
+  const result=run(root);assert.equal(result.status,1,result.stdout);
+  assert.equal(JSON.parse(result.stdout).code,'ANALYTICS_CSS_ASSET_INVALID');
+  assert.equal(JSON.parse(result.stdout).stylesheetCount,0);
+});
+
+test('legacy resource without explicit external non-inlined marker is rejected',async t=>{
+  const root=await legacyFixture(t,validCss,{'[project]/app/layout':[{path:'static/chunks/entry.css'}]});
+  const result=run(root);assert.equal(result.status,1,result.stdout);
+  assert.equal(JSON.parse(result.stdout).code,'ANALYTICS_CSS_ASSET_INVALID');
+});
+test('legacy extension-bearing key is not the compiler runtime root key',async t=>{
+  const root=await legacyFixture(t,validCss,{'[project]/app/layout.tsx':[externalResource]});
+  const result=run(root);assert.equal(result.status,1,result.stdout);
+  assert.equal(JSON.parse(result.stdout).stylesheetCount,0);
+});
+test('legacy duplicate aliases for one logical root entry cannot certify assets',async t=>{
+  const root=await legacyFixture(t,validCss,r=>({'[project]/app/layout':[externalResource],[path.join(r,'app','layout')]:[externalResource]}));
+  const result=run(root);assert.equal(result.status,1,result.stdout);
+  assert.equal(JSON.parse(result.stdout).stylesheetCount,0);
+});
+test('compact extension-bearing keys are not the compiler runtime root keys',async t=>{
+  const root=await compactFixture(t,validCss,compactManifest().replaceAll('[project]/app/layout','[project]/app/layout.tsx').replaceAll('[project]/app/page','[project]/app/page.tsx'));
+  const result=run(root);assert.equal(result.status,1,result.stdout);
+  assert.equal(JSON.parse(result.stdout).stylesheetCount,0);
+});
+test('compact duplicate aliases for one logical root entry cannot certify assets',async t=>{
+  const root=await compactFixture(t);
+  const m=compactManifest().replace('"[project]/app/layout":l[0],','"[project]/app/layout":l[0],'+JSON.stringify(path.join(root,'app','layout'))+':l[0],');
+  await writeFile(path.join(root,'.next/server/app/page_client-reference-manifest.js'),m);
+  const result=run(root);assert.equal(result.status,1,result.stdout);
+  assert.equal(JSON.parse(result.stdout).stylesheetCount,0);
 });

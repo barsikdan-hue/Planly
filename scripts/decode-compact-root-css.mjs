@@ -100,18 +100,29 @@ export function decodeCompactRootCss(text,projectRoot){
     }
   }
   if(!isRecord(manifest)||Object.keys(manifest).length!==FIELDS.length||FIELDS.some(k=>!own(manifest,k))||!isRecord(manifest.entryCSSFiles))fail();
-  const urls=[];
+  return admittedRootCssUrls(manifest.entryCSSFiles,projectRoot);
+}
+
+// Both legacy and compact manifests must prove the same active external
+// stylesheet. The verified compiler keys omit the source extension.
+export function admittedRootCssUrls(entryCSSFiles,projectRoot){
+  if(!isRecord(entryCSSFiles))fail();
+  const urls=[],seen=new Set();
   const root=projectRoot.replaceAll('\\','/').replace(/\/$/,'');
-  const rootEntries=new Set(['[project]/app/layout','[project]/app/page',root+'/app/layout',root+'/app/page']);
-  for(const [entry,resources] of Object.entries(manifest.entryCSSFiles)){
-    // Only the active root route's layout/page keys, not another app suffix.
-    const normalized=entry.replaceAll('\\','/').replace(/\.[cm]?[jt]sx?$/,'');
-    if(!rootEntries.has(normalized))continue;
-    if(!Array.isArray(resources))fail();
+  const rootEntries=new Map([
+    ['[project]/app/layout','layout'],['[project]/app/page','page'],
+    [root+'/app/layout','layout'],[root+'/app/page','page'],
+  ]);
+  for(const [entry,resources] of Object.entries(entryCSSFiles)){
+    const logicalEntry=rootEntries.get(entry.replaceAll('\\','/'));
+    if(!logicalEntry)continue;
+    // Do not merge two aliases for the same source: only one is served.
+    if(seen.has(logicalEntry)||!Array.isArray(resources))fail();
+    seen.add(logicalEntry);
     for(const res of resources){
-      // Current app uses external CSS (no inlineCss config); fail closed
-      // if an emitted stylesheet is no longer the served file.
-      if(!isRecord(res)||Object.keys(res).length!==2||typeof res.path!=='string'||res.inlined!==false)fail();
+      // Current app uses external CSS (no inlineCss config). Inline content
+      // cannot be certified by a different file on disk.
+      if(!isRecord(res)||Object.keys(res).length!==2||!own(res,'path')||!own(res,'inlined')||typeof res.path!=='string'||res.inlined!==false)fail();
       urls.push('/_next/'+res.path);
     }
   }

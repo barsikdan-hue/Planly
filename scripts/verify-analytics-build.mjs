@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import {collectReleaseCssChecks} from './release-css-contract.mjs';
-import {decodeCompactRootCss} from './decode-compact-root-css.mjs';
+import {admittedRootCssUrls,decodeCompactRootCss} from './decode-compact-root-css.mjs';
 
 const require=createRequire(import.meta.url);
 const postcss=createRequire(require.resolve('@tailwindcss/postcss'))('postcss');
@@ -26,8 +26,8 @@ try{
     // parenthesized) and assignment, never an arbitrary script prefix.
     const match=/^\s*globalThis\.__RSC_MANIFEST\s*=\s*(?:\(globalThis\.__RSC_MANIFEST\s*\|\|\s*{}\)|globalThis\.__RSC_MANIFEST\s*\|\|\s*{})\s*;\s*globalThis\.__RSC_MANIFEST\["\/page"\]\s*=\s*({[\s\S]*})\s*;\s*$/.exec(text);
     if(match){
-      const manifest=JSON.parse(match[1]);
-      urls=[...new Set(Object.entries(manifest.entryCSSFiles??{}).filter(([entry])=>/\/app\/(?:layout|page)(?:\.[cm]?[jt]sx?)?$/.test(entry.replaceAll('\\','/'))).flatMap(([,assets])=>assets.map(asset=>`/_next/${asset.path}`)))];
+      try{urls=admittedRootCssUrls(JSON.parse(match[1]).entryCSSFiles,root);}
+      catch{throw new BuildCheckError('ANALYTICS_CSS_ASSET_INVALID','LEGACY_ROOT_MANIFEST_UNSUPPORTED');}
     }else{
       try{urls=decodeCompactRootCss(text,root);}
       catch{throw new BuildCheckError('ANALYTICS_CSS_ASSET_INVALID','COMPACT_ROOT_MANIFEST_UNSUPPORTED');}
