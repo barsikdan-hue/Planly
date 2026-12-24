@@ -25,6 +25,7 @@ import { LibrarySourceConflictError } from './library-conversion-error.ts';
 import { LibrarySourceStaleError, lockOwnerSchedule, occupiedSlotMinutes, PlannerSlotConflictError, requirePlannerAccounts, SwipeApprovalValidationError } from './planner-slots.ts';
 import { slotMinuteKey } from '../planner-slots.ts';
 import { cancellationPreview } from './publication-approval-history.ts';
+import { groupRows, readBatches } from './read-batches.ts';
 import { captureSwipeSource, readSwipeReceipt, recordSwipeDecision, DecisionResultDeletedError, type SwipeTransaction } from './swipe-feedback.ts';
 
 const providerOrder = { telegram: 0, max: 1, vk: 2 } as const;
@@ -74,6 +75,17 @@ async function readOwnedPost(userId: string, postId: string, db: ReturnType<type
   const publicationRows = await db.select().from(publications)
     .where(or(eq(publications.postId, postId), inArray(publications.postTargetId, targetRows.map(row=>row.target.id))))
     .orderBy(desc(publications.createdAt), desc(publications.id));
+  return projectOwnedPost(userId, post, targetRows, mediaRows, publicationRows);
+}
+
+function projectOwnedPost(
+  userId: string,
+  post: typeof posts.$inferSelect,
+  targetRows: { target: typeof postTargets.$inferSelect; account: typeof socialAccounts.$inferSelect }[],
+  mediaRows: { mediaId: string }[],
+  publicationRows: (typeof publications.$inferSelect)[],
+): PostDto {
+  const postId = post.id;
   const latestByTarget = new Map<string, typeof publications.$inferSelect>();
   for (const row of publicationRows) {
     // Keep inconsistent rows in the safety classifier, but never project their private diagnostics.
@@ -115,7 +127,46 @@ export async function listPlannerPosts(userId: string): Promise<PostDto[]> {
   const rows = await db.select({ id: posts.id }).from(posts)
     .where(eq(posts.userId, userId))
     .orderBy(asc(posts.createdAt));
-  return Promise.all(rows.map(row => readOwnedPost(userId, row.id)));
+  const result: PostDto[] = [];
+  for (const batch of readBatches(rows)) {
+    const ids = batch.map(row => row.id);
+    // Keep the original second owner check; a vanished row still fails the list.
+    const owned = await db.select().from(posts)
+      .where(and(inArray(posts.id, ids), eq(posts.userId, userId)));
+    const byId = new Map(owned.map(post => [post.id, post]));
+    if (byId.size !== ids.length) throw new Error('Post not found');
+
+    const targets = await db.select({ target: postTargets, account: socialAccounts })
+      .from(postTargets)
+      .innerJoin(socialAccounts, eq(postTargets.socialAccountId, socialAccounts.id))
+      .where(and(inArray(postTargets.postId, ids), eq(postTargets.active, true), eq(socialAccounts.userId, userId)));
+    const media = await db.select({ postId: postMedia.postId, mediaId: postMedia.mediaId, position: postMedia.position })
+      .from(postMedia)
+      .innerJoin(mediaAssets, eq(postMedia.mediaId, mediaAssets.id))
+      .where(and(inArray(postMedia.postId, ids), eq(mediaAssets.userId, userId)))
+      .orderBy(asc(postMedia.position));
+    const history = await db.select().from(publications)
+      .where(or(inArray(publications.postId, ids), inArray(publications.postTargetId, targets.map(row => row.target.id))))
+      .orderBy(desc(publications.createdAt), desc(publications.id));
+
+    const targetsByPost = groupRows(targets, row => row.target.postId);
+    const mediaByPost = groupRows(media, row => row.postId);
+    const postByTarget = new Map(targets.map(({ target }) => [target.id, target.postId]));
+    const historyByPost = new Map(ids.map(id => [id, [] as typeof history]));
+    for (const row of history) {
+      // Preserve the exact old OR predicate for EACH post, including malformed
+      // cross-owner/cross-post history. Never expose its private diagnostics;
+      // the shared projection still applies the existing strict identity checks.
+      historyByPost.get(row.postId)?.push(row);
+      const targetPost = postByTarget.get(row.postTargetId);
+      if (targetPost !== undefined && targetPost !== row.postId) historyByPost.get(targetPost)?.push(row);
+    }
+    for (const id of ids) {
+      result.push(projectOwnedPost(userId, byId.get(id)!, targetsByPost.get(id) ?? [],
+        mediaByPost.get(id) ?? [], historyByPost.get(id)!));
+    }
+  }
+  return result;
 }
 
 export class CreationDestinationDenied extends ForbiddenError {}
