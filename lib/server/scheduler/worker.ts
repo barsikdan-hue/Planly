@@ -1,3 +1,4 @@
+import { requirePublicationEnabled } from '../publication-interlock.ts';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import type { ConnectorResolver } from '../connectors/types.ts';
 import { processPublication } from './processor.ts';
@@ -24,6 +25,7 @@ export async function processPublicationJob(
   options: PublicationWorkerOptions = {},
   token?: string,
 ): Promise<void> {
+  requirePublicationEnabled();
   const result = await processPublication(job.data.publicationId, resolveConnector, new Date());
   if (result.deferUntil !== undefined && token) {
     // Keep ownership of the active job until Redis has recorded the new deadline.
@@ -57,6 +59,7 @@ export async function startPublicationWorker(
   options: PublicationWorkerOptions = {},
 ): Promise<PublicationWorkerRuntime> {
   const retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+  requirePublicationEnabled();
   await reconcileScheduledJobs();
   await processAccountDeletionTasks();
   await processPendingMediaCleanup();

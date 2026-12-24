@@ -9,6 +9,8 @@ x-app: &app
 
 x-runtime-env: &runtime-env
   NODE_ENV: production
+  # Unset retains legacy behavior; an explicitly empty/malformed value blocks sending.
+  LENTARO_PUBLICATION_MODE: ${LENTARO_PUBLICATION_MODE-live}
   DATABASE_URL: postgresql://planly:${POSTGRES_PASSWORD:?Initialize .env.self-host first}@postgres:5432/planly
   REDIS_URL: redis://redis:6379
   TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}

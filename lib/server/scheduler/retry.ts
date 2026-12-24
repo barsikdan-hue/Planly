@@ -1,3 +1,4 @@
+import { publicationBlocked } from '../publication-interlock.ts';
 import { and, asc, eq } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
 import { posts, postTargets, publications } from '../../../db/schema.ts';
@@ -18,6 +19,7 @@ export async function prepareTemporaryPublicationRetry(
   providerDelayMs = 0,
   now = new Date(),
 ): Promise<{ scheduled: boolean; delayMs?: number }> {
+  if (publicationBlocked()) return { scheduled: false };
   const db = getDb();
   const [identity] = await db.select({ userId: publications.userId, postId: publications.postId })
     .from(publications)
