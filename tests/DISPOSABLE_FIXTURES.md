@@ -47,5 +47,11 @@ node --experimental-strip-types --test tests/disposable-fixture.test.mjs
 ```
 
 Pure unit/UI tests that do not access either real service remain individually
-runnable without admission. Provider LIVE scripts retain separate, pre-existing
-owner-controlled gates and must not be used as substitute integration tests.
+runnable without admission. Provider LIVE scripts retain separate, pre-existing owner-controlled gates
+and must not be used as substitute integration tests. The legacy one-shot MAX
+Planly E2E additionally requires the explicit `max-live` fixture profile,
+both original owner live flags, independently marked `planly_live` owned by
+`planly_live_runner` (non-superuser, no CREATEDB) and dedicated Redis DB 15.
+Its own one-shot workflow provisions these identities for that E2E case only,
+checks them before migration and the entrypoint checks again before provider
+IO or queue reset. This does not authorize or trigger any LIVE publication.

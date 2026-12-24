@@ -3,7 +3,7 @@ import { Client } from 'pg';
 import Redis from 'ioredis';
 
 /**
- * @typedef {'local' | 'self-host'} Profile
+ * @typedef {'local' | 'self-host' | 'max-live'} Profile
  * @typedef {{profile:Profile,databaseUrl:string,redisUrl:string,marker:string,database:string,role:string,redisDb:number}} Target
  * @typedef {{database:string,role:string,sessionRole:string,marker:string|null,owner:boolean,superuser:boolean,createDb:boolean,createRole:boolean,replication:boolean,bypassRls:boolean,noMembership:boolean}} DatabaseIdentity
  * @typedef {{db:number,marker:string|null}} RedisIdentity
@@ -27,10 +27,10 @@ function parsedUrl(value, protocol, host, path, stage) {
 
 /** @param {NodeJS.ProcessEnv} env @param {Profile} profile @returns {Target} */
 function readTarget(env, profile) {
-  if (profile !== 'local' && profile !== 'self-host') return reject('PROFILE');
+  if (profile !== 'local' && profile !== 'self-host' && profile !== 'max-live') return reject('PROFILE');
   if (env.PLANLY_TEST_ALLOW_DESTRUCTIVE !== 'disposable-fixture-v1' ||
       !env.PLANLY_TEST_FIXTURE_ID || !/^[a-f0-9]{64}$/.test(env.PLANLY_TEST_FIXTURE_ID)) return reject('OPT_IN');
-  const self = profile === 'self-host';
+  const self = profile === 'self-host', maxLive = profile === 'max-live';
   if (self) {
     // Real self-host image uses a separate fresh Compose instance with its
     // normal role and Redis DB 0. Only its explicit smoke workflow may use it.
@@ -38,8 +38,11 @@ function readTarget(env, profile) {
         env.PLANLY_MULTIUSER_BASE_URL !== 'http://localhost:3000' ||
         !['test', 'production'].includes(env.NODE_ENV ?? '')) return reject('PROFILE');
   } else if (env.NODE_ENV !== 'test') return reject('PROFILE');
-  const database = self ? 'planly' : 'planly_test';
-  const role = self ? 'planly' : 'planly_test_runner';
+  if (maxLive && (env.PLANLY_TEST_FIXTURE_PROFILE !== 'max-live' ||
+      env.PLANLY_MAX_LIVE_TEST !== 'confirmed-owner-channel' ||
+      env.PLANLY_MAX_LIVE_E2E !== 'confirmed-owner-planly-chain')) return reject('PROFILE');
+  const database = self ? 'planly' : maxLive ? 'planly_live' : 'planly_test';
+  const role = self ? 'planly' : maxLive ? 'planly_live_runner' : 'planly_test_runner';
   const db = parsedUrl(env.DATABASE_URL, 'postgresql:', self ? 'postgres' : '127.0.0.1', '/' + database, 'DATABASE_URL');
   if (db.username !== role || !db.password || (self && db.port !== '5432')) return reject('DATABASE_URL');
   const redisDb = self ? 0 : 15;
@@ -93,7 +96,7 @@ export async function requireDisposableFixture(profile = 'local', env = process.
   const row = rows[0];
   if (rows.length !== 1 || !row || row.database !== target.database || row.role !== target.role ||
       row.sessionRole !== target.role || row.marker !== target.marker || row.owner !== true) return reject('DATABASE_IDENTITY');
-  if (profile === 'local' && (row.superuser !== false || row.createDb !== true || row.createRole !== false ||
+  if (profile !== 'self-host' && (row.superuser !== false || row.createDb !== (profile === 'local') || row.createRole !== false ||
       row.replication !== false || row.bypassRls !== false || row.noMembership !== true)) return reject('DATABASE_ROLE');
   if (profile === 'self-host' && row.superuser !== true) return reject('DATABASE_ROLE');
   let redis;
