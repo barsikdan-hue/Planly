@@ -1,3 +1,4 @@
+import { publicationBlocked, PublicationDisabledError, requirePublicationEnabled } from '../publication-interlock.ts';
 import { and, asc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
 import { mediaAssets, postMedia, posts, postTargets, publications, socialAccounts, users } from '../../../db/schema.ts';
@@ -67,6 +68,9 @@ async function admitBillingHandoff(tx: AuthTransaction, publication: typeof publ
 async function readPublication(publicationId: string, db: PublicationDb = getDb()) {
   const [row] = await db.select({
     publication: publications,
+    // Preserve PostgreSQL's exact timestamp (including sub-millisecond digits)
+    // for the observer CAS. The ordinary publication field is a JS Date.
+    publishedAtReceipt: sql<string | null>`extract(epoch from ${publications.publishedAt})::text`,
     target: postTargets,
     account: socialAccounts,
     post: posts,
@@ -145,8 +149,40 @@ async function markAccessExpired(publicationId: string, claimedAttempt?: number,
   return { status: latest.publication.status, skipped: true };
 }
 
+// A PUBLISHING row may already contain an uncertain historical receipt. An
+// observer must diagnose that row as ambiguous without changing receipt fields
+// or resending. Compare exactly what it read: neither a new receipt nor a newer
+// attempt/confirmed status can be relabelled by this stale observation.
+async function markObservedAmbiguity(initial: Awaited<ReturnType<typeof readPublication>>): Promise<ProcessPublicationResult> {
+  const { publication: observed, publishedAtReceipt } = initial;
+  const [failed] = await getDb().update(publications).set({
+    status: 'FAILED', normalizedErrorType: 'PERMANENT',
+    providerErrorCode: 'AMBIGUOUS_DELIVERY',
+    providerErrorMessage: 'Previous delivery outcome is unknown; refusing a blind retry.',
+    nextRetryAt: null, updatedAt: new Date(),
+  }).where(and(
+    eq(publications.id, observed.id), eq(publications.status, 'PUBLISHING'),
+    eq(publications.attemptCount, observed.attemptCount),
+    observed.providerRemoteId === null ? isNull(publications.providerRemoteId) : eq(publications.providerRemoteId, observed.providerRemoteId),
+    observed.providerUrl === null ? isNull(publications.providerUrl) : eq(publications.providerUrl, observed.providerUrl),
+    observed.analyticsDestinationId === null ? isNull(publications.analyticsDestinationId) : eq(publications.analyticsDestinationId, observed.analyticsDestinationId),
+    sql`extract(epoch from ${publications.publishedAt})::text is not distinct from ${publishedAtReceipt}::text`,
+  )).returning({ id: publications.id });
+  if (failed) return { status: 'FAILED', errorType: 'PERMANENT' };
+  return { status: (await readPublication(observed.id)).publication.status, skipped: true };
+}
+
+// Claimed sender outcomes belong to one claim, not just the publication ID.
+// A sender must never replace a receipt which is already present.
+function unconfirmedAttempt(publicationId: string, attempt: number) {
+  return and(eq(publications.id, publicationId), eq(publications.attemptCount, attempt),
+    isNull(publications.providerRemoteId), isNull(publications.publishedAt),
+    isNull(publications.providerUrl), isNull(publications.analyticsDestinationId));
+}
+
 async function markFailure(
   publicationId: string,
+  claimedAttempt: number,
   errorType: PublicationErrorType,
   code: string | null,
   message: string,
@@ -155,14 +191,19 @@ async function markFailure(
   ownerObserved?: OwnerErrorObservation,
 ): Promise<ProcessPublicationResult> {
   const status = errorType === 'AUTH' ? 'REQUIRES_RECONNECT' : 'FAILED';
-  await getDb().update(publications).set({
+  const [failed] = await getDb().update(publications).set({
     status,
     normalizedErrorType: errorType,
     providerErrorCode: code,
     providerErrorMessage: message,
     nextRetryAt: null,
     updatedAt: new Date(),
-  }).where(eq(publications.id, publicationId));
+  }).where(and(unconfirmedAttempt(publicationId, claimedAttempt),
+    eq(publications.status, 'PUBLISHING'))).returning({ id: publications.id });
+  if (!failed) {
+    // A competing outcome or newer claim won. Do not retry or mark its account.
+    return { status: (await readPublication(publicationId)).publication.status, skipped: true };
+  }
   if (code === 'VK_LOCAL_ACCESS_CHANGED') return { status, errorType, retryAfterMs };
   if (errorType === 'AUTH' && observed) {
     await markObservedConnectionError(observed);
@@ -188,6 +229,7 @@ export async function processPublication(
   dueBy?: Date,
 ): Promise<ProcessPublicationResult> {
   const initial = await readPublication(publicationId);
+  if (publicationBlocked()) return { status: initial.publication.status, skipped: true };
 
   if (initial.publication.status === 'PUBLISHED') {
     return { status: 'PUBLISHED', skipped: true };
@@ -197,12 +239,7 @@ export async function processPublication(
     return { status: initial.publication.status, skipped: true };
   }
   if (initial.publication.status === 'PUBLISHING') {
-    return markFailure(
-      publicationId,
-      'PERMANENT',
-      'AMBIGUOUS_DELIVERY',
-      'Previous delivery outcome is unknown; refusing a blind retry.',
-    );
+    return markObservedAmbiguity(initial);
   }
 
   if (!isDue(initial.publication, dueBy)) {
@@ -305,11 +342,11 @@ export async function processPublication(
       }
     }
     if (row.publication.provider === 'VK' && (!row.account.enabled || row.account.connectionStatus !== 'CONNECTED')) {
-      return markFailure(publicationId, 'AUTH', 'VK_DISCONNECTED', 'Reconnect and enable the VK community before publishing.', undefined, observed, ownerObserved);
+      return markFailure(publicationId, claimed.attemptCount, 'AUTH', 'VK_DISCONNECTED', 'Reconnect and enable the VK community before publishing.', undefined, observed, ownerObserved);
     }
     if (resolveConnector === resolveRegisteredConnector && ((row.publication.provider === 'TELEGRAM' && process.env.TELEGRAM_BOT_TOKEN) || (row.publication.provider === 'MAX' && process.env.MAX_BOT_TOKEN)) &&
       (!row.account.enabled || row.account.connectionStatus !== 'CONNECTED')) {
-      return markFailure(publicationId,'AUTH',`${row.publication.provider}_DISCONNECTED`,'Reconnect and enable the destination before publishing.',undefined,observed,ownerObserved);
+      return markFailure(publicationId, claimed.attemptCount, 'AUTH',`${row.publication.provider}_DISCONNECTED`,'Reconnect and enable the destination before publishing.',undefined,observed,ownerObserved);
     }
     // Only implemented providers prepare media; an unconfigured MAX remains an honest unsupported result.
     if (row.publication.provider === 'VK' || row.publication.provider === 'TELEGRAM' || (row.publication.provider === 'MAX' && (process.env.MAX_BOT_TOKEN || resolveConnector !== resolveRegisteredConnector))) {
@@ -320,11 +357,11 @@ export async function processPublication(
     }
     const connector = resolveConnector(row.publication.provider);
     if (connector.provider !== row.publication.provider) {
-      return markFailure(publicationId, 'PERMANENT', 'CONNECTOR_PROVIDER_MISMATCH', 'Connector provider mismatch.');
+      return markFailure(publicationId, claimed.attemptCount, 'PERMANENT', 'CONNECTOR_PROVIDER_MISMATCH', 'Connector provider mismatch.');
     }
 
     let result:PublishResult;
-    const start=()=>{handedOff=true;return connector.publish(input);};
+    const start=()=>{requirePublicationEnabled();handedOff=true;return connector.publish(input);};
     const checkBilling = billingEnabled ? (tx: AuthTransaction) => admitBillingHandoff(tx, row.publication, claimed.attemptCount) : undefined;
     if(resolveConnector===resolveRegisteredConnector) {
       const started = personalVk
@@ -361,14 +398,14 @@ export async function processPublication(
         const latest = await readPublication(publicationId);
         if (latest.publication.status !== 'PUBLISHING') return { status: latest.publication.status, skipped: true };
       }
-      return markFailure(publicationId, result.errorType, result.code ?? null, result.message, result.retryAfterMs, observed, ownerObserved);
+      return markFailure(publicationId, claimed.attemptCount, result.errorType, result.code ?? null, result.message, result.retryAfterMs, observed, ownerObserved);
     }
 
     if (!result.remoteId.trim()) {
-      return markFailure(publicationId, 'PERMANENT', 'MISSING_REMOTE_ID', 'Provider reported success without a remote ID.');
+      return markFailure(publicationId, claimed.attemptCount, 'PERMANENT', 'MISSING_REMOTE_ID', 'Provider reported success without a remote ID.');
     }
 
-    await getDb().update(publications).set({
+    const [published] = await getDb().update(publications).set({
       status: 'PUBLISHED',
       publishedAt: new Date(),
       providerRemoteId: result.remoteId,
@@ -379,11 +416,22 @@ export async function processPublication(
       providerErrorCode: null,
       providerErrorMessage: null,
       updatedAt: new Date(),
-    }).where(eq(publications.id, publicationId));
+    }).where(and(unconfirmedAttempt(publicationId, claimed.attemptCount), or(
+      eq(publications.status, 'PUBLISHING'),
+      // A concurrent observer may have marked this very claim ambiguous while
+      // its sender was still awaiting the provider's confirmed receipt.
+      and(eq(publications.status, 'FAILED'), eq(publications.normalizedErrorType, 'PERMANENT'),
+        eq(publications.providerErrorCode, 'AMBIGUOUS_DELIVERY')),
+    ))).returning({ id: publications.id });
+    if (!published) return { status: (await readPublication(publicationId)).publication.status, skipped: true };
     return { status: 'PUBLISHED' };
-  } catch {
+  } catch (error) {
+    // The local interlock rejected the handoff before any sender was called.
+    // If it changed after claim, report a known non-delivery, never ambiguity/retry.
+    if (error instanceof PublicationDisabledError) return markFailure(publicationId, claimed.attemptCount, 'PERMANENT', error.code, error.message);
     return markFailure(
       publicationId,
+      claimed.attemptCount,
       handedOff ? 'PERMANENT' : 'TEMPORARY',
       handedOff ? 'AMBIGUOUS_DELIVERY' : 'MEDIA_PREPARATION_FAILED',
       handedOff ? 'Provider delivery outcome is unknown. Check the channel before sending again.' : 'Private media could not be prepared for publication.',

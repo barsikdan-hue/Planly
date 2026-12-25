@@ -17,10 +17,11 @@ type ViewState = AnalyticsSelection & {data:AnalyticsDto|null;loading:boolean;bu
 function updatedView(previous:ViewState|null,captured:AnalyticsSelection,patch:Partial<ViewState>):ViewState {
   return {...captured,data:null,loading:false,busy:false,error:null,nextPage:null,...(previous?.revision===captured.revision?previous:{}),...patch};
 }
-export function Analytics({ownerContext}:{ownerContext:AnalyticsOwnerContext}) {
+export function Analytics({ownerContext,collectionViewerId=null}:{ownerContext:AnalyticsOwnerContext;collectionViewerId?:string|null}) {
   const [provider,setProvider]=useState<AnalyticsProvider>('max');const [period,setPeriod]=useState<7|30>(7);const [page,setPage]=useState(0);
   const [view,setView]=useState<ViewState|null>(null);
   const ownerId=ownerContext?.id;const generation=ownerContext?.generation;
+  const canCollect=!!ownerId&&collectionViewerId===ownerId;
   const visible=view?.ownerId===ownerId&&view?.generation===generation&&view?.provider===provider&&view?.period===period&&view?.page===page?view:null;
   const data=visible?.data??null;const loading=!!ownerContext&&(visible?.loading??true);const busy=visible?.busy??false;const error=visible?.error??null;const nextPage=visible?.nextPage??null;
   const [retry,setRetry]=useState(0);
@@ -35,7 +36,7 @@ export function Analytics({ownerContext}:{ownerContext:AnalyticsOwnerContext}) {
       let loaded=false;
       try {
         const result=await loadAnalytics({provider,period,page},controller.signal);if(!current())return;loaded=true;update({data:result,loading:false});
-        if(provider==='max'&&autoOwner.current!==generation){
+        if(canCollect&&provider==='max'&&autoOwner.current!==generation){
           autoOwner.current=generation;update({busy:true});
           const refreshed=await refreshAnalytics({provider,period,page:0},controller.signal);if(!current())return;update({nextPage:refreshed.nextPage,error:refreshed.busy?'Статистика уже обновляется. Повтори позже.':null});
           const updated=await loadAnalytics({provider,period,page},controller.signal);update({data:updated});
@@ -44,10 +45,10 @@ export function Analytics({ownerContext}:{ownerContext:AnalyticsOwnerContext}) {
       finally{update({loading:false,busy:false});}
     })();
     return ()=>{if(selection.current===captured)selection.current=null;controller.abort();};
-  },[ownerId,generation,provider,period,page,retry]);
+  },[ownerId,generation,provider,period,page,retry,canCollect]);
   async function refresh(collectionPage:number){
     const captured=selection.current;
-    if(!captured||busy||captured.ownerId!==ownerId||captured.generation!==generation||captured.provider!==provider||captured.period!==period||captured.page!==page)return;
+    if(!canCollect||provider!=='max'||!captured||busy||captured.ownerId!==ownerId||captured.generation!==generation||captured.provider!==provider||captured.period!==period||captured.page!==page)return;
     const update=(patch:Partial<ViewState>)=>{if(isAnalyticsSelectionCurrent(captured,selection.current))setView(previous=>updatedView(previous,captured,patch));};
     update({busy:true,error:null});
     try{const result=await refreshAnalytics({provider,period,page:collectionPage},controllerRef.current?.signal);if(!isAnalyticsSelectionCurrent(captured,selection.current))return;update({nextPage:result.nextPage,error:result.busy?'Статистика уже обновляется. Повтори позже.':null});const updated=await loadAnalytics({provider,period,page},controllerRef.current?.signal);update({data:updated});}
@@ -56,10 +57,12 @@ export function Analytics({ownerContext}:{ownerContext:AnalyticsOwnerContext}) {
   }
   return <><div className="page-heading"><div><div className="eyebrow">ОТ КОНТЕНТА К РЕЗУЛЬТАТУ</div><h1>Аналитика</h1><p>Сравнивай посты внутри одной площадки.</p></div></div>
     <div className="analytics-controls"><div role="group" aria-label="Площадка">{(['max','telegram'] as const).map(value=><button key={value} aria-pressed={provider===value} onClick={()=>{setProvider(value);setPage(0);}}>{value==='max'?'MAX':'Telegram'}</button>)}</div><div role="group" aria-label="Период публикаций">{([7,30] as const).map(value=><button key={value} aria-pressed={period===value} onClick={()=>{setPeriod(value);setPage(0);}}>{value===7?'7 дней':'30 дней'}</button>)}</div></div>
-    <p className="notice">Посты, опубликованные за {period} дней по Москве. Накопительные значения за всё время жизни поста; просмотры и реакции могли появиться раньше выбранного периода.</p>
-    <AnalyticsSummary provider={provider} data={data} loading={loading} error={error}/>
+    <p className="notice">Посты, опубликованные за {period} дней по Москве. Показаны последние известные значения за всё время жизни поста, а не прирост за период.</p>
+    <p>MAX: просмотры постов в каналах. Telegram: реакции на посты. ВКонтакте: публикации доступны, статистика не собирается.</p>
+    {!canCollect&&ownerContext&&<p className="notice">В этом кабинете новые показатели не собираются. Если есть сохранённые значения, они видны здесь. Если измерений нет, вместо нуля показан прочерк. Число 0 означает, что результат измерили.</p>}
+    <AnalyticsSummary provider={provider} data={data} loading={loading} error={error} collecting={canCollect}/>
     {error && !data && !loading && <div className="analytics-controls"><button onClick={()=>setRetry(value=>value+1)}>Повторить загрузку</button></div>}
-    {provider==='max'&&data&&<div className="analytics-controls"><button disabled={busy||loading||!ownerContext} onClick={()=>{void refresh(0);}}>Обновить просмотры</button>{nextPage!==null&&<button disabled={busy||loading} onClick={()=>{void refresh(nextPage);}}>Обновить следующие 20 постов</button>}{busy&&<span role="status">Обновляем до 20 постов…</span>}</div>}
+    {canCollect&&provider==='max'&&data&&<div className="analytics-controls"><button disabled={busy||loading||!ownerContext} onClick={()=>{void refresh(0);}}>Обновить просмотры</button>{nextPage!==null&&<button disabled={busy||loading} onClick={()=>{void refresh(nextPage);}}>Обновить следующие 20 постов</button>}{busy&&<span role="status">Обновляем до 20 постов…</span>}</div>}
 
     {data&&data.rows.length>0&&<div className="analytics-table-wrap"><table className="analytics-results"><caption>По накопительным {provider==='max'?'просмотрам MAX':'реакциям Telegram'}. Сравнивай с учётом возраста поста.</caption><thead><tr><th scope="col">Пост</th><th scope="col">{provider==='max'?'Просмотры':'Реакции'}</th></tr></thead><tbody>{data.rows.filter(r=>r.metric.value!==null).map(row=><ResultRow key={row.publicationId} row={row} provider={provider} asOf={data.asOf}/>)}</tbody>{data.rows.some(r=>r.metric.value===null)&&<tbody><tr><th colSpan={2}>Без подтверждённых данных — вне рейтинга</th></tr>{data.rows.filter(r=>r.metric.value===null).map(row=><ResultRow key={row.publicationId} row={row} provider={provider} asOf={data.asOf}/>)}</tbody>}</table></div>}
     {data&&(page>0 || data.eligibleCount>data.pageSize)&&<div className="analytics-controls"><button disabled={page===0||loading} onClick={()=>setPage(page-1)}>Назад</button><span>Страница {page+1}</span><button disabled={(page+1)*20>=data.eligibleCount||loading} onClick={()=>setPage(page+1)}>Далее</button></div>}

@@ -1,3 +1,4 @@
+import { PublicationDisabledError } from './publication-interlock.ts';
 import {ZodError} from 'zod';
 import {ForbiddenError} from './auth/access.ts';
 import {UnauthorizedError} from './auth/owner.ts';
@@ -13,6 +14,7 @@ export function requireSchedulingPlanRequest(request:Request):void {
   if(request.headers.get('X-Planly-Scheduling')!=='1'||request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json'||(site&&site!=='same-origin'))throw new SchedulingPlanCsrfError();
 }
 export function schedulingPlanApiError(error:unknown):Response {
+  if (error instanceof PublicationDisabledError) return schedulingPlanJson({error:error.message,code:error.code,commitApplied:false},503);
   if(error instanceof BillingWriteDenied)return schedulingPlanJson({error:error.unavailable?'Проверка подписки временно недоступна.':'Для планирования нужна активная подписка.',code:error.unavailable?'BILLING_UNAVAILABLE':'SUBSCRIPTION_REQUIRED',commitApplied:false},error.unavailable?503:403);
   if(error instanceof ForbiddenError)return schedulingPlanJson({error:'Forbidden'},403);
   if(error instanceof UnauthorizedError)return schedulingPlanJson({error:'Unauthorized'},401);
