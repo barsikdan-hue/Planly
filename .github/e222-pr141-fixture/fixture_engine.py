@@ -19,8 +19,8 @@ META_SHA='1dcc04cf5a7273d6693d13998338706225e3321d5b26dd1019a64d2a85851f9a'
 LOCAL_LAUNCH_ALLOWED=False
 GIB=1<<30
 APP_TAG='localhost/lentaro-pr141:dd497f6'
-ROLES=('postgres','redis','storage','storage-init','migrate26','migrate28','web-test','web','worker')
-APP_ROLES=frozenset(('migrate26','migrate28','web-test','web','worker'))
+ROLES=('postgres','redis','storage','storage-init','netprobe','migrate26','migrate28','web-test','web','worker')
+APP_ROLES=frozenset(('netprobe','migrate26','migrate28','web-test','web','worker'))
 DEP_DEST={'postgres':'/var/lib/postgresql/data','redis':'/data','storage':'/data'}
 WEB_CMD=['node','node_modules/next/dist/bin/next','start','-H','0.0.0.0']
 APP_IMAGE_LABELS={'org.opencontainers.image.revision':HEAD,'ru.lentaro.source-tree':'9d85cab59f3e5467703b42aba088b7168532bff0','ru.lentaro.ci.merge-revision':'a65183b2974dc8bf12ad528cddce55864e5b29b7','ru.lentaro.ci.build-id':'EDszTncMvQ4hj7qcVmiZs','ru.lentaro.lineage':'NEW_ARTIFACT_RUNTIME'}
@@ -89,14 +89,16 @@ class Plan:
         name=self.volume(role)
         return ['volume','create','--driver=local',*self.label_args(role),name]
     def file(self,name):
-        need(name in ('disposable-fixture.mjs','fixture-prefix.mjs','prefix26','fixture-http.mjs','fixture-native-common.mjs') or name in {role+'.env' for role in ROLES},'FIXTURE_INPUT')
+        need(name in ('disposable-fixture.mjs','fixture-prefix.mjs','prefix26','fixture-http.mjs','fixture-native-common.mjs','fixture-isolation.mjs') or name in {role+'.env' for role in ROLES},'FIXTURE_INPUT')
         return self.stage+'/'+name
     def expected_binds(self,role):
-        if role=='web-test':return {self.file('disposable-fixture.mjs'):'/app/disposable-fixture.mjs',self.file('fixture-native-common.mjs'):'/app/fixture-native-common.mjs',self.file('fixture-http.mjs'):'/app/fixture-http.mjs'}
+        if role=='netprobe':return {self.file('fixture-isolation.mjs'):'/app/fixture-isolation.mjs'}
+        if role=='web-test':return {self.file('fixture-isolation.mjs'):'/app/fixture-isolation.mjs',self.file('disposable-fixture.mjs'):'/app/disposable-fixture.mjs',self.file('fixture-native-common.mjs'):'/app/fixture-native-common.mjs',self.file('fixture-http.mjs'):'/app/fixture-http.mjs'}
         if role=='migrate26':return {self.file('disposable-fixture.mjs'):'/app/disposable-fixture.mjs',self.file('fixture-native-common.mjs'):'/app/fixture-native-common.mjs',self.file('fixture-prefix.mjs'):'/app/fixture-prefix.mjs',self.file('prefix26'):'/fixture-drizzle26'}
         return {}
     def container_cmd(self,role):
         self.role(role)
+        if role=='netprobe':return ['node','/app/fixture-isolation.mjs']
         if role in ('web','web-test'):return list(WEB_CMD)
         if role=='worker':return ['node','--experimental-strip-types','worker/index.ts']
         if role=='migrate26':return ['node','--experimental-strip-types','/app/fixture-prefix.mjs']
@@ -111,6 +113,7 @@ class Plan:
            '--stop-timeout=2','--dns=127.0.0.1','--dns-search=.','--security-opt=no-new-privileges',
            '--pids-limit=180','--memory=1g','--memory-swap=1g','--cpus=1','--ipc='+('none' if role in APP_ROLES else 'private'),'--cgroupns=private',
            *self.label_args(role),'--name='+self.container(role),'--env-file='+self.file(role+'.env')]
+        if role=='netprobe':a+=['--interactive','--attach=stdin','--attach=stdout','--attach=stderr']
         if role in APP_ROLES:
             a+=['--init','--user=node','--read-only','--cap-drop=ALL']
             a+=['--tmpfs='+p+':'+opts for p,opts in TMPFS.items()]
@@ -357,6 +360,21 @@ class FixtureLifecycle:
             y=self._container(role);need(y['State']['Running'] is True,'DEPENDENCY_NOT_RUNNING')
             self._network();self.uncertain=False
         except BaseException:raise Hold('DEPENDENCY_START_UNCERTAIN') from None
+    def retire(self,role):
+        # Only the one-shot isolation proof or temporary HTTP web. Never
+        # retire normal web, worker, dependencies or migrators during work.
+        self._work();self._network()
+        need(role in ('netprobe','web-test') and role in self.containers,'RETIRE_ROLE')
+        cid,env=self.containers[role];x=self._container(role)
+        self.uncertain=True
+        try:
+            if x['State']['Running']:
+                need(role=='web-test','PROBE_MUST_EXIT')
+                self._call(self.p.stop_owned(role,x,cid,self.nid,env),seconds=6);x=self._container(role)
+            self._call(self.p.remove_owned(role,x,cid,self.nid,env),seconds=5)
+            need(self._observe('container',cid) is None and self._observe('container',self.p.container(role)) is None,'RETIRE_ABSENCE')
+            del self.containers[role];self._network();self.uncertain=False
+        except BaseException:raise Hold('RETIRE_UNCERTAIN') from None
     def cleanup(self):
         # Never destroy by inferred name or after an unverified mutation.
         if self.uncertain:return False

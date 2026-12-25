@@ -1,0 +1,592 @@
+{
+  "osv_match_count": 109,
+  "response_sha256": "7831cb78002d6a55ee898abc2669c53c9603ac7cd44f885b72a7a28bf58cdf02",
+  "source": "https://security-tracker.debian.org/tracker/status/release/oldstable",
+  "status": "DEBIAN_TRACKER_OLDSTABLE_OPEN_MATCHES_ONLY_NOT_COMPLETE_VULNERABILITY_CERTIFICATION",
+  "tracker_open_rows": [
+    {
+      "id": "CVE-2026-100290",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-121757",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-124024",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-145112",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-146837",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-146838",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-148716",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-84243",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-86805",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-95818",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-97399",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-139841",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-139842",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-139843",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-139845",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-148636",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-151128",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    },
+    {
+      "id": "CVE-2026-151129",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl",
+      "remote": "no",
+      "urgency": "not yet assigned"
+    }
+  ],
+  "unmapped_osv_pairs": [
+    {
+      "id": "CVE-2026-54369",
+      "installed": "2.3.1-3",
+      "package": "acl"
+    },
+    {
+      "id": "CVE-2026-54370",
+      "installed": "2.3.1-3",
+      "package": "acl"
+    },
+    {
+      "id": "CVE-2011-3374",
+      "installed": "2.6.2",
+      "package": "apt"
+    },
+    {
+      "id": "CVE-2026-54371",
+      "installed": "1:2.5.1-4",
+      "package": "attr"
+    },
+    {
+      "id": "CVE-2026-42250",
+      "installed": "1.0.8-5",
+      "package": "bzip2"
+    },
+    {
+      "id": "CVE-2016-2781",
+      "installed": "9.1-1",
+      "package": "coreutils"
+    },
+    {
+      "id": "CVE-2017-18018",
+      "installed": "9.1-1",
+      "package": "coreutils"
+    },
+    {
+      "id": "CVE-2025-5278",
+      "installed": "9.1-1",
+      "package": "coreutils"
+    },
+    {
+      "id": "CVE-2026-56391",
+      "installed": "9.1-1",
+      "package": "coreutils"
+    },
+    {
+      "id": "CVE-2026-56392",
+      "installed": "9.1-1",
+      "package": "coreutils"
+    },
+    {
+      "id": "CVE-2026-102473",
+      "installed": "0.5.12-2",
+      "package": "dash"
+    },
+    {
+      "id": "CVE-2026-102474",
+      "installed": "0.5.12-2",
+      "package": "dash"
+    },
+    {
+      "id": "CVE-2026-53910",
+      "installed": "1:3.8-4",
+      "package": "diffutils"
+    },
+    {
+      "id": "CVE-2026-91094",
+      "installed": "1.21.23",
+      "package": "dpkg"
+    },
+    {
+      "id": "CVE-2022-27943",
+      "installed": "12.2.0-14+deb12u1",
+      "package": "gcc-12"
+    },
+    {
+      "id": "CVE-2026-102010",
+      "installed": "12.2.0-14+deb12u1",
+      "package": "gcc-12"
+    },
+    {
+      "id": "CVE-2026-114690",
+      "installed": "12.2.0-14+deb12u1",
+      "package": "gcc-12"
+    },
+    {
+      "id": "CVE-2026-114691",
+      "installed": "12.2.0-14+deb12u1",
+      "package": "gcc-12"
+    },
+    {
+      "id": "CVE-2026-115456",
+      "installed": "12.2.0-14+deb12u1",
+      "package": "gcc-12"
+    },
+    {
+      "id": "CVE-2026-125709",
+      "installed": "12.2.0-14+deb12u1",
+      "package": "gcc-12"
+    },
+    {
+      "id": "CVE-2026-95619",
+      "installed": "12.2.0-14+deb12u1",
+      "package": "gcc-12"
+    },
+    {
+      "id": "CVE-2010-4756",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2018-20796",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2019-1010022",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2019-1010023",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2019-1010024",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2019-1010025",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2019-9192",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-18374",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-19499",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-19542",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-5435",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-5450",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-5928",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-6238",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-6368",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-6791",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-77117",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-80489",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-8674",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2026-89092",
+      "installed": "2.36-9+deb12u15",
+      "package": "glibc"
+    },
+    {
+      "id": "CVE-2022-3219",
+      "installed": "2.2.40-1.1+deb12u2",
+      "package": "gnupg2"
+    },
+    {
+      "id": "CVE-2025-30258",
+      "installed": "2.2.40-1.1+deb12u2",
+      "package": "gnupg2"
+    },
+    {
+      "id": "CVE-2025-68972",
+      "installed": "2.2.40-1.1+deb12u2",
+      "package": "gnupg2"
+    },
+    {
+      "id": "CVE-2026-105712",
+      "installed": "2.2.40-1.1+deb12u2",
+      "package": "gnupg2"
+    },
+    {
+      "id": "CVE-2026-57062",
+      "installed": "2.2.40-1.1+deb12u2",
+      "package": "gnupg2"
+    },
+    {
+      "id": "CVE-2011-3389",
+      "installed": "3.7.9-2+deb12u7",
+      "package": "gnutls28"
+    },
+    {
+      "id": "CVE-2026-127039",
+      "installed": "3.7.9-2+deb12u7",
+      "package": "gnutls28"
+    },
+    {
+      "id": "CVE-2026-127040",
+      "installed": "3.7.9-2+deb12u7",
+      "package": "gnutls28"
+    },
+    {
+      "id": "CVE-2026-127231",
+      "installed": "3.7.9-2+deb12u7",
+      "package": "gnutls28"
+    },
+    {
+      "id": "CVE-2026-67693",
+      "installed": "3.7.9-2+deb12u7",
+      "package": "gnutls28"
+    },
+    {
+      "id": "CVE-2026-88647",
+      "installed": "3.7.9-2+deb12u7",
+      "package": "gnutls28"
+    },
+    {
+      "id": "CVE-2026-88648",
+      "installed": "3.7.9-2+deb12u7",
+      "package": "gnutls28"
+    },
+    {
+      "id": "CVE-2026-95184",
+      "installed": "3.7.9-2+deb12u7",
+      "package": "gnutls28"
+    },
+    {
+      "id": "CVE-2026-95210",
+      "installed": "3.7.9-2+deb12u7",
+      "package": "gnutls28"
+    },
+    {
+      "id": "CVE-2026-41991",
+      "installed": "1.12-1",
+      "package": "gzip"
+    },
+    {
+      "id": "CVE-2026-41992",
+      "installed": "1.12-1",
+      "package": "gzip"
+    },
+    {
+      "id": "CVE-2018-6829",
+      "installed": "1.10.1-3+deb12u1",
+      "package": "libgcrypt20"
+    },
+    {
+      "id": "CVE-2024-2236",
+      "installed": "1.10.1-3+deb12u1",
+      "package": "libgcrypt20"
+    },
+    {
+      "id": "CVE-2025-13151",
+      "installed": "4.19.0-2+deb12u1",
+      "package": "libtasn1-6"
+    },
+    {
+      "id": "CVE-2023-50495",
+      "installed": "6.4-4",
+      "package": "ncurses"
+    },
+    {
+      "id": "CVE-2025-6141",
+      "installed": "6.4-4",
+      "package": "ncurses"
+    },
+    {
+      "id": "CVE-2025-69720",
+      "installed": "6.4-4",
+      "package": "ncurses"
+    },
+    {
+      "id": "CVE-2026-13757",
+      "installed": "0.24.1-2",
+      "package": "p11-kit"
+    },
+    {
+      "id": "CVE-2026-18938",
+      "installed": "0.24.1-2",
+      "package": "p11-kit"
+    },
+    {
+      "id": "CVE-2024-10041",
+      "installed": "1.5.2-6+deb12u3",
+      "package": "pam"
+    },
+    {
+      "id": "CVE-2025-8941",
+      "installed": "1.5.2-6+deb12u3",
+      "package": "pam"
+    },
+    {
+      "id": "CVE-2026-137898",
+      "installed": "1.5.2-6+deb12u3",
+      "package": "pam"
+    },
+    {
+      "id": "CVE-2026-54411",
+      "installed": "1.5.2-6+deb12u3",
+      "package": "pam"
+    },
+    {
+      "id": "CVE-2011-4116",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl"
+    },
+    {
+      "id": "CVE-2023-31486",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl"
+    },
+    {
+      "id": "CVE-2026-15534",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl"
+    },
+    {
+      "id": "CVE-2026-40558",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl"
+    },
+    {
+      "id": "CVE-2026-82560",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl"
+    },
+    {
+      "id": "CVE-2026-9538",
+      "installed": "5.36.0-7+deb12u4",
+      "package": "perl"
+    },
+    {
+      "id": "CVE-2007-5686",
+      "installed": "1:4.13.1+dfsg1-0+deb12u1",
+      "package": "shadow"
+    },
+    {
+      "id": "CVE-2024-56433",
+      "installed": "1:4.13.1+dfsg1-0+deb12u1",
+      "package": "shadow"
+    },
+    {
+      "id": "CVE-2013-4392",
+      "installed": "252.39-1~deb12u2",
+      "package": "systemd"
+    },
+    {
+      "id": "CVE-2023-31437",
+      "installed": "252.39-1~deb12u2",
+      "package": "systemd"
+    },
+    {
+      "id": "CVE-2023-31438",
+      "installed": "252.39-1~deb12u2",
+      "package": "systemd"
+    },
+    {
+      "id": "CVE-2023-31439",
+      "installed": "252.39-1~deb12u2",
+      "package": "systemd"
+    },
+    {
+      "id": "CVE-2026-15059",
+      "installed": "252.39-1~deb12u2",
+      "package": "systemd"
+    },
+    {
+      "id": "CVE-2026-16742",
+      "installed": "252.39-1~deb12u2",
+      "package": "systemd"
+    },
+    {
+      "id": "CVE-2005-2541",
+      "installed": "1.34+dfsg-1.2+deb12u1",
+      "package": "tar"
+    },
+    {
+      "id": "CVE-2026-18477",
+      "installed": "1.34+dfsg-1.2+deb12u1",
+      "package": "tar"
+    },
+    {
+      "id": "CVE-2026-18508",
+      "installed": "1.34+dfsg-1.2+deb12u1",
+      "package": "tar"
+    },
+    {
+      "id": "CVE-2026-5704",
+      "installed": "1.34+dfsg-1.2+deb12u1",
+      "package": "tar"
+    },
+    {
+      "id": "CVE-2022-0563",
+      "installed": "2.38.1-5+deb12u4",
+      "package": "util-linux"
+    },
+    {
+      "id": "CVE-2025-14104",
+      "installed": "2.38.1-5+deb12u4",
+      "package": "util-linux"
+    },
+    {
+      "id": "CVE-2026-3184",
+      "installed": "2.38.1-5+deb12u4",
+      "package": "util-linux"
+    },
+    {
+      "id": "CVE-2023-45853",
+      "installed": "1:1.2.13.dfsg-1+deb12u1",
+      "package": "zlib"
+    }
+  ],
+  "utc": "2026-12-25T12:21:33.447182+00:00"
+}

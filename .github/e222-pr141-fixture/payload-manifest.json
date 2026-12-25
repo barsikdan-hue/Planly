@@ -1,0 +1,74 @@
+{
+  ".gitattributes": {
+    "sha256": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
+    "size": 14
+  },
+  "README.md": {
+    "sha256": "bbddb2dbea1ebe0ace665ffdc5182b3672b05eed481b96c313485beec9e0fe5b",
+    "size": 4763
+  },
+  "fixture-http.mjs": {
+    "sha256": "73740ba83467a89c18a02796b61c2d4a9167162052b3cb89d551dd618b28041a",
+    "size": 9953
+  },
+  "fixture-isolation.mjs": {
+    "sha256": "e77bfc96ce9be80a5663e5a8d80103d3f8921202b5119a4cc3f2e07f61383c2f",
+    "size": 5877
+  },
+  "fixture-native-common.mjs": {
+    "sha256": "975fb441d0e2f7289693e19e14188f4761173a298e0707f693121a4f25e35326",
+    "size": 5276
+  },
+  "fixture-official-public-metadata.json": {
+    "sha256": "1dcc04cf5a7273d6693d13998338706225e3321d5b26dd1019a64d2a85851f9a",
+    "size": 4061
+  },
+  "fixture-prefix.mjs": {
+    "sha256": "656265a0289782e607cffc9d625df07b927b95b3c6239c6e250f61a0515edea0",
+    "size": 4275
+  },
+  "fixture-source-journal-proof.json": {
+    "sha256": "5bd373b1293f182a6d27a7b7d57bfe5896c5d6336165a8fb75138d1d991a0627",
+    "size": 12068
+  },
+  "fixture_adapter.py": {
+    "sha256": "bb7b7ccc240669278f98b8313c3bc0f7f4cc67fbe51abab73a2673b6d6c55538",
+    "size": 29155
+  },
+  "fixture_engine.py": {
+    "sha256": "44dc22e45dfcd4537d69da2878a94001a19052ea23854bffa31ac1c1c058144a",
+    "size": 30540
+  },
+  "fixture_operator.py": {
+    "sha256": "12dcbb647e4a1ff0c3d5d924e27d814953c9596c271a75722b446ac5d3274d3f",
+    "size": 7899
+  },
+  "fixture_storage.py": {
+    "sha256": "5547ae0eed982b4e1d449bbbb7733ae4dd8b2249c2c0d3222f5c19623959affc",
+    "size": 6945
+  },
+  "run_combined.py": {
+    "sha256": "a5ec9d9ed0f49d363254d710c6d6a04631ff4b9a505061a29cb2f32e5d7e1a28",
+    "size": 20841
+  },
+  "test_fixture_adapter.py": {
+    "sha256": "d88124244b8b6ba8668eb5417ae4737428722eee09ce6d41310792dd88d55b33",
+    "size": 7275
+  },
+  "test_fixture_engine.py": {
+    "sha256": "d91de3941940c1ed129716090e683646f63db11c20d3f1513e21c3c60c26bf93",
+    "size": 23839
+  },
+  "test_fixture_operator.py": {
+    "sha256": "8cf9f0f650e4bd3e10875c0fbbd30987a6c00ef726edb956f12b92f93696c012",
+    "size": 3552
+  },
+  "test_fixture_storage.py": {
+    "sha256": "a9a36530566e0d48331f27e44265bba7c4516d8b64603bedc6561b897a6ef503",
+    "size": 1622
+  },
+  "test_run_combined.py": {
+    "sha256": "bdfa837d70e527f7b6b9210382a31418944b38d6bfc6ceb958ba03f194ac7660",
+    "size": 1760
+  }
+}

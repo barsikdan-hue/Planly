@@ -1,0 +1,88 @@
+{
+  "descriptor": {
+    "digest": "sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200",
+    "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+    "size": 28253783
+  },
+  "diff_id": "sha256:ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2",
+  "files_scanned": 3263,
+  "layer_index": 0,
+  "manifest_sha256": "sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6",
+  "note": "Only exact public layer zero and exact ten normalized source-vector fingerprints; no old ELF/layer digest allowance. Other layers remain strict. Downloaded official public compressed blob, verified packed and raw SHA256; did not extract or execute any file.",
+  "prior_public_source_recipe_sha256": "8ba58cb2bc3a2d97aacad4350eb35ace88f960b79ec7949b8be175c31fef9fe9",
+  "raw_expanded_bytes": 77936640,
+  "records": [
+    {
+      "bytes": 2209528,
+      "classification": "EXACT_10_PUBLIC_DEBIAN_GNUTLS_SELF_TEST_VECTORS",
+      "matches": [
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 52,
+          "offset": 1586912
+        },
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 52,
+          "offset": 1587136
+        },
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 52,
+          "offset": 1587296
+        },
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 54,
+          "offset": 1587616
+        },
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 54,
+          "offset": 1588128
+        },
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 54,
+          "offset": 1588480
+        },
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 54,
+          "offset": 1588768
+        },
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 55,
+          "offset": 1589056
+        },
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 56,
+          "offset": 1589376
+        },
+        {
+          "category": "PEM_PRIVATE_KEY",
+          "length": 56,
+          "offset": 1590880
+        }
+      ],
+      "path": "usr/lib/x86_64-linux-gnu/libgnutls.so.30.34.3",
+      "public_selftest_fingerprints": [
+        "0524d5da69d3af8d053a1abde38a9a92f9a506391834fd688aa0500def4c4606",
+        "48be36ad03e31225abbef6c24a2be9403b31f2f2ac1807486fec54f0037c7be1",
+        "4aaf33457df94c866120e4a238d11193df1abb268f3bc42e0f91428b2ea406a9",
+        "50816507c9b8bae3965a6b4bbe831233758cd5115c70d053321a8eac69a1d76c",
+        "7de1367ff935f2bd19527e7282646c5aa3b80fe3dedbae96ac9b64ca2d154924",
+        "8ac22bb4e7c6b4ebc8c09f07c28039eeb8520358fcf446d80b2c9c887ce1ecaf",
+        "8f30c30b2b88799afc4c926afa705b226b61743c0d7d7374749bab5d9e392988",
+        "c1281e7517f6b3197d2a2f7ef3015f5dbcd77f41fdebd88fd5cfbb8e6ab57b96",
+        "e6df0110ba716cdc596460265a63ad757cc013a7b24ef5826032a9a1fc0b4a3e",
+        "ea6a71b3f0ec456c54786ff3e51faa7ba826c86668c80a72cc04fe53b55a0098"
+      ],
+      "sha256": "779b25d20249988bea2c1aa6bbeb218f5ae7ea8a9d30ce4f54ea37372965cc4b"
+    }
+  ],
+  "status": "BASE_LAYER0_PUBLIC_FILE_PROOF_PENDING_FRESH_OCI_SCAN",
+  "unresolved": []
+}

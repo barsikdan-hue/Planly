@@ -167,8 +167,9 @@ class FakeTransport:
             role=next(r for r in ('postgres','redis','storage') if self.p.volume(r)==args[-1])
             self.objects[('volume',args[-1])]=volume(self.p,role);return (args[-1]+'\n').encode()
         if args[:2]==['container','create']:
-            role=next(r for r in ('postgres','web','worker') if '--name='+self.p.container(r) in args)
+            role=next(r for r in ('postgres','web','web-test','netprobe','worker') if '--name='+self.p.container(r) in args)
             x=container(self.p,role)
+            x['Mounts']=[{'Type':'bind','Source':k,'Destination':v,'RW':False} for k,v in self.p.expected_binds(role).items()]
             if role=='postgres':
                 x['Config']['User']='';x['Config']['Env']=[k+'='+v for k,v in expected_env(role).items()]
                 x['Config']['Entrypoint']=['docker-entrypoint.sh']
@@ -250,6 +251,27 @@ class Lifecycle(unittest.TestCase):
         self.assertIn(['container','stop','--time=2',CID],self.t.calls)
         self.assertIn(['container','rm',CID],self.t.calls)
         self.assertFalse(self.t.objects)
+    def test_retire_web_test_own_id_only_no_worker_retire_during_work(self):
+        # Synthetic transport creates only a web in this test, then checks
+        # exact ID retirement before other fixture objects are removed.
+        self.e.network_create()
+        for role in ('postgres','redis','storage'):self.e.volume_create(role)
+        self.e.container_create('web',expected_env('web'))
+        with self.assertRaises(Hold):self.e.retire('web')
+        self.assertIn('web',self.e.containers)
+        self.assertTrue(self.e.cleanup())
+    def test_retire_completed_probe_preserves_other_owned_objects(self):
+        self.e.network_create()
+        for role in ('postgres','redis','storage'):self.e.volume_create(role)
+        self.e.container_create('netprobe',expected_env('netprobe'))
+        y=self.t.objects[('container',CID)]
+        y['State'].update(Status='exited',Running=False,StartedAt='2026-01-01T00:00:00Z')
+        y['NetworkSettings']['Networks']={}
+        self.e.retire('netprobe')
+        self.assertNotIn('netprobe',self.e.containers)
+        self.assertIn(['container','rm',CID],self.t.calls)
+        self.assertEqual(len(self.e.volumes),3)
+        self.assertTrue(self.e.cleanup())
     def test_deadline_resource_and_cleanup_reserve(self):
         self.t.resource=False
         with self.assertRaises(Hold):self.e.network_create()

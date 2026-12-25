@@ -1,0 +1,52 @@
+{
+  "focus": {
+    "@emnapi/runtime@1.11.3": {
+      "closure_parent_edges": [
+        {
+          "parent": "@img/sharp-wasm32@0.35.6",
+          "platform_compatible": true,
+          "reachable": false,
+          "type": "dependencies"
+        }
+      ],
+      "reachable": false
+    },
+    "@img/sharp-wasm32@0.35.6": {
+      "closure_parent_edges": [
+        {
+          "parent": "@img/sharp-freebsd-wasm32@0.35.6",
+          "platform_compatible": false,
+          "reachable": false,
+          "type": "dependencies"
+        },
+        {
+          "parent": "@img/sharp-webcontainers-wasm32@0.35.6",
+          "platform_compatible": false,
+          "reachable": false,
+          "type": "dependencies"
+        }
+      ],
+      "reachable": false
+    },
+    "@next/safe-image-optimization-linux-x64-gnu@0.0.5": {
+      "closure_parent_edges": [
+        {
+          "parent": "@next/safe-image-optimization@0.0.5",
+          "platform_compatible": true,
+          "reachable": true,
+          "type": "optionalDependencies"
+        }
+      ],
+      "reachable": true
+    }
+  },
+  "incompatible_required_edges": 0,
+  "lock_sha256": "3e14f212e29e953b83d92592a9e9849e5580d2e160be2f47c482cf79f8fc35e2",
+  "native_member_identity_proven": false,
+  "note": "Counts agree with historical clean offline public install; native verifier counts all .pnpm directories including hoisted node_modules. This is not a native inventory.",
+  "parser_sha256": "3e7c69f2c102a24b5fb5edcc31393c620ee910e0c5f8013e878a13acf80793b1",
+  "reachable_linux_x64_glibc_snapshots": 262,
+  "reachable_version_identities": 262,
+  "status": "STATIC_PLATFORM_REACHABILITY_NOT_ACTUAL_INSTALL",
+  "unpruned_snapshots": 381
+}

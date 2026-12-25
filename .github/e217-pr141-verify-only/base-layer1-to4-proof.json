@@ -1,0 +1,55 @@
+{
+  "manifest_sha256": "sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6",
+  "note": "Public blobs fetched once, verified authority/packed size/SHA and raw diff ID; no file execution, no extraction, no additional exception. OCI scan remains mandatory.",
+  "results": [
+    {
+      "descriptor": {
+        "digest": "sha256:a76610da949385a14f92836dcb9219d93795bf95be19e838f824337ce93202fd",
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "size": 3309
+      },
+      "diff_id": "sha256:99f00bc7c2597a67034bf4c2cb633d16b26e57cc28d4d0bb1adedb3e4dee4f9b",
+      "files_scanned": 15,
+      "layer_index": 1,
+      "raw_expanded_bytes": 21504,
+      "unresolved": []
+    },
+    {
+      "descriptor": {
+        "digest": "sha256:3a21b1da1e879122821b091554e5218090a8978a64b42721cc9612e65ef243e4",
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "size": 50003050
+      },
+      "diff_id": "sha256:4e527ab06aea0738dc5ac704b2290605e24231efef5e38d6f21e7011a83f701a",
+      "files_scanned": 2500,
+      "layer_index": 2,
+      "raw_expanded_bytes": 146993664,
+      "unresolved": []
+    },
+    {
+      "descriptor": {
+        "digest": "sha256:9fb583cfce918342f95eb37ced36585d1e619d57753d5866acdebc7b86930e02",
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "size": 1713042
+      },
+      "diff_id": "sha256:2d7856975c8fa19ec0093c4f8833e1a7605426d4b90fe85a8457fbf9ff1d9541",
+      "files_scanned": 28,
+      "layer_index": 3,
+      "raw_expanded_bytes": 7218176,
+      "unresolved": []
+    },
+    {
+      "descriptor": {
+        "digest": "sha256:08f88a020ab2aa499fe1285c8239510cdb62974eefd970cd5acad5a07137210e",
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "size": 448
+      },
+      "diff_id": "sha256:f716ae56d773779d1aec1d12fdb22e30ab8313f56621184975dc80ff84781e10",
+      "files_scanned": 1,
+      "layer_index": 4,
+      "raw_expanded_bytes": 3584,
+      "unresolved": []
+    }
+  ],
+  "status": "BASE_LAYERS1_TO4_STRICT_SCAN_PASS_PENDING_FRESH_OCI_SCAN"
+}

@@ -1,0 +1,102 @@
+{
+  "bytes": 7874816,
+  "file_sha256": "6b6e3681216e436755ca60f2048a7673f4c09b4bad16710303819b20b95b4a6c",
+  "matches": [
+    {
+      "category": "SERVICE_SK",
+      "exact_consecutive_public_attribute_prefix_cover": [],
+      "exact_segmented_upstream_source_cover": {
+        "final_public_token_remaining_bytes": 10,
+        "long_source_tokens": 22,
+        "matched_bytes_fully_covered": 249,
+        "source_tokens": 25,
+        "starting_public_property": "mask-size"
+      },
+      "length": 247,
+      "offset": 809782,
+      "readonly_rodata": true
+    },
+    {
+      "category": "SERVICE_SK",
+      "exact_consecutive_public_attribute_prefix_cover": [],
+      "exact_segmented_upstream_source_cover": {
+        "final_public_token_remaining_bytes": 9,
+        "long_source_tokens": 22,
+        "matched_bytes_fully_covered": 258,
+        "source_tokens": 27,
+        "starting_public_property": "mask-image"
+      },
+      "length": 256,
+      "offset": 810150,
+      "readonly_rodata": true
+    },
+    {
+      "category": "SERVICE_SK",
+      "exact_consecutive_public_attribute_prefix_cover": [],
+      "exact_segmented_upstream_source_cover": {
+        "final_public_token_remaining_bytes": 4,
+        "long_source_tokens": 22,
+        "matched_bytes_fully_covered": 258,
+        "source_tokens": 23,
+        "starting_public_property": "mask-border-outset"
+      },
+      "length": 256,
+      "offset": 810452,
+      "readonly_rodata": true
+    },
+    {
+      "category": "SERVICE_SK",
+      "exact_consecutive_public_attribute_prefix_cover": [],
+      "exact_segmented_upstream_source_cover": {
+        "final_public_token_remaining_bytes": 10,
+        "long_source_tokens": 21,
+        "matched_bytes_fully_covered": 251,
+        "source_tokens": 23,
+        "starting_public_property": "mask-border-source"
+      },
+      "length": 249,
+      "offset": 810753,
+      "readonly_rodata": true
+    },
+    {
+      "category": "SERVICE_SK",
+      "exact_consecutive_public_attribute_prefix_cover": [],
+      "exact_segmented_upstream_source_cover": {
+        "final_public_token_remaining_bytes": 10,
+        "long_source_tokens": 20,
+        "matched_bytes_fully_covered": 257,
+        "source_tokens": 25,
+        "starting_public_property": "mask-border"
+      },
+      "length": 255,
+      "offset": 811021,
+      "readonly_rodata": true
+    }
+  ],
+  "member": "package/safe-image-optimization-worker.linux-x64-gnu",
+  "native_member_identity_proven": false,
+  "new_lock_integrity": "sha512-rxBGESBTQdfisRmo+FgeQCVlPW5MQNLG3A6SSRsXNvQKO7K94jeVcauKNC/q1XVLbLxESBIyCEl8Gn766IqZiw==",
+  "package": "@next/safe-image-optimization-linux-x64-gnu",
+  "proposed_exact_canonical_path": "app/node_modules/.pnpm/@next+safe-image-optimization-linux-x64-gnu@0.0.5/node_modules/@next/safe-image-optimization-linux-x64-gnu/safe-image-optimization-worker.linux-x64-gnu",
+  "public_metadata_sha256": "b00bc50cb7bb48607bffe787f2d93c86fdfc0b973ceedf32df64a6e7818a1612",
+  "public_source": {
+    "cargo_lock_sha256": "90804ed172d2710e2ce83133925e022e4a6b28db85794ae651b2cc49b8066892",
+    "cargo_lock_url": "https://raw.githubusercontent.com/vercel-labs/next-safe-image-optimization/v0.0.5/Cargo.lock",
+    "official_crate_sha256": "d09b73ee83641d390ad7ffd9000f347b16eb128e437675b6ff277ea5c7fcf22c",
+    "official_crate_url": "https://static.crates.io/crates/usvg/usvg-0.49.0.crate",
+    "source_attribute_count": 211,
+    "source_table_member": "usvg-0.49.0/src/parser/svgtree/names.rs",
+    "source_table_sha256": "9f9d7175429f3dda9794d68d0c8176188c2e289e8e7d89eb31b4ef4e8aa1df3c",
+    "usvg_version": "0.49.0"
+  },
+  "public_tarball_bytes": 2798984,
+  "public_tarball_sha256": "c9bc974b0e3140ce54c33b88555ef94c440837f11f8c225ef89d6b2fe770bafb",
+  "readonly_rodata_file_bounds": [
+    172928,
+    1066620
+  ],
+  "release_clearance": false,
+  "scan_full_equals_stream": true,
+  "status": "PUBLIC_MASK_CSS_TABLE_EXACT_PROVEN_NOT_NATIVE_OCI",
+  "version": "0.0.5"
+}

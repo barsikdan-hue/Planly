@@ -1,0 +1,77 @@
+name: E219 PR141 exact public CSS verification-only isolated OCI (no upload, release HOLD)
+'on':
+  push:
+    branches:
+      - dot/e219-pr141-public-css-verify
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  assemble:
+    if: github.repository == 'barsikdan-hue/Planly' && github.event.repository.private == false && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      DOCKER_BUILD_SUMMARY: 'false'
+    steps:
+      - name: Checkout only reviewed workflow branch and exact sole parent
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Enforce exact verification-only evidence and first-created public runner
+        shell: bash
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          python3 -B .github/e217-pr141-verify-only/verification_admission.py --runner-preflight
+          python3 -B .github/e217-pr141-verify-only/test_terminal_overlay.py
+          python3 -B .github/e217-pr141-verify-only/test_diagnostics.py
+          python3 -B .github/e217-pr141-verify-only/test_next_worker_rule.py
+
+      - name: Read exact already-green input, no application credentials
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD^)" = dd497f61858324c0f3f77d4c9c1554e6275c9951
+          test "$(git rev-parse 'HEAD^^{tree}')" = 9d85cab59f3e5467703b42aba088b7168532bff0
+          w="$RUNNER_TEMP/lentaro-e217-v-input"
+          mkdir -m 700 "$w"
+          gh api --method GET repos/barsikdan-hue/Planly/actions/artifacts/17849900516 > "$w/artifact.json"
+          gh api --method GET repos/barsikdan-hue/Planly/actions/runs/51787684813 > "$w/ci.json"
+          gh api --method GET repos/barsikdan-hue/Planly/actions/runs/51787684878 > "$w/selfhost.json"
+          gh api --method GET repos/barsikdan-hue/Planly/git/commits/a65183b2974dc8bf12ad528cddce55864e5b29b7 > "$w/merge.json"
+          (ulimit -f 65536; gh api --method GET repos/barsikdan-hue/Planly/actions/artifacts/17849900516/zip > "$w/source.zip")
+          test "$(stat -c %s "$w/source.zip")" = 10693917
+          printf '%s  %s\n' 58149e8a0e177265e77769fa78ec1687f64c380864fe333c8f5cbe5d8ba94a9f "$w/source.zip" | sha256sum --check --status
+          echo EXACT_PUBLIC_SOURCE_ARTIFACT_RECEIVED
+
+      - name: Pinned dedicated disposable Docker with containerd image store
+        id: daemon
+        timeout-minutes: 4
+        uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833
+        with:
+          version: v29.9.3
+          channel: stable
+          rootless: false
+          context: lentaro-e217-v-private
+          set-host: true
+          runtime-basedir: ${{ runner.temp }}/lentaro-e217-v-daemon
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+
+      - name: One isolated build and log-only runtime proof; no upload or deploy
+        shell: bash
+        timeout-minutes: 24
+        env:
+          LENTARO_DOCKER_SOCK: ${{ steps.daemon.outputs.sock }}
+        run: |
+          set -euo pipefail
+          python3 -B .github/e217-pr141-verify-only/run.py
