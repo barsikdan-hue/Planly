@@ -1,3 +1,8 @@
+import { z } from 'zod';
+
+// Optional user-selected profile name; no new personal-data field or phone collection.
+export const enrollmentDisplayNameSchema = z.string().trim().min(1).max(40).optional();
+
 export type AccountPurpose = 'VERIFY_EMAIL' | 'RESET_PASSWORD';
 export type AccountMail = { id: string; to: string; subject: string; text: string };
 export type MailBinding = {

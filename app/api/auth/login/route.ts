@@ -15,7 +15,7 @@ import {
 import {
   checkLoginRateLimit,
   clearLoginFailures,
-  recordLoginFailure,
+  reserveLoginAttempt,
 } from '../../../../lib/server/auth/rate-limit.ts';
 
 const loginSchema = z.object({
@@ -35,17 +35,23 @@ function authJson(data:unknown,init:ResponseInit={}) {
   return NextResponse.json(data,{...init,headers});
 }
 
+function loginLimited(retryAfterSeconds:number) {
+  return authJson({ error: 'Слишком много попыток входа. Попробуй позже.' },
+    { status: 429, headers: { 'Retry-After': String(retryAfterSeconds) } });
+}
+
+function loginUnavailable() {
+  return authJson({ error: 'Вход временно недоступен. Попробуй позже.' }, { status: 503 });
+}
+
 export async function POST(request: Request) {
   try { requireSameOriginMutation(request); }
   catch(error) { if(error instanceof ForbiddenError)return authJson({error:'Forbidden'},{status:403,headers:{'cache-control':'private, no-store'}});throw error; }
   const fingerprint = loginFingerprint(request);
-  const rate = await checkLoginRateLimit(fingerprint);
-  if (!rate.allowed) {
-    return authJson(
-      { error: 'Слишком много попыток входа. Попробуй позже.' },
-      { status: 429, headers: { 'Retry-After': String(rate.retryAfterSeconds) } },
-    );
-  }
+  let rate: Awaited<ReturnType<typeof checkLoginRateLimit>>;
+  try { rate = await checkLoginRateLimit(fingerprint); }
+  catch { return loginUnavailable(); }
+  if (!rate.allowed) return loginLimited(rate.retryAfterSeconds);
 
   let body: unknown;
   try {
@@ -56,13 +62,16 @@ export async function POST(request: Request) {
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) return authJson({ error: 'Проверь email и пароль.' }, { status: 422 });
 
-  const owner = await authenticateOwner(parsed.data.email, parsed.data.password);
-  if (!owner) {
-    await recordLoginFailure(fingerprint);
-    return authJson({ error: 'Неверный email или пароль.' }, { status: 401 });
-  }
-
-  await clearLoginFailures(fingerprint);
+  let owner: Awaited<ReturnType<typeof authenticateOwner>>;
+  try {
+    const admission = await reserveLoginAttempt(fingerprint);
+    if (!admission.allowed) return loginLimited(admission.retryAfterSeconds);
+    owner = await authenticateOwner(parsed.data.email, parsed.data.password);
+    if (!owner) return authJson({ error: 'Неверный email или пароль.' }, { status: 401 });
+    // Preserve the credential-success reset point and the subsequent email,
+    // access and session gates. A stale success cannot clear a newer grant.
+    await clearLoginFailures(admission.reservation);
+  } catch { return loginUnavailable(); }
   if (readM2Features().kind === 'ENFORCED') {
     const db = getDb();
     const [user] = await db.select({ role: users.role }).from(users).where(eq(users.id, owner.id));

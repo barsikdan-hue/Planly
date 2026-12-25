@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { eq, inArray } from 'drizzle-orm';
