@@ -16,7 +16,7 @@ import { advanceVkVideoStage, vkVideoStageFence, type VkVideoScope, type VkVideo
 type Row = typeof vkVideoPublicationStages.$inferSelect;
 type GraphRef = Readonly<Pick<VkVideoScope,'publicationId'|'userId'|'postId'|'targetId'|'accountId'|'attempt'>>;
 export type LockedVkVideoStage = Readonly<{ scope:VkVideoScope; nowMs:number; current:VkVideoStage|null }>;
-type HoldCode='GRAPH_CHANGED'|'INVALID_STAGE'|'STALE_FENCE'|'ALREADY_EXISTS'|'INVALID_PROJECTION'|'STORAGE_CONTEXT'|'INITIAL_CLAIM_REQUIRED'|'INTENT_MISMATCH'|'OBSERVATION_INVALID'|'OBSERVATION_ALREADY_RECORDED'|'AUTHORIZATION_REQUIRED';
+type HoldCode='GRAPH_CHANGED'|'INVALID_STAGE'|'STALE_FENCE'|'ALREADY_EXISTS'|'INVALID_PROJECTION'|'STORAGE_CONTEXT'|'INITIAL_CLAIM_REQUIRED'|'INTENT_MISMATCH'|'OBSERVATION_INVALID'|'OBSERVATION_ALREADY_RECORDED'|'AUTHORIZATION_REQUIRED'|'HISTORICAL_PROGRESS_UNPROVEN';
 type Hold=Readonly<{ kind:'HOLD'; code:HoldCode }>;
 export type LockStageResult=Hold|Readonly<{ kind:'LOCKED'; snapshot:LockedVkVideoStage }>;
 export type StoreStageResult=Hold|Readonly<{ kind:'STAGED'; phase:VkVideoStage['phase']; revision:number }>;
@@ -336,6 +336,17 @@ function observationState(row:IntentRow):ObservationState {
   return row.conflictObservedAtMs!==null?'CONFLICT':row.knownObservedAtMs!==null?'KNOWN':
     row.unknownObservedAtMs!==null?'UNKNOWN':'NONE';
 }
+// A4b2 could persist a valid positive-looking A2 head with no observed
+// journal receipt. A late first fact must not retrospectively certify that
+// active progression: safe EXPIRE/reads may move updatedAtMs and time alone
+// cannot distinguish a historical head, even in the same millisecond.
+// Preserve authentic late facts on original in-flight/uncertain states and
+// terminal review (no new progression), or when a prior observation exists.
+function historicalProgressUnproven(row:IntentRow,state:VkVideoStage):boolean {
+  if(observationState(row)!=='NONE'||state.phase==='PUBLISHED'||state.phase==='CANCELLED'||
+     state.phase==='REVIEW_REQUIRED'||state.phase==='AMBIGUOUS_DELIVERY')return false;
+  return row.kind==='ALLOCATE'?state.video!==null:row.kind==='UPLOAD'?state.uploadConfirmed:state.wall!==null;
+}
 function validObservations(row:IntentRow):boolean {
   const unknown=row.unknownObservedAtMs,known=row.knownObservedAtMs,conflict=row.conflictObservedAtMs;
   if(unknown!==null&&!safeInt(unknown,row.issuedAtMs))return false;
@@ -369,8 +380,9 @@ function validIntentForStage(row:IntentRow,state:VkVideoStage):boolean {
 function knownFirst(row:IntentRow,objectId:number,state:VkVideoStage):boolean {
   const known=row.knownObservedAtMs;
   // Active success writes the first fact and immediate successor at the
-  // same DB clock, before the original lease expires. A late observation
-  // on an old positive-looking head cannot manufacture that progression.
+  // same DB clock, before the original lease expires. Time checks alone
+  // are not provenance; the original-only writer also rejects a first
+  // observation on a nonterminal historical positive-progress head.
   return known!==null&&row.unknownObservedAtMs===null&&row.conflictObservedAtMs===null&&
     known<row.leaseUntilMs&&known<=state.updatedAtMs&&
     (state.revision!==row.intentRevision+1||known===state.updatedAtMs)&&
@@ -720,6 +732,10 @@ export async function recordVkVideoOriginalObservationStorage(tx:AuthTransaction
       return hold('INTENT_MISMATCH');
     const observation=normalizedObservation(value,journal);
     if(!observation)return hold('OBSERVATION_INVALID');
+    // Do not fill the missing active proof retroactively. A later safe
+    // EXPIRE cannot erase the positive fact or launder this clock; no fake
+    // UNKNOWN timestamp, update, new lease or provider read is performed.
+    if(historicalProgressUnproven(journal,stage))return hold('HISTORICAL_PROGRESS_UNPROVEN');
     const [clock]=await tx.select({ms:sql<string>`floor(extract(epoch from clock_timestamp()) * 1000)::bigint::text`})
       .from(users).where(eq(users.id,scope.userId)).limit(1);
     const now=clockMs(clock?.ms);

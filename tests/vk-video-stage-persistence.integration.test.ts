@@ -951,3 +951,107 @@ test('A4b3 native observation CAS fault rollback after actual stage update and u
     assert.equal(stopped.phase,'AMBIGUOUS_DELIVERY');assert.deepEqual(await intents(other),enriched);
   }finally{await cleanOwnedFixtures();}
 });
+
+
+// Regression for real A4b2 historical heads: the prior implementation
+// could write late KNOWN rows on a positive-looking old A2 head, then a
+// valid EXPIRE moved updatedAtMs and accidentally certified those rows.
+// Emulate only the old journal shape in admitted synthetic fixtures;
+// none of these are actual provider observations or user records.
+async function clearHistoricalObservations(g:Seed){
+  await bounded(tx=>tx.update(vkVideoMutationIntents).set({
+    unknownObservedAtMs:null,knownObservedAtMs:null,receiptOwnerId:null,receiptObjectId:null,conflictObservedAtMs:null,
+  }).where(eq(vkVideoMutationIntents.publicationId,g.publicationId)));
+}
+async function historicalVideoHead(ready:boolean){
+  const g=await seed(),initial=await start(g),allocating=await move(g,initial,beginAllocation());
+  const allocated=await move(g,allocating,allocationResult(allocating));
+  const uploading=await move(g,allocated,beginUpload(allocated));
+  const processing=await move(g,uploading,commandFor(uploading));
+  assert.ok(processing.nextReadAt);await waitPast(processing.nextReadAt);
+  const reading=await move(g,processing,{kind:'BEGIN_VIDEO_READ',leaseId:randomUUID(),authorization:null});
+  const head=ready?await move(g,reading,{kind:'VIDEO_READ_RESULT',leaseId:reading.lease!.id,authorization:null,
+    evidence:{kind:'READY',ownerId:-g.groupId,videoId:789,playbackVerified:true}}):reading;
+  await clearHistoricalObservations(g);
+  return {g,head,originals:[fixtureOriginal(allocating),fixtureOriginal(uploading)],
+    observations:[knownFor(allocating),knownFor(uploading)],rows:await intents(g),graph:await rowsFor(g)};
+}
+test('A4b3 historical positive heads cannot acquire first late receipts or launder them through actual read EXPIRE',{timeout:90_000},async t=>{
+  let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
+  try{
+    // One old A4b2 PROCESSING_READ_IN_FLIGHT and one VIDEO_READY; prepare
+    // the initial 10s read delay independently in parallel.
+    const [reading,ready]=await Promise.all([historicalVideoHead(false),historicalVideoHead(true)]);
+    for(const fixture of [reading,ready]){
+      assert.equal(fixture.rows.length,2);
+      assert.ok(fixture.rows.every(row=>row.unknownObservedAtMs===null&&row.knownObservedAtMs===null&&row.receiptOwnerId===null));
+      for(let index=0;index<fixture.originals.length;index++){
+        const original=fixture.originals[index],known=fixture.observations[index];
+        // The fresh late observation is rejected independently of time.
+        for(const value of [known,{kind:'UNKNOWN'}])
+          assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,value)),
+            {kind:'HOLD',code:'HISTORICAL_PROGRESS_UNPROVEN'});
+      }
+      assert.deepEqual(await intents(fixture.g),fixture.rows);
+      assert.deepEqual(await stage(fixture.g),fixture.head);
+    }
+    await bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(ready.g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const p=fixtureTransitionProjection(lock.snapshot,ready.head,{kind:'BEGIN_WALL',leaseId:randomUUID(),authorization:null});
+      assert.ok(p,'actual A2 wall proposal exists; journal gate must deny it');
+      assert.deepEqual(await persistVkVideoStageProjection(tx,lock.snapshot,p),{kind:'HOLD',code:'INTENT_MISMATCH'});
+    });
+    assert.deepEqual(await intents(ready.g),ready.rows);assert.deepEqual(await stage(ready.g),ready.head);
+
+    // Immediate-successor same-ms potential: historical ALLOCATED head
+    // with an unobserved allocation journal. Its first late observation
+    // cannot be written even if the storage clock were identical to the
+    // head's updatedAt (the exact-time collision is also replayed in the
+    // hosted pure helper witness; gate runs before DB observation clock).
+    const g=await seed(),pre=await start(g),allocating=await move(g,pre,beginAllocation());
+    const allocated=await move(g,allocating,allocationResult(allocating)),original=fixtureOriginal(allocating);
+    await clearHistoricalObservations(g);
+    const originalRows=await intents(g);
+    assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,knownFor(allocating))),
+      {kind:'HOLD',code:'HISTORICAL_PROGRESS_UNPROVEN'});
+    assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(g),allocated,beginUpload(allocated))),
+      {kind:'HOLD',code:'INTENT_MISMATCH'});
+    assert.deepEqual(await stage(g),allocated);assert.deepEqual(await intents(g),originalRows);
+
+    // Real model EXPIRE after original read lease duration, no raw clock
+    // changes. This moves the scalar head updatedAt exactly as the RED.
+    assert.equal(reading.head.phase,'PROCESSING_READ_IN_FLIGHT');assert.ok(reading.head.lease);
+    await waitPast(reading.head.lease.untilMs);
+    const afterExpiry=await move(reading.g,reading.head,{kind:'EXPIRE'});
+    assert.equal(afterExpiry.phase,'PROCESSING');assert.ok(afterExpiry.updatedAtMs>reading.head.updatedAtMs);
+    assert.ok(afterExpiry.nextReadAt);
+    assert.deepEqual(await intents(reading.g),reading.rows);
+    for(let index=0;index<reading.originals.length;index++)
+      assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,reading.originals[index],reading.observations[index])),
+        {kind:'HOLD',code:'HISTORICAL_PROGRESS_UNPROVEN'});
+    await waitPast(afterExpiry.nextReadAt);
+    await bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(reading.g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const p=fixtureTransitionProjection(lock.snapshot,afterExpiry,{kind:'BEGIN_VIDEO_READ',leaseId:randomUUID(),authorization:null});
+      assert.ok(p,'actual A2 due read proposal exists after EXPIRE; journal gate must deny it');
+      assert.deepEqual(await persistVkVideoStageProjection(tx,lock.snapshot,p),{kind:'HOLD',code:'INTENT_MISMATCH'});
+    });
+    assert.deepEqual(await stage(reading.g),afterExpiry);assert.deepEqual(await intents(reading.g),reading.rows);
+    assert.deepEqual(await rowsFor(reading.g),reading.graph);assert.deepEqual(await rowsFor(ready.g),ready.graph);
+
+    // Terminal manual-review path can preserve genuinely received original
+    // late facts without activating anything. No fabricated UNKNOWN times.
+    const stopped=await move(reading.g,afterExpiry,{kind:'STOP',reason:'CANCEL_REQUESTED'});
+    assert.equal(stopped.phase,'REVIEW_REQUIRED');
+    for(let index=0;index<reading.originals.length;index++)
+      assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,reading.originals[index],reading.observations[index])),
+        {kind:'RECORDED',state:'KNOWN'});
+    const terminalRows=await intents(reading.g);
+    assert.ok(terminalRows.every(row=>row.unknownObservedAtMs===null&&row.knownObservedAtMs!==null));
+    assert.deepEqual(await stage(reading.g),stopped);assert.deepEqual(await rowsFor(reading.g),reading.graph);
+    assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(reading.g),stopped,{kind:'BEGIN_WALL',leaseId:randomUUID(),authorization:null})),
+      {kind:'HOLD',code:'INVALID_PROJECTION'});
+    assert.deepEqual(await intents(reading.g),terminalRows);
+    assert.equal(fetches,0);
+  }finally{await cleanOwnedFixtures();}
+});
