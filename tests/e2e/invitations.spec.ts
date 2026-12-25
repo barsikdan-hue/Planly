@@ -1,3 +1,4 @@
+import { requireDisposableFixture } from '../helpers/disposable-fixture.mjs';
 import { test as baseTest, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -11,6 +12,7 @@ import { users, userInvitations } from '../../db/schema.ts';
 type InviteRuntime = { backend: string; base: string };
 const test = baseTest.extend<object, { inviteRuntime: InviteRuntime }>({
   inviteRuntime: [async ({ browser }, provide) => {
+    await requireDisposableFixture();
     expect(browser.version().length > 0).toBe(true);
     const database = new URL(process.env.DATABASE_URL ?? '');
     expect(['localhost', '127.0.0.1'].includes(database.hostname) && database.pathname === '/planly_test').toBe(true);
@@ -19,7 +21,7 @@ const test = baseTest.extend<object, { inviteRuntime: InviteRuntime }>({
       socket.listen(0, '127.0.0.1', () => { const address = socket.address(); if (!address || typeof address === 'string') { socket.close(); reject(new Error('Loopback port unavailable')); return; } socket.close(() => resolve(address.port)); });
     });
     const backend = `http://127.0.0.1:${port}`, base = `http://localhost:${port}`;
-    const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], { env: { ...process.env, NODE_ENV: 'production' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], { env: { ...process.env, NODE_ENV: 'production', LENTARO_BILLING_MODE: 'TEST', LENTARO_LEGAL_FIXTURE: 'true' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let startup = '';
     const record = (data: Buffer) => { startup = (startup + data.toString()).slice(-2000); };
     server.stdout.on('data', record); server.stderr.on('data', record);
@@ -61,14 +63,23 @@ test('ADMIN manually shares a single-use invite and USER activates an isolated w
     await page.locator('.profile-button').click();
     await page.getByRole('menuitem', { name: 'Настройки профиля', exact: true }).click();
     if (test.info().project.name === 'mobile') await page.getByRole('button', { name: 'Toggle Sidebar', exact: true }).filter({ visible: true }).click();
+    // The configured owner receives the real read-only dashboard before using
+    // the invitation flow; the new overview must not hide an unavailable API.
+    const dashboard = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/dashboard' && response.request().method() === 'GET');
     await page.getByRole('link', { name: 'Админ-панель', exact: true }).click();
     await expect(page).toHaveURL(`${base}/admin`);
-    await expect(page.getByRole('heading', { name: 'Администрирование', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Панель администратора', level: 1, exact: true })).toBeVisible();
+    expect((await dashboard).status()).toBe(200);
+    await expect(page.getByRole('heading', { name: 'Обзор', level: 2, exact: true })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Снимок на' })).toBeVisible();
+    await expect(page.locator('[data-kpi]')).toHaveCount(4);
+    const inviteLink = page.getByRole('link', { name: 'Пригласить коллегу', exact: true });
+    await expect(inviteLink).toHaveAttribute('href', '/admin/invitations');
     const mounted = page.waitForResponse(response => {
       const referer = response.request().headers().referer;
       return new URL(response.url()).pathname === '/api/admin/invitations' && response.request().method() === 'GET' && Boolean(referer && new URL(referer).pathname === '/admin/invitations');
     });
-    await page.getByRole('link', { name: /Пригласить коллегу/ }).click();
+    await inviteLink.click();
     expect((await mounted).status()).toBe(200);
     await expect(page.getByRole('heading', { name: 'Приглашения', exact: true })).toBeVisible();
     const create = async (email: string) => {
@@ -99,6 +110,11 @@ test('ADMIN manually shares a single-use invite and USER activates an isolated w
     await expect(page.getByText(`Личный кабинет для ${emails[0]}`, { exact: true })).toBeVisible();
     await page.getByLabel('Пароль', { exact: true }).fill(password);
     await page.getByLabel('Подтверждение пароля', { exact: true }).fill(password);
+    const activate = page.getByRole('button', { name: 'Активировать аккаунт', exact: true });
+    await expect(activate).toBeDisabled();
+    await page.getByLabel('Принимаю условия').check();
+    await expect(activate).toBeDisabled();
+    await page.getByLabel('С политикой ознакомился').check();
     await page.getByRole('button', { name: 'Активировать аккаунт', exact: true }).click();
     await expect(page).toHaveURL(`${base}/`);
     const ownWorkspace = () => page.evaluate(async () => {
@@ -158,6 +174,16 @@ test('replacement invitation pasted into the mounted acceptance page replaces in
     expect(new URL(page.url()).hash === '').toBe(true);
     await expect(page.getByText(`Личный кабинет для ${email}`, { exact: true })).toBeVisible();
     await page.getByLabel('Пароль', { exact: true }).fill(password);
+    await page.getByLabel('Принимаю условия').check();
+    await page.getByLabel('С политикой ознакомился').check();
+    const replacement = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/invitations/inspect');
+    await page.evaluate(link => window.location.assign(link), `${base}/invite#token=${token}`);
+    expect((await replacement).status()).toBe(200);
+    await expect(page.getByLabel('Принимаю условия')).not.toBeChecked();
+    await expect(page.getByLabel('С политикой ознакомился')).not.toBeChecked();
+    await page.getByLabel('Пароль', { exact: true }).fill(password);
+    await page.getByLabel('Принимаю условия').check();
+    await page.getByLabel('С политикой ознакомился').check();
     await page.getByLabel('Подтверждение пароля', { exact: true }).fill(`${password}-different`);
     await page.getByRole('button', { name: 'Активировать аккаунт', exact: true }).click();
     await expect(page.locator('.login-error[role="alert"]')).toContainText('Пароли не совпадают');

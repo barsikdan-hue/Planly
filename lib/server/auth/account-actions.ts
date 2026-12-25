@@ -1,8 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { and, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '../../../db/index.ts';
-import { accountActionTokens, accountEmailVerifications, accountMailOutbox, passwordResetTokens, sessions, userInvitations, users } from '../../../db/schema.ts';
+import { accountActionTokens, accountEmailVerifications, accountMailOutbox, sessions, userInvitations, users } from '../../../db/schema.ts';
 import type { AccountPurpose } from '../../contracts/account.ts';
 import { getOwnerAuthEnv, getOwnerEmail } from '../env.ts';
 import type { AuthTransaction } from './admin.ts';
@@ -10,7 +10,9 @@ import { readAccountVerification } from './account-verification.ts';
 import { lockAccountEmail } from './account-email-lock.ts';
 import { sealAccountMail } from './mail-envelope.ts';
 import { hashOwnerPassword, verifyOwnerPassword } from './password.ts';
+import { invalidatePendingAccountMail, revokePasswordResetCapabilities } from './reset-capabilities.ts';
 
+import { enrollmentReceipt } from './legal.ts';
 const emailInput = z.string().trim().email().max(320).transform(value => value.toLowerCase());
 const passwordInput = z.string().min(12).max(128);
 const tokenInput = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -21,12 +23,6 @@ const accepted = { accepted: true } as const;
 
 function isManagedUser(user: typeof users.$inferSelect | undefined): user is typeof users.$inferSelect {
   return Boolean(user?.authInitialized && user.role === 'USER' && user.email.trim().toLowerCase() !== getOwnerEmail());
-}
-
-async function invalidateMail(tx: AuthTransaction, tokenIds: string[], now: Date) {
-  if (!tokenIds.length) return;
-  await tx.update(accountMailOutbox).set({ status: 'INVALIDATED', envelope: null, leaseUntil: null, updatedAt: now })
-    .where(and(inArray(accountMailOutbox.tokenId, tokenIds), eq(accountMailOutbox.status, 'PENDING')));
 }
 
 // The caller holds the user's row lock, or is creating it in this transaction.
@@ -40,7 +36,7 @@ export async function queueAccountAction(tx: AuthTransaction, user: { id: string
   const previous = await tx.update(accountActionTokens).set({ consumedAt: now })
     .where(and(eq(accountActionTokens.userId, user.id), eq(accountActionTokens.purpose, purpose), isNull(accountActionTokens.consumedAt)))
     .returning({ id: accountActionTokens.id });
-  await invalidateMail(tx, previous.map(row => row.id), now);
+  await invalidatePendingAccountMail(tx, previous.map(row => row.id), now);
   const verify = purpose === 'VERIFY_EMAIL';
   const expiresAt = new Date(now.getTime() + (verify ? 1440 : 30) * 60_000);
   const id = randomUUID(), mailId = randomUUID(), token = randomBytes(32).toString('base64url');
@@ -57,7 +53,7 @@ export async function queueAccountAction(tx: AuthTransaction, user: { id: string
   });
 }
 
-export async function registerAccount(emailValue: string, passwordValue: string, config: MailConfig) {
+export async function registerAccount(emailValue: string, passwordValue: string, config: MailConfig, legal: unknown) {
   const email = emailInput.parse(emailValue);
   const passwordHash = await hashOwnerPassword(passwordInput.parse(passwordValue));
   if (email === getOwnerEmail()) return accepted;
@@ -71,7 +67,7 @@ export async function registerAccount(emailValue: string, passwordValue: string,
       .where(and(eq(userInvitations.email, email), eq(userInvitations.status, 'PENDING'))).limit(1);
     if (pending) return accepted;
     const id = randomUUID();
-    await tx.insert(users).values({ id, email, displayName: email.split('@')[0].slice(0, 40), role: 'USER',
+    await tx.insert(users).values({ id, email, legalReceipt: enrollmentReceipt(legal, 'registration'), displayName: email.split('@')[0].slice(0, 40), role: 'USER',
       accessState: 'ACTIVE', authInitialized: true, passwordHash });
     await queueAccountAction(tx, { id, email }, 'VERIFY_EMAIL', config);
     return accepted;
@@ -111,11 +107,11 @@ export async function consumeAccountAction(purpose: AccountPurpose, rawToken: st
     const [token] = await tx.update(accountActionTokens).set({ consumedAt: now }).where(and(eq(accountActionTokens.id, reference.id),
       isNull(accountActionTokens.consumedAt), gt(accountActionTokens.expiresAt, now))).returning({ id: accountActionTokens.id });
     if (!token) return 'INVALID';
-    await invalidateMail(tx, [token.id], now);
+    await invalidatePendingAccountMail(tx, [token.id], now);
     if (passwordHash) {
       await tx.update(users).set({ passwordHash, sessionVersion: sql`${users.sessionVersion} + 1`, updatedAt: now }).where(eq(users.id, user.id));
       await tx.delete(sessions).where(eq(sessions.userId, user.id));
-      await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, user.id));
+      await revokePasswordResetCapabilities(tx, user.id, now);
     } else {
       await tx.insert(accountEmailVerifications).values({ userId: user.id, verifiedAt: now }).onConflictDoNothing();
     }
