@@ -1,0 +1,30 @@
+{
+  "lock_sha256": "3e14f212e29e953b83d92592a9e9849e5580d2e160be2f47c482cf79f8fc35e2",
+  "note": "No package execution; fresh full actual archive scan still required.",
+  "results": [
+    {
+      "files": 4341,
+      "integrity": "sha512-VhMc6IXmexu8iYFfL2aaAww6IvJTdHlqBLruLoEUs33YD4IcP5DdZcLOybMsMmmLsiy1c8PsiLsrM0DdIuuRUA==",
+      "members": 4341,
+      "metadata_sha256": "a7c28d0792c0b67427d1a3a2eebd817f5b701bb98894e2bec03558d97a8bd7f6",
+      "name": "es-toolkit",
+      "tarball_bytes": 545252,
+      "tarball_sha256": "ad0e087e88c2e7526990ec5579dee9b183762fd0db263dbc892f79e41f6809a6",
+      "unresolved": [],
+      "version": "1.53.1"
+    },
+    {
+      "files": 6,
+      "integrity": "sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==",
+      "members": 6,
+      "metadata_sha256": "55d907d65fd80935d9470064a47390a2eba0a44d48ed72b567ed92c9686ac39c",
+      "name": "semver",
+      "tarball_bytes": 20447,
+      "tarball_sha256": "3fafae919f99dd61e0c6f33a703fba8b8d7f242f5b6df6834645e5617e133fc1",
+      "unresolved": [],
+      "version": "6.3.2"
+    }
+  ],
+  "source_head": "e351112a7d4eeddfacf6f771a7b42694336ec7ed",
+  "status": "OFFICIAL_NEW_PACKAGE_TARBALLS_LOCK_INTEGRITY_SCANNED_NOT_ACTUAL_IMAGE"
+}
