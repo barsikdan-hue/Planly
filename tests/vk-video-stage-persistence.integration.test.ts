@@ -5,11 +5,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { getDb, closeDb } from '../db/index.ts';
 import { users, posts, postTargets, publications, socialAccounts, mediaAssets, postMedia,
-  vkVideoPublicationStages, accountDeletionTasks, userInvitations } from '../db/schema.ts';
+  vkVideoPublicationStages, accountDeletionTasks, userInvitations, mediaUploadIntents } from '../db/schema.ts';
 import { prepareAccountDeletion, AccountDeletionConflictError } from '../lib/server/auth/account-deletion.ts';
 import { deletePost } from '../lib/server/posts.ts';
 import { PostEditConflictError } from '../lib/server/post-editability.ts';
 import { apiError } from '../lib/server/http.ts';
+import { deleteMediaAsset, MediaNotFoundError, MediaStageHeldError } from '../lib/server/media.ts';
 import type { AuthTransaction } from '../lib/server/auth/admin.ts';
 import { encodeVkVideoStage, hydrateVkVideoStage, lockVkVideoStageGraph,
   persistVkVideoStageProjection } from '../lib/server/vk-video/stage-repository.ts';
@@ -275,6 +276,52 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
     });
     assert.deepEqual(await bounded(tx=>lockVkVideoStageGraph(tx,ref(other))),{kind:'HOLD',code:'GRAPH_CHANGED'});
     assert.equal(await rawStage(other),undefined);
+
+    // A4a detached-original guard: inject graph staleness only inside this
+    // disposable fixture. No application detach or real provider is implied.
+    const detachedMedia=await seed();
+    assert.equal((await bounded(tx=>insertFixtureStage(tx,ref(detachedMedia)))).kind,'STAGED');
+    const beforeAllocation=await stage(detachedMedia);
+    assert.equal((await bounded(tx=>advanceFixtureStage(tx,ref(detachedMedia),beforeAllocation,beginAllocation()))).kind,'STAGED');
+    const duringAllocation=await stage(detachedMedia);
+    assert.equal((await bounded(tx=>advanceFixtureStage(tx,ref(detachedMedia),duringAllocation,{kind:'STOP',reason:'CANCEL_REQUESTED'}))).kind,'STAGED');
+    const heldMediaStage=await stage(detachedMedia);assert.equal(heldMediaStage.phase,'AMBIGUOUS_DELIVERY');
+    await bounded(tx=>tx.delete(postMedia).where(eq(postMedia.postId,detachedMedia.postId)));
+    const detachedGraph=await rowsFor(detachedMedia),stageBytes=await rawStage(detachedMedia),removedKeys:string[]=[];
+    const fakeStorage={
+      put:async()=>{throw Error('UNEXPECTED_SYNTHETIC_PUT');},
+      signedGetUrl:async()=>{throw Error('UNEXPECTED_SYNTHETIC_GET');},
+      delete:async(key:string)=>{removedKeys.push(key);},
+    };
+    await assert.rejects(deleteMediaAsset(detachedMedia.userId,detachedMedia.mediaId,fakeStorage),MediaStageHeldError);
+    await assert.rejects(deleteMediaAsset(g.userId,detachedMedia.mediaId,fakeStorage),MediaNotFoundError);
+    assert.deepEqual(await rowsFor(detachedMedia),detachedGraph);assert.deepEqual(await rawStage(detachedMedia),stageBytes);
+    assert.equal((await db.select().from(mediaUploadIntents).where(eq(mediaUploadIntents.userId,detachedMedia.userId))).length,0);
+    assert.deepEqual(removedKeys,[]);
+    // Same owner, different unused media: retained stage must not block it.
+    const unusedMediaId=randomUUID(),unusedKey='synthetic-'+unusedMediaId;
+    await bounded(tx=>tx.insert(mediaAssets).values({id:unusedMediaId,userId:detachedMedia.userId,storageKey:unusedKey,
+      originalName:'unused.png',mimeType:'image/png',byteSize:100,checksum:'a'.repeat(64)}));
+    await deleteMediaAsset(detachedMedia.userId,unusedMediaId,fakeStorage);
+    assert.equal((await db.select().from(mediaAssets).where(eq(mediaAssets.id,unusedMediaId))).length,0);
+    assert.deepEqual(removedKeys,[unusedKey]);assert.deepEqual(await rawStage(detachedMedia),stageBytes);
+    // Terminal PRECHECK cancellation proves no intent was sent. Do not retain
+    // its already-detached file additionally: existing deletion is unchanged.
+    // Stage record itself remains, and future legal retention is NOT authorized.
+    const cancelledMedia=await seed();
+    assert.equal((await bounded(tx=>insertFixtureStage(tx,ref(cancelledMedia)))).kind,'STAGED');
+    const preCancel=await stage(cancelledMedia);
+    assert.equal((await bounded(tx=>advanceFixtureStage(tx,ref(cancelledMedia),preCancel,{kind:'STOP',reason:'CANCEL_REQUESTED'}))).kind,'STAGED');
+    const cancelledMediaStage=await stage(cancelledMedia);assert.equal(cancelledMediaStage.phase,'CANCELLED');
+    await bounded(tx=>tx.delete(postMedia).where(eq(postMedia.postId,cancelledMedia.postId)));
+    const [cancelledAsset]=await db.select().from(mediaAssets).where(eq(mediaAssets.id,cancelledMedia.mediaId));
+    assert.ok(cancelledAsset);
+    await deleteMediaAsset(cancelledMedia.userId,cancelledMedia.mediaId,fakeStorage);
+    assert.deepEqual(removedKeys,[unusedKey,cancelledAsset.storageKey]);
+    assert.equal((await rowsFor(cancelledMedia)).media.length,0);
+    assert.deepEqual(await stage(cancelledMedia),cancelledMediaStage);
+    assert.equal((await db.select().from(mediaUploadIntents).where(eq(mediaUploadIntents.userId,cancelledMedia.userId))).length,0);
+    assert.deepEqual(await rowsFor(detachedMedia),detachedGraph);assert.deepEqual(await rawStage(detachedMedia),stageBytes);
 
     // Same exact four legacy delete shapes still work with NO stage on
     // their fresh synthetic graph. No broad delete in fixtures.

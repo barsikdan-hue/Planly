@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import type { getDb } from '../../../db/index.ts';
 import { posts, publications, users, vkVideoPublicationStages } from '../../../db/schema.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
@@ -14,6 +14,20 @@ export async function legacyStagePresent(db: PublicationDb, userId: string, post
     .innerJoin(vkVideoPublicationStages, eq(vkVideoPublicationStages.publicationId, publications.id))
     .where(and(eq(publications.userId, userId), eq(publications.postId, postId),
       targetId === undefined ? undefined : eq(publications.postTargetId, targetId))).limit(1);
+  return Boolean(held);
+}
+
+// Detached original media only. Caller already holds the authoritative owner
+// and exact owned media row locks; stage admission takes that same owner lock
+// before its graph. This is a read, not another graph lock or dispatch permit.
+// Do not use copied stage.userId as ownership. PUBLISHED and a no-effect
+// CANCELLED are excluded only from this additional unresolved-media hold;
+// no permission to delete stage evidence or policy for terminal retention.
+export async function unresolvedStageRetainsMedia(tx: AuthTransaction, userId: string, mediaId: string): Promise<boolean> {
+  const [held] = await tx.select({ id: publications.id }).from(publications)
+    .innerJoin(vkVideoPublicationStages, eq(vkVideoPublicationStages.publicationId, publications.id))
+    .where(and(eq(publications.userId, userId), eq(vkVideoPublicationStages.mediaId, mediaId),
+      ne(vkVideoPublicationStages.phase, 'PUBLISHED'), ne(vkVideoPublicationStages.phase, 'CANCELLED'))).limit(1);
   return Boolean(held);
 }
 

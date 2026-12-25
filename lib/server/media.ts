@@ -9,6 +9,7 @@ import { getObjectStorage, readMediaObjectBytes, type ObjectStorage } from './st
 
 import { requireManualWrite } from './auth/manual-access.ts';
 import { requireBillingWrite } from './billing/access.ts';
+import { unresolvedStageRetainsMedia } from './vk-video/legacy-stage-guard.ts';
 export type MediaWithPreview = MediaAssetDto & { previewUrl: string };
 
 function toDto(row: typeof mediaAssets.$inferSelect): MediaAssetDto {
@@ -180,6 +181,10 @@ export class MediaAttachedError extends Error {
   constructor() { super('Media is attached to content'); }
 }
 
+export class MediaStageHeldError extends Error {
+  constructor() { super('Файл нужен для сверки отправки видео в VK. Удаление пока остановлено.'); }
+}
+
 export async function deleteMediaAsset(
   userId: string,
   mediaId: string,
@@ -206,6 +211,9 @@ export async function deleteMediaAsset(
       const [libraryAttachment] = await tx.select({ mediaId: libraryItemMedia.mediaId }).from(libraryItemMedia)
         .where(eq(libraryItemMedia.mediaId, mediaId)).limit(1);
       if (postAttachment || libraryAttachment) throw new MediaAttachedError();
+      // A stale graph may have detached the original binary while a VK
+      // attempt remains unresolved. Do not enroll its irreversible cleanup.
+      if (await unresolvedStageRetainsMedia(tx, userId, mediaId)) throw new MediaStageHeldError();
       // Enroll this exact owned key atomically with metadata removal. A unique
       // intent collision must roll back, not replace an unknown PUT outcome.
       await tx.insert(mediaUploadIntents).values({
@@ -215,7 +223,7 @@ export async function deleteMediaAsset(
       return owned;
     });
   } catch (error) {
-    if (error instanceof MediaNotFoundError || error instanceof MediaAttachedError) throw error;
+    if (error instanceof MediaNotFoundError || error instanceof MediaAttachedError || error instanceof MediaStageHeldError) throw error;
     // Query/driver errors can contain private object keys in SQL parameters.
     // Replace, rather than wrapping with a cause that could leak to API logs.
     throw new Error('Media deletion transaction failed');

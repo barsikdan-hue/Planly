@@ -21,7 +21,7 @@ const schema = {
   users: table('users', ['id']),
   billingInvoices: table('billingInvoices', ['userId']),
   publications: table('publications', ['id','userId']),
-  vkVideoPublicationStages: table('vkVideoPublicationStages', ['publicationId']),
+  vkVideoPublicationStages: table('vkVideoPublicationStages', ['publicationId','userId','mediaId','phase']),
   billingEntitlements: table('billingEntitlements', ['userId']),
   mediaAssets: table('assets', ['id', 'userId', 'storageKey', 'createdAt']),
   mediaUploadIntents: table('intents', ['id', 'userId', 'storageKey', 'cleanupReady']),
@@ -37,7 +37,7 @@ const asset = { id: assetId, userId: owner, storageKey: key };
 const foreign = { id: 'foreign-asset', userId: outsider, storageKey: otherKey };
 
 function fixture() {
-  let state = { users: [{ id: owner }, { id: outsider }], assets: [asset, foreign], intents: [], postMedia: [], libraryItemMedia: [] };
+  let state = { users: [{ id: owner }, { id: outsider }], assets: [asset, foreign], intents: [], postMedia: [], libraryItemMedia: [], publications:[], vkVideoPublicationStages:[] };
   const objects = new Set([key, otherKey]), calls = [], logs = [], lockOrder = [];
   const locks = new Map(), waiting = new Map();
   let nextFault, pauseCommit, failIntentRemoval = false;
@@ -146,6 +146,12 @@ function fixture() {
     './storage.ts': { getObjectStorage: () => { throw new Error('real storage forbidden'); }, readMediaObjectBytes: () => { throw new Error('GET forbidden'); } },
     './auth/manual-access.ts': { requireManualWrite: () => { throw new Error('deletion must not become paid/manual write'); } },
     './billing/access.ts': { requireBillingWrite: () => { throw new Error('deletion must not become billing write'); } },
+    // Synthetic joined history seam; native A3 tests execute actual SQL.
+    './vk-video/legacy-stage-guard.ts': { unresolvedStageRetainsMedia:async(tx,actor,id)=>{
+      const history=await tx.select().from(schema.publications).where(eq(schema.publications.userId,actor));
+      const stages=await tx.select().from(schema.vkVideoPublicationStages).where(eq(schema.vkVideoPublicationStages.mediaId,id));
+      return stages.some(stage=>history.some(row=>row.id===stage.publicationId)&&stage.phase!=='PUBLISHED'&&stage.phase!=='CANCELLED');
+    } },
   };
   const mediaModule = { exports: {} };
   runInNewContext(source, {
@@ -226,6 +232,10 @@ function fixture() {
     cleanup: (supplied = storage) => processPendingMediaCleanup(supplied),
     seedIntent(intent) { state.intents.push(intent); objects.add(intent.storageKey); },
     seedAttachment(name) { state[name].push({ mediaId: assetId }); },
+    seedStage(phase, publicationOwner=owner, copiedOwner=outsider, mediaId=assetId){
+      const publicationId=randomUUID();state.publications.push({id:publicationId,userId:publicationOwner});
+      state.vkVideoPublicationStages.push({publicationId,userId:copiedOwner,mediaId,phase});
+    },
     fault(value) { nextFault = value; },
     failIntentRemoval() { failIntentRemoval = true; },
     pauseNextCommit() { pauseCommit = { entered: deferred(), release: deferred() }; return pauseCommit; },
@@ -411,6 +421,29 @@ test('managed account deletion waits on owner lifecycle lock and sees the commit
   assertOther(f);
 });
 
+test('detached unresolved VK video original returns 409 and retains exact media without any cleanup',async()=>{
+  for(const phase of ['PRECHECK','ALLOCATING','ALLOCATED','UPLOAD_IN_FLIGHT','PROCESSING','PROCESSING_READ_IN_FLIGHT','UPLOAD_UNCERTAIN','UPLOAD_UNCERTAIN_READ_IN_FLIGHT','VIDEO_READY','WALL_IN_FLIGHT','WALL_READBACK','WALL_READBACK_IN_FLIGHT','REVIEW_REQUIRED','AMBIGUOUS_DELIVERY']){
+    const f=fixture();f.seedStage(phase);
+    const before=structuredClone(f.state);
+    const response=await f.routeDelete();assert.equal(response.status,409);
+    const body=await response.json();assert.equal(body.code,'MEDIA_STAGE_REVIEW_REQUIRED');assert.match(body.error,/VK/);
+    assert.ok(!JSON.stringify(body).includes(key)&&!JSON.stringify(body).includes(assetId));
+    assert.deepEqual(f.state,before);assert.ok(f.objects.has(key));assert.deepEqual(f.calls,[]);assert.deepEqual(f.logs,[]);
+    assert.deepEqual(f.lockOrder,['users:'+owner,'assets:'+assetId]);assertOther(f);
+  }
+});
+test('terminal, other-owner and other-media stage history do not broaden detached media retention',async()=>{
+  for(const args of [['CANCELLED'],['PUBLISHED'],['PRECHECK',outsider,owner],['PRECHECK',owner,owner,'unrelated-media']]){
+    const f=fixture();f.seedStage(...args);
+    const before=structuredClone(f.state.vkVideoPublicationStages);
+    assert.equal((await f.routeDelete()).status,204);
+    assert.deepEqual(f.state.vkVideoPublicationStages,before);
+    assert.deepEqual(f.calls,[key]);assert.deepEqual(f.state.intents,[]);assertOther(f);
+  }
+  const f=fixture();f.seedStage('PRECHECK');
+  assert.equal((await f.routeDelete(outsider,assetId)).status,404);
+  assert.deepEqual(f.calls,[]);assert.deepEqual(f.state.intents,[]);assert.ok(f.objects.has(key));
+});
 test('actual DELETE route sanitizes a Drizzle unique-intent error before HTTP logging', async () => {
   const f = fixture();
   const unknown = { id: 'unknown-row', userId: owner, storageKey: key, cleanupReady: false };
