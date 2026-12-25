@@ -1,0 +1,17 @@
+{
+  "status": "LOCAL_DRAFT_NATIVE_RUNNER_BINDING_NOT_IMPLEMENTED",
+  "head": "dd497f61858324c0f3f77d4c9c1554e6275c9951",
+  "tree": "9d85cab59f3e5467703b42aba088b7168532bff0",
+  "verified_recipe": "8f56dfffbc5a78a208b7db8d39f5415703c361b4",
+  "source_artifact_id": 17849900516,
+  "source_artifact_sha256": "58149e8a0e177265e77769fa78ec1687f64c380864fe333c8f5cbe5d8ba94a9f",
+  "official_fixture_metadata_sha256": "1dcc04cf5a7273d6693d13998338706225e3321d5b26dd1019a64d2a85851f9a",
+  "prefix_source_proof_sha256": "5bd373b1293f182a6d27a7b7d57bfe5896c5d6336165a8fb75138d1d991a0627",
+  "release_matrix_sha256": "de6c4e8eca7441340b0106cef892144902c63f10cfb9c8bac053cf5f7a65ee79",
+  "launch_allowed": false,
+  "artifact_upload_allowed": false,
+  "owner_approval": false,
+  "native_verified": false,
+  "release_clearance": false,
+  "no_production": true
+}

@@ -1,0 +1,13 @@
+name: E222 PR141 fixture kernel (DISABLED local draft)
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  disabled:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: No execution or upload admitted
+        run: exit 2
