@@ -32,3 +32,12 @@ test('unscheduled ready content stays private and published archived history rem
   assert.equal(view.managedPostView(published)?.targets[0].publication?.status, 'PUBLISHED');
   assert.equal(JSON.stringify(view.managedPostView(published)).includes('private-'), false);
 });
+
+test('fully published private-channel content is metadata-only; publication is not proof of public visibility', () => {
+  assert.ok(view?.managedPostView);
+  const published = { ...post, title: 'private-title-marker', baseText: 'private-body-marker', status: 'ARCHIVED', editBlockedReason: 'Published', targets: [{ ...post.targets[0], publication: { status: 'PUBLISHED', remoteId: 'private-remote-id', remoteUrl: 'https://example.test/private-remote-link', error: 'private-diagnostic' } }] } as PostDto;
+  assert.deepEqual(view.managedPostView(published), { id: post.id, status: 'ARCHIVED', editBlockedReason: 'Published', targets: [{ provider: 'max', scheduledAt: post.targets[0].scheduledAt, publication: { status: 'PUBLISHED' } }] });
+  const mixed = { ...post, targets: [...post.targets, { ...published.targets[0], provider: 'vk' }] } as PostDto;
+  const rendered = JSON.stringify(view.managedPostView(mixed));
+  assert.doesNotMatch(rendered, /private-|remoteUrl|baseText|title|textOverride|mediaIds|socialAccountId/);
+});

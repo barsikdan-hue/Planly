@@ -1,7 +1,6 @@
-import Link from 'next/link';
 import { eq } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
-import { UsersRound, UserPlus } from 'lucide-react';
+import { AdminDashboard } from '../../components/planner/admin-dashboard';
 import { getDb } from '../../db/index';
 import { users } from '../../db/schema';
 import { requireOwner } from '../../lib/server/auth/next-owner';
@@ -17,26 +16,5 @@ export default async function AdminPage() {
 
   if (user?.role !== 'ADMIN' || user.accessState !== 'ACTIVE') redirect('/');
 
-  return <main className="admin-shell">
-    <section className="admin-card">
-      <div className="admin-heading">
-        <span>КОМАНДА LENTARO</span>
-        <h1>Администрирование</h1>
-        <p>Приглашай коллег и управляй их доступом к сервису.</p>
-      </div>
-      <div className="admin-actions">
-        <Link href="/admin/invitations">
-          <UserPlus aria-hidden="true" />
-          <span><strong>Пригласить коллегу</strong><small>Создай одноразовую ссылку на 24 часа и передай её адресату лично.</small></span>
-          <b aria-hidden="true">→</b>
-        </Link>
-        <Link href="/admin/users">
-          <UsersRound aria-hidden="true" />
-          <span><strong>Управление коллегами</strong><small>Открой аккаунт агента, чтобы проверить доступ, пароль и публикации.</small></span>
-          <b aria-hidden="true">→</b>
-        </Link>
-      </div>
-      <p className="admin-privacy"><Link href="/admin/help">Помощь при проблемах со входом, соцсетями и публикациями</Link></p>
-    </section>
-  </main>;
+  return <AdminDashboard />;
 }
