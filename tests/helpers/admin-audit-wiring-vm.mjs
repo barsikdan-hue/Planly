@@ -79,7 +79,8 @@ async function fixture(){
   const features={readM2Features:()=>({kind:'LEGACY'}),readAccountMailConfig:never};
   const owners={'./owner.ts':{UnauthorizedError}};
   const users=await load('lib/server/auth/user-management.ts',{...common,...owners,'./account-config.ts':features,'./managed-user-scope.ts':scope,'../../manual-access.ts':manual,'./access.ts':access,'./admin.ts':admin,'./admin-audit.ts':audit,'./password-reset.ts':reset,'./account-deletion.ts':deletion});
-  const invites=await load('lib/server/auth/invitations.ts',{...common,'./admin.ts':admin,'./admin-audit.ts':audit,'./access.ts':access,'./session.ts':{createSessionInTransaction:never},'./account-email-lock.ts':{lockAccountEmail:async(actual)=>assert.equal(actual,tx)},'./account-actions.ts':{queueAccountAction:never},'./account-config.ts':features,'./legal.ts':{evidence:z.any(),enrollmentReceipt:never,legalDocuments:()=>legal?{}:null}});
+  const accountContract=await load('lib/contracts/account.ts',{'zod':common.zod});
+  const invites=await load('lib/server/auth/invitations.ts',{...common,'../../contracts/account.ts':accountContract,'./admin.ts':admin,'./admin-audit.ts':audit,'./access.ts':access,'./session.ts':{createSessionInTransaction:never},'./account-email-lock.ts':{lockAccountEmail:async(actual)=>assert.equal(actual,tx)},'./account-actions.ts':{queueAccountAction:never},'./account-config.ts':features,'./legal.ts':{evidence:z.any(),enrollmentReceipt:never,legalDocuments:()=>legal?{}:null}});
   const invHttp=await load('lib/server/auth/invitation-http.ts',{'zod':common.zod,'./access.ts':access,...owners,'./invitations.ts':invites});
   const userRoute=await load('app/api/admin/users/[id]/route.ts',{'../../../../../lib/server/auth/user-management.ts':users});
   const invRoute=await load('app/api/admin/invitations/route.ts',{'../../../../lib/server/auth/invitations.ts':invites,'../../../../lib/server/auth/invitation-http.ts':invHttp});

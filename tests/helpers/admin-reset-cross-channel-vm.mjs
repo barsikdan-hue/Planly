@@ -61,14 +61,15 @@ async function fixture(){
   try {await source(helperPath);resetHelper=await load(helperPath,common);} catch(error){if(error.code!=='ENOENT')throw error;}
   const helper=resetHelper?{'./reset-capabilities.ts':resetHelper}:{};
   const legacy=await load('lib/server/auth/password-reset.ts',{...common,...helper});
-  const mail=await load('lib/server/auth/account-actions.ts',{...common,...helper,'node:crypto':{createHash,randomBytes,randomUUID},'./account-verification.ts':{readAccountVerification:never},'./account-email-lock.ts':{lockAccountEmail:never},'./mail-envelope.ts':{sealAccountMail:payload=>({syntheticOnly:payload.text})},'./legal.ts':{enrollmentReceipt:never}});
+  const accountContract=await load('lib/contracts/account.ts',{'zod':common.zod});
+  const mail=await load('lib/server/auth/account-actions.ts',{...common,...helper,'../../contracts/account.ts':accountContract,'node:crypto':{createHash,randomBytes,randomUUID},'./account-verification.ts':{readAccountVerification:never},'./account-email-lock.ts':{lockAccountEmail:never},'./mail-envelope.ts':{sealAccountMail:payload=>({syntheticOnly:payload.text})},'./legal.ts':{enrollmentReceipt:never}});
   const body=await load('lib/server/analytics/body.ts',{});
   const access=await load('lib/server/auth/access.ts',{...common,'../../manual-access.ts':{hasManualAccess:never}});
   const config={readAccountMailConfig:never,readAccountOrigin:()=>origin,readM2Features:()=>({kind:'ENFORCED'})};
   const allowed=async()=>({allowed:true,retryAfterSeconds:0});
   const invitations={consumePublicAuthBudget:allowed,consumeInvitationRateLimit:allowed,consumeInvitationTokenRateLimit:allowed,InvitationError:class extends Error{}};
   const legacyHttp=await load('lib/server/auth/password-reset-http.ts',{'zod':common.zod,'./password-reset.ts':legacy,'./invitations.ts':invitations,'./access.ts':access,'../analytics/body.ts':body,'./account-config.ts':config,'./account-actions.ts':mail});
-  const accountHttp=await load('lib/server/auth/account-http.ts',{'./legal.ts':{evidence:z.any(),legalDocuments:never},'node:crypto':{createHash},'zod':common.zod,'../analytics/body.ts':body,'./account-actions.ts':mail,'./account-config.ts':config,'./access.ts':access,'./invitations.ts':invitations});
+  const accountHttp=await load('lib/server/auth/account-http.ts',{'../../contracts/account.ts':accountContract,'./legal.ts':{evidence:z.any(),legalDocuments:never},'node:crypto':{createHash},'zod':common.zod,'../analytics/body.ts':body,'./account-actions.ts':mail,'./account-config.ts':config,'./access.ts':access,'./invitations.ts':invitations});
   const legacyRoute=await load('app/api/auth/password-reset/route.ts',{'../../../../lib/server/auth/password-reset-http.ts':legacyHttp});
   const emailRoute=await load('app/api/auth/reset-password/route.ts',{'../../../../lib/server/auth/account-http.ts':accountHttp});
   const issueLegacy=(userId=actor)=>db.transaction(tx=>legacy.namespace.issuePasswordReset(tx,userId)).then(r=>r.resetToken);
