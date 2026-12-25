@@ -18,7 +18,7 @@ jobs:
       - name: Checkout only reviewed workflow branch
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 8
+          fetch-depth: 80
           persist-credentials: false
       - name: Verify native admission and pure fixture gates before any build
         shell: bash
@@ -65,13 +65,27 @@ jobs:
           set-host: true
           runtime-basedir: ${{ runner.temp }}/lentaro-e217-v-daemon
           daemon-config: '{"features":{"containerd-snapshotter":true}}'
-      - name: Exact app and synthetic guarded fixture (no active uploader)
+      - name: Exact app and synthetic guarded fixture
+        id: combined
         shell: bash
-        timeout-minutes: 27
+        timeout-minutes: 24
         env:
           LENTARO_DOCKER_SOCK: ${{ steps.daemon.outputs.sock }}
         run: |
           set -euo pipefail
           python3 -B .github/e222-pr141-fixture/run_combined.py --run-authorized
-      # No upload step in this local draft. Native admission explicitly refuses
-      # to consume a new run without separately approved public artifact delivery.
+      # This entire job remains disabled pending separately reviewed approval.
+      # Success-only, no fixture files, no old image, no credentials.
+      - name: Upload only exact rescanned OCI and bounded synthetic receipt
+        if: ${{ success() && steps.combined.outcome == 'success' }}
+        timeout-minutes: 3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lentaro-pr141-dd497f6-synthetic-fixture-review-only
+          path: |
+            ${{ runner.temp }}/lentaro-e222-output/pr141.oci.tar
+            ${{ runner.temp }}/lentaro-e222-output/receipt.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false

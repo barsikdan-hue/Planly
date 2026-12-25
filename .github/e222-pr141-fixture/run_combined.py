@@ -7,9 +7,9 @@ temporary fixture images never enter the candidate application archive.
 """
 import base64,hashlib,io,json,os,re,secrets,signal,stat,subprocess,sys,tarfile,threading,time
 from pathlib import Path
-from fixture_engine import Plan,ImagePin,Hold,need,HEAD,PROOF_SHA,META_SHA
+from fixture_engine import Plan,ImagePin,Hold,need,HEAD,OLD_HEAD,PROOF_SHA,META_SHA,verify_prefix
 from fixture_adapter import strict_json
-from fixture_operator import run_native_fixture
+from fixture_operator import run_native_fixture,_git
 from fixture_storage import storage_recipe,inspect_fixture_oci,storage_image_pin
 D=Path(__file__).resolve().parent
 E219=D.parent/'e217-pr141-verify-only'
@@ -20,7 +20,7 @@ REPO='barsikdan-hue/Planly'
 WORKFLOW=D.parent/'workflows'/'e222-pr141-fixture-disabled.yml'
 GIB=1<<30;MIB=1<<20
 RESIDUALS=['PAM_AUTHORITY_UNDETERMINED_CVE_2025_8941','GLIBC_POSIX_C_REGEX_UNASSIGNED_CVE_2026_100290','GLIBC_POSIX_C_REGEX_UNASSIGNED_CVE_2026_145112','ACTUAL_ACCEPT_ENV_DNS_PRIVILEGE_HOST_ISOLATION_UNVERIFIED','VENDOR_MITIGATED_NOT_REMOVED']
-ADMISSION_KEYS={'status','head','tree','verified_recipe','source_artifact_id','source_artifact_sha256','official_fixture_metadata_sha256','prefix_source_proof_sha256','release_matrix_sha256','launch_allowed','artifact_upload_allowed','owner_approval','named_residuals_accepted','public_artifact_approved','one_free_launch_approved','upload_step_present','native_verified','release_clearance','no_production','branch','repository','payload_manifest_sha256','workflow_sha256','scope','named_residuals','artifact_visibility','owner_approval_receipt_sha256','owner_approval_epoch','owner_approval_expiry_epoch','fresh_quota_receipt_sha256','quota_observed_epoch'}
+ADMISSION_KEYS={'status','head','tree','verified_recipe','source_artifact_id','source_artifact_sha256','official_fixture_metadata_sha256','prefix_source_proof_sha256','release_matrix_sha256','launch_allowed','artifact_upload_allowed','owner_approval','named_residuals_accepted','public_artifact_approved','one_free_launch_approved','test_only_window_approved','test_only_window_expiry_epoch','upload_step_present','native_verified','release_clearance','no_production','branch','repository','payload_manifest_sha256','workflow_sha256','scope','named_residuals','artifact_visibility','owner_approval_receipt_sha256','owner_approval_epoch','owner_approval_expiry_epoch','fresh_quota_receipt_sha256','quota_observed_epoch'}
 def h(b):return hashlib.sha256(b).hexdigest()
 def rec(p):return {'size':p.stat().st_size,'sha256':h(p.read_bytes())}
 def git(repo,*args):
@@ -31,18 +31,48 @@ def git(repo,*args):
     finally:
         if p.poll() is None:p.kill();p.wait()
         p.stdout.close()
+UPLOAD_BLOCK=b"""      - name: Upload only exact rescanned OCI and bounded synthetic receipt
+        if: ${{ success() && steps.combined.outcome == 'success' }}
+        timeout-minutes: 3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lentaro-pr141-dd497f6-synthetic-fixture-review-only
+          path: |
+            ${{ runner.temp }}/lentaro-e222-output/pr141.oci.tar
+            ${{ runner.temp }}/lentaro-e222-output/receipt.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
+"""
+def verify_source_prefix(repo):
+    # Fail before any builder if the historical commit is unavailable in the
+    # bounded checkout. Verify actual Git blobs, not just the saved assertion.
+    need(git(repo,'cat-file','-e',OLD_HEAD+'^{commit}')=='' and git(repo,'merge-base','--is-ancestor',OLD_HEAD,HEAD)=='','OLD_PREFIX_COMMIT')
+    raw=(D/'fixture-source-journal-proof.json').read_bytes()
+    need(h(raw)==PROOF_SHA,'PREFIX_PROOF_PIN')
+    proof=strict_json(raw,65536,False)
+    path='drizzle/meta/_journal.json'
+    files={path:_git(repo,HEAD,path,65536)}
+    for r in proof['migration_rows']:files[r['sql_path']]=_git(repo,HEAD,r['sql_path'],1048576)
+    prefix=verify_prefix(proof,files)
+    need(strict_json(prefix['meta/_journal.json'],65536,False)==strict_json(_git(repo,OLD_HEAD,path,65536),65536,False),'OLD_PREFIX_JOURNAL')
+    for r in proof['migration_rows'][:26]:
+        need(prefix[r['sql_path'].removeprefix('drizzle/')]==_git(repo,OLD_HEAD,r['sql_path'],1048576),'OLD_PREFIX_SQL')
+    return True
+
 def verify_local(repo):
     a=strict_json((D/'admission.json').read_bytes(),16384,False)
     need(type(a) is dict and set(a)==ADMISSION_KEYS and a['scope']=='SYNTHETIC_TEST_ARTIFACT_ONLY_NO_VPS' and a['named_residuals']==RESIDUALS and a['artifact_visibility']=='PUBLIC_REPOSITORY_ACTIONS_ARTIFACT_1_DAY','ADMISSION_SCHEMA')
     need(a['head']==HEAD and a['tree']==TREE and a['verified_recipe']==RECIPE and a['source_artifact_id']==17849900516 and a['source_artifact_sha256']=='58149e8a0e177265e77769fa78ec1687f64c380864fe333c8f5cbe5d8ba94a9f' and a['official_fixture_metadata_sha256']==META_SHA and a['prefix_source_proof_sha256']==PROOF_SHA and a['release_matrix_sha256']=='de6c4e8eca7441340b0106cef892144902c63f10cfb9c8bac053cf5f7a65ee79','ADMISSION_PINS')
-    need(a['branch']==BRANCH and a['repository']==REPO and a['no_production'] is True and a['release_clearance'] is False,'ADMISSION_SCOPE')
+    need(a['branch']==BRANCH and a['repository']==REPO and a['no_production'] is True and a['release_clearance'] is False and a['native_verified'] is False,'ADMISSION_SCOPE')
     m=D/'payload-manifest.json'
     need(a['payload_manifest_sha256']==h(m.read_bytes()),'FIXTURE_MANIFEST_PIN')
     wanted=strict_json(m.read_bytes(),65536,False)
     got={str(p.relative_to(D)).replace(os.sep,'/'):rec(p) for p in D.rglob('*') if p.is_file() and p not in (m,D/'admission.json')}
     need(got==wanted,'FIXTURE_PAYLOAD')
     wf=WORKFLOW.read_bytes().replace(b'\r\n',b'\n')
-    need(a['workflow_sha256']==h(wf),'WORKFLOW_PIN')
+    need(a['workflow_sha256']==h(wf) and wf.count(b'fetch-depth: 80')==1 and a['upload_step_present'] is True and wf.endswith(UPLOAD_BLOCK),'WORKFLOW_PIN')
     need(git(repo,'rev-parse',HEAD+'^{tree}').strip()==TREE,'SOURCE_TREE')
     # Exact old immutable helper manifest and normalized workflow bytes,
     # independent of whether the old remote workflow branch still exists.
@@ -55,20 +85,23 @@ def verify_local(repo):
     # All product and ordinary CI paths are byte/mode unchanged.
     changed=git(repo,'diff','--name-status',HEAD,'HEAD').splitlines()
     need(changed and all(x.startswith('A\t.github/e217-pr141-verify-only/') or x.startswith('A\t.github/e222-pr141-fixture/') or x in ('A\t.github/workflows/e217-pr141-verification-only.yml','A\t.github/workflows/e222-pr141-fixture-disabled.yml') for x in changed),'WORKFLOW_ONLY_ADDITIONS')
+    need(verify_source_prefix(repo) is True,'PREFIX_SOURCE_GATE')
     return a,wf
 def owner_gate(a,wf,now=None):
     # This local draft refuses every native path. Only a separate reviewed
-    # exact workflow with explicit owner approval and actual future upload
-    # step can consume the one free build; no verification-only rerun.
+    # exact workflow with explicit owner approval and the pinned success-only
+    # upload step can consume the one free build; no verification-only rerun.
     need(a['status']=='NATIVE_ONE_FREE_ARTIFACT_RUN_EXPLICITLY_APPROVED' and all(a.get(k) is True for k in
-        ('launch_allowed','artifact_upload_allowed','owner_approval','named_residuals_accepted','public_artifact_approved','one_free_launch_approved','upload_step_present')),'OWNER_GATE_DISABLED')
+        ('launch_allowed','artifact_upload_allowed','owner_approval','named_residuals_accepted','public_artifact_approved','one_free_launch_approved','test_only_window_approved','upload_step_present')),'OWNER_GATE_DISABLED')
     now=int(time.time()) if now is None else now
     need(a.get('named_residuals')==RESIDUALS and a.get('scope')=='SYNTHETIC_TEST_ARTIFACT_ONLY_NO_VPS' and a.get('artifact_visibility')=='PUBLIC_REPOSITORY_ACTIONS_ARTIFACT_1_DAY' and a.get('release_clearance') is False and a.get('no_production') is True,'NAMED_RISK_SCOPE')
     need(all(type(a.get(k)) is str and re.fullmatch('[a-f0-9]{64}',a[k]) for k in ('owner_approval_receipt_sha256','fresh_quota_receipt_sha256')),'OWNER_QUOTA_RECEIPTS')
     created=a.get('owner_approval_epoch');expires=a.get('owner_approval_expiry_epoch')
     need(type(created) is int and type(expires) is int and created<=now and expires-now>=1800 and 0<expires-created<=3600,'OWNER_APPROVAL_TTL')
+    window=a.get('test_only_window_expiry_epoch')
+    need(type(window) is int and now+1800<=window<=expires,'TEST_ONLY_WINDOW')
     quota=a.get('quota_observed_epoch');need(type(quota) is int and 0<=now-quota<=300,'QUOTA_FRESHNESS')
-    need(b'if: ${{ false }}' not in wf and len(re.findall(rb'uses: actions/upload-artifact@[0-9a-f]{40}',wf))==1 and wf.count(b'retention-days: 1')==1 and wf.count(b'if-no-files-found: error')==1 and wf.count(b'compression-level: 0')==1 and wf.count(b'${{ runner.temp }}/lentaro-e222-output/pr141.oci.tar')==1 and wf.count(b'${{ runner.temp }}/lentaro-e222-output/receipt.json')==1 and b'if: always()' not in wf,'UPLOAD_HANDOFF_NOT_ADMITTED')
+    need(b'if: ${{ false }}' not in wf and wf.endswith(UPLOAD_BLOCK) and wf.count(b'uses: actions/upload-artifact@')==1 and wf.count(b'id: combined')==1 and wf.count(b'${{ runner.temp }}/lentaro-e222-output/pr141.oci.tar')==1 and wf.count(b'${{ runner.temp }}/lentaro-e222-output/receipt.json')==1 and b'if: always()' not in wf,'UPLOAD_HANDOFF_NOT_ADMITTED')
 def native_context(repo,a,wf):
     owner_gate(a,wf)
     need(sys.platform=='linux' and os.geteuid()!=0 and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('GITHUB_REPOSITORY')==REPO and os.environ.get('GITHUB_EVENT_NAME')=='push' and os.environ.get('GITHUB_REF')==BRANCH and os.environ.get('GITHUB_RUN_ATTEMPT')=='1','ONE_NATIVE_RUNNER')
@@ -110,6 +143,12 @@ def _storage_bind(eng,s,pin):
 def _official_bind(eng,pin):
     desc,got,system,arch=eng.vals(['image','inspect'],['.Descriptor','.Id','.Os','.Architecture'],pin.ref)
     need(desc['digest']==pin.root and got in (pin.root,pin.config,pin.manifest) and (system,arch)==('linux','amd64'),'OFFICIAL_DEP_BIND')
+def final_rescan(e,arc,pr,dre,apprec,cfg):
+    need(arc.is_file() and not arc.is_symlink() and arc.stat().st_size==apprec['archive_bytes'] and arc.stat().st_size<=398000000 and e.ac.sha(arc)==apprec['archive_sha256'],'APP_FINAL_PIN')
+    finalrec,finalcfg=e.ac.scan(arc,e.TAG,pr=pr,dependency_graph=dre)
+    need(finalrec==apprec and finalcfg==cfg,'APP_FINAL_RESCAN_PARITY')
+    return True
+
 def do_run(repo,a,wf):
     authority=native_context(repo,a,wf)
     import resource
@@ -121,9 +160,9 @@ def do_run(repo,a,wf):
     old_branch=e.BRANCH;e.BRANCH=BRANCH
     temp=Path(os.environ['RUNNER_TEMP']).resolve()
     w=temp/'lentaro-e217-v-input';need(w.is_dir() and w.resolve()==w and stat.S_IMODE(w.stat().st_mode)==0o700,'INPUT_DIRECTORY')
-    # Total operator cap 25min, reserve last 2min for owned cleanup and
-    # final whitelisted artifact handoff. No new work after work_end.
-    job_elapsed=time.time()-int(os.environ['E222_JOB_START_EPOCH']);remaining=min(25*60,28*60-job_elapsed)
+    # Work+cleanup cap 22min, reserve the last 2min for cleanup and exact
+    # rescanning, plus a separate 3min upload step within the 30min job.
+    job_elapsed=time.time()-int(os.environ['E222_JOB_START_EPOCH']);remaining=min(22*60,25*60-job_elapsed)
     need(remaining>=18*60,'JOB_REMAINING_BUDGET')
     end=time.monotonic()+remaining;work_end=end-120
     eng=None;builder=None;watch=None;stop=threading.Event()
@@ -205,8 +244,10 @@ def do_run(repo,a,wf):
             eng.call(['image','rm','--no-prune',pin.ref],seconds=15)
             need(eng.absent('image',pin.ref),'FIXTURE_IMAGE_CLEANUP')
         loaded.clear()
+        status='EXACT_ARCHIVE_FINAL_RESCAN'
+        need(final_rescan(e,arc,pr,dre,apprec,cfg) is True,'APP_FINAL_RESCAN')
+        need(int(time.time())+180<=min(a['owner_approval_expiry_epoch'],a['test_only_window_expiry_epoch']),'TEST_ONLY_UPLOAD_WINDOW')
         status='EXACT_ARCHIVE_HANDOFF_INPUT'
-        need(e.ac.sha(arc)==apprec['archive_sha256'] and arc.stat().st_size==apprec['archive_bytes'] and arc.stat().st_size<=398000000,'APP_FINAL_PIN')
         # This path is only reached when owner_gate confirmed a separately
         # reviewed enabled public artifact step. No network upload here.
         out=temp/'lentaro-e222-output';out.mkdir(mode=0o700)
@@ -214,10 +255,12 @@ def do_run(repo,a,wf):
         os.link(arc,final);need(e.ac.sha(final)==apprec['archive_sha256'],'OUTPUT_ARCHIVE_PIN');arc.unlink()
         receipt={'status':'PR141_SYNTHETIC_FIXTURE_ARTIFACT_CANDIDATE_RELEASE_HOLD','head':HEAD,'tree':TREE,'source_artifact_id':17849900516,'source_artifact_sha256':a['source_artifact_sha256'],
                  'archive_sha256':apprec['archive_sha256'],'archive_bytes':apprec['archive_bytes'],'expanded_bytes':apprec['expanded_bytes'],'root_descriptor':apprec['root_descriptor'],'selected':apprec['selected'],'config':apprec['config'],'diff_ids':apprec['diff_ids'],'layer_descriptors':apprec['layer_descriptors'],
-                 'native_smoke':smoke,'fixture':fixture,'matrix_sha256':a['release_matrix_sha256'],'release_clearance':False,'no_deploy':True,'actual_accept_preflight':'NOT_RUN','no_provider':True}
+                 'native_smoke':smoke,'fixture':fixture,'final_full_rescan_verified':True,'owned_images_absent':True,'matrix_sha256':a['release_matrix_sha256'],'release_clearance':False,'no_deploy':True,'actual_accept_preflight':'NOT_RUN','no_provider':True}
         b=json.dumps(receipt,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()+b'\n'
         need(len(b)<=8192 and final.stat().st_size+len(b)<398100000,'OUTPUT_RECEIPT_CAP')
         with (out/'receipt.json').open('xb') as f:f.write(b)
+        need({p.name for p in out.iterdir()}=={'pr141.oci.tar','receipt.json'} and all(p.is_file() and not p.is_symlink() for p in out.iterdir()),'OUTPUT_EXACT_SET')
+        os.chmod(final,0o400);os.chmod(out/'receipt.json',0o400)
         report({'status':receipt['status'],'archive_bytes':receipt['archive_bytes'],'archive_sha256':receipt['archive_sha256'],'fixture_verified':True,'release_clearance':False,'no_deploy':True})
         return 0
     except BaseException:
