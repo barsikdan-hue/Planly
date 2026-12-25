@@ -110,7 +110,9 @@ function fixture() {
     if(!row)throw new ForbiddenError('fixture no account');
     return {socialBindingRevision:row.bindingRevision,socialBindingDestinationId:row.providerAccountId};
   }};
-  const reconciler=loader('lib/server/publications.ts',{'./publication-interlock.ts':interlock,'drizzle-orm':orm,'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,'./social-connections/publication-authorization.ts':binding,'./planner-slots.ts':{lockOwnerSchedule:never}});
+  // This existing admin fixture has no VK-video stage rows. Keep the loader
+  // strict and share the real editability class with the route's error mapper.
+  const reconciler=loader('lib/server/publications.ts',{'./publication-interlock.ts':interlock,'drizzle-orm':orm,'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,'./social-connections/publication-authorization.ts':binding,'./planner-slots.ts':{lockOwnerSchedule:never},'./vk-video/legacy-stage-guard.ts':{legacyStagePresent:async()=>false},'./post-editability.ts':editability});
   const revisionPath='lib/server/admin-reschedule.ts';
   const revision=existsSync(new URL('../'+revisionPath,import.meta.url))?loader(revisionPath,{'./post-editability.ts':editability}):{};
   const adminAuth={withAdmin:async(_req,work)=>{if(authDenied)throw new ForbiddenError('fixture admin denied');return work(db,admin);}};
