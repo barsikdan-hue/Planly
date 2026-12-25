@@ -228,3 +228,51 @@ test('malformed capability and inherited/accessor response values cannot manufac
   assert.deepEqual(inspectVkVideoAllocation(Object.create(allocation), -42), { kind: 'HOLD', code: 'VK_VIDEO_ALLOCATION_IDENTITY_UNVERIFIED' });
   assert.equal(reads, 0);
 });
+
+test('scope proof is derived only from own indexed data, not overridden includes or iterator', () => {
+  let calls = 0;
+  const forged = ['wall'];
+  Object.defineProperty(forged, 'includes', { value() { calls++; return true; } });
+  assert.deepEqual(assessVkVideoCapability({ ...validCapability, scopes: forged }),
+    { kind: 'HOLD', code: 'VK_VIDEO_BASE_SCOPE_MISSING' });
+  assert.equal(calls, 0);
+});
+
+test('custom iterator/includes accessors are not invoked for otherwise well-formed indexed scopes', () => {
+  let calls = 0;
+  const valid = ['wall', 'photos', 'video'];
+  for (const key of ['includes', Symbol.iterator]) {
+    Object.defineProperty(valid, key, { get() { calls++; throw Error(syntheticOpaque); } });
+  }
+  assert.deepEqual(assessVkVideoCapability({ ...validCapability, scopes: valid }),
+    { kind: 'HOLD', code: 'VK_VIDEO_PROVIDER_CONTRACT_UNVERIFIED' });
+  assert.equal(calls, 0);
+});
+
+test('indexed scope accessor, sparse and inherited scope entries are unverified without getter invocation', () => {
+  let calls = 0;
+  const accessor = ['wall', 'photos', 'video'];
+  Object.defineProperty(accessor, '2', { get() { calls++; throw Error(syntheticOpaque); } });
+  const sparse = ['wall', 'photos', ,];
+  const inherited = ['wall', 'photos', ,];
+  const inheritedPrototype = Object.create(Array.prototype);
+  Object.defineProperty(inheritedPrototype, '2', { get() { calls++; return 'video'; } });
+  Object.setPrototypeOf(inherited, inheritedPrototype);
+  for (const scopes of [accessor, sparse, inherited]) {
+    assert.deepEqual(assessVkVideoCapability({ ...validCapability, scopes }),
+      { kind: 'HOLD', code: 'VK_VIDEO_GRANT_UNVERIFIED' });
+  }
+  assert.equal(calls, 0);
+});
+
+test('unreadable scope-array representation fails closed without leaking thrown marker', () => {
+  const revoked = Proxy.revocable(['wall', 'photos', 'video'], {});
+  revoked.revoke();
+  const unreadable = new Proxy(['wall', 'photos', 'video'], {
+    getOwnPropertyDescriptor() { throw Error(syntheticOpaque); },
+  });
+  for (const scopes of [revoked.proxy, unreadable]) {
+    assert.deepEqual(assessVkVideoCapability({ ...validCapability, scopes }),
+      { kind: 'HOLD', code: 'VK_VIDEO_GRANT_UNVERIFIED' });
+  }
+});

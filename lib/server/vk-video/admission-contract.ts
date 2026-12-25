@@ -30,17 +30,27 @@ function field(raw: unknown, key: string): unknown {
   return descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
 }
 
-function isExplicitScopeSet(scopes: unknown): scopes is string[] {
-  if (!Array.isArray(scopes) || scopes.length < 1 || scopes.length > 64) return false;
-  const seen = new Set();
-  for (const scope of scopes) {
-    // The existing grant parser produces explicitly normalized scope names.
-    // Malformed or unknown representation cannot be upgraded by inference.
-    if (typeof scope !== 'string' || scope.length > 128 ||
-        !/^[a-z][a-z0-9_.-]*$/.test(scope) || seen.has(scope)) return false;
-    seen.add(scope);
+function normalizeExplicitScopeSet(scopes: unknown): ReadonlySet<string> | null {
+  try {
+    if (!Array.isArray(scopes)) return null;
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(scopes, 'length');
+    const count = lengthDescriptor && Object.hasOwn(lengthDescriptor, 'value') ? lengthDescriptor.value : undefined;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1 || count > 64) return null;
+    // Do not call iterator/includes or read a getter on the supplied array.
+    // Normalize only dense own data entries into a fresh trusted Set.
+    const seen = new Set<string>();
+    for (let index = 0; index < count; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(scopes, String(index));
+      const scope = descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+      if (typeof scope !== 'string' || scope.length > 128 ||
+          !/^[a-z][a-z0-9_.-]*$/.test(scope) || seen.has(scope)) return null;
+      seen.add(scope);
+    }
+    return seen;
+  } catch {
+    // An unreadable representation is not grant evidence. Do not reflect errors.
+    return null;
   }
-  return true;
 }
 
 /**
@@ -56,14 +66,12 @@ export function assessVkVideoCapability(input: unknown): VkVideoCapability {
   const permission = field(input, 'appVideoPermission');
   if (permission === 'DENIED') return { kind: 'HOLD', code: 'VK_VIDEO_APP_PERMISSION_DENIED' };
   if (permission !== 'VERIFIED') return { kind: 'HOLD', code: 'VK_VIDEO_APP_PERMISSION_UNVERIFIED' };
-  const scopes = field(input, 'scopes');
-  if (field(input, 'grantState') !== 'CURRENT' || !isExplicitScopeSet(scopes)) {
-    return { kind: 'HOLD', code: 'VK_VIDEO_GRANT_UNVERIFIED' };
-  }
-  if (!scopes.includes('wall') || !scopes.includes('photos')) {
+  const scopes = field(input, 'grantState') === 'CURRENT' ? normalizeExplicitScopeSet(field(input, 'scopes')) : null;
+  if (!scopes) return { kind: 'HOLD', code: 'VK_VIDEO_GRANT_UNVERIFIED' };
+  if (!scopes.has('wall') || !scopes.has('photos')) {
     return { kind: 'HOLD', code: 'VK_VIDEO_BASE_SCOPE_MISSING' };
   }
-  if (!scopes.includes('video')) return { kind: 'HOLD', code: 'VK_VIDEO_SCOPE_MISSING' };
+  if (!scopes.has('video')) return { kind: 'HOLD', code: 'VK_VIDEO_SCOPE_MISSING' };
   // Do not accept booleans/URLs/readiness supplied by this input as provider proof.
   return { kind: 'HOLD', code: 'VK_VIDEO_PROVIDER_CONTRACT_UNVERIFIED' };
 }
