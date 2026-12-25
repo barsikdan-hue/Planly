@@ -358,6 +358,12 @@ export async function updatePost(
       const accounts = await validatePostRelations(tx, userId, chosenInput);
       if (accounts.get(account.provider) !== account.id) throw conflict();
       await requireBillingWrite(tx, userId);
+      // This operation bypasses the common reconciliation path. Respect its
+      // post-wide retained-stage fence under the same owner/Post/history locks.
+      // An identical date has no schedule/queue effect and remains NO_CHANGE.
+      if (date.getTime() !== target.scheduledAt?.getTime() && await legacyStagePresent(tx, userId, postId)) {
+        throw new PostEditConflictError('Для видео в VK сохранена история отправки. Перед переносом нужна сверка.');
+      }
       return auditedRescheduleInTx(tx, audit, userId, target.id, async () => {
         const now = new Date();
         if (date <= now) throw new PostEditConflictError('Для переноса выбери будущее время (МСК).');

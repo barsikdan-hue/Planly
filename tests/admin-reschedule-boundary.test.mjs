@@ -18,6 +18,7 @@ const schema = {
   posts: table('posts', ['id','userId','createdAt','sourceLibraryItemId','status']),
   postTargets: table('postTargets', ['id','postId','socialAccountId','active','scheduledAt']),
   publications: table('publications', ['id','postId','userId','postTargetId','createdAt','status']),
+  vkVideoPublicationStages: table('vkVideoPublicationStages',['publicationId','userId']),
   socialAccounts: table('socialAccounts', ['id','userId','provider']),
   postMedia: table('postMedia', ['postId','mediaId','position']),
   mediaAssets: table('mediaAssets', ['id','userId']),
@@ -49,7 +50,7 @@ function fixture() {
     idempotencyKey:'publication:'+id,createdAt,updatedAt:createdAt,...patch});
   let state={users:[{id:owner,role:'USER',authInitialized:true,email:'agent@example.test'}],
     posts:[{id:postId,userId:owner,title:null,baseText:'Synthetic private text',status:'READY',createdAt,updatedAt:createdAt,sourceLibraryItemId:null}],
-    postTargets:[target(maxTarget,max),target(tgTarget,tg)],socialAccounts:[max,tg],postMedia:[],mediaAssets:[],libraryItems:[],adminAuditEvents:[],
+    postTargets:[target(maxTarget,max),target(tgTarget,tg)],socialAccounts:[max,tg],postMedia:[],mediaAssets:[],libraryItems:[],adminAuditEvents:[],vkVideoPublicationStages:[],
     publications:[publication('pub-max',target(maxTarget,max),max),publication('pub-tg',target(tgTarget,tg),tg,{
       status:'FAILED',attemptCount:5,lastAttemptAt:new Date('2029-01-02T00:00:00Z'),nextRetryAt:new Date('2030-01-04T00:00:00Z'),
       normalizedErrorType:'TEMPORARY',providerErrorCode:'FIXTURE_TEMPORARY',providerErrorMessage:'Synthetic failure',
@@ -110,9 +111,10 @@ function fixture() {
     if(!row)throw new ForbiddenError('fixture no account');
     return {socialBindingRevision:row.bindingRevision,socialBindingDestinationId:row.providerAccountId};
   }};
-  // This existing admin fixture has no VK-video stage rows. Keep the loader
-  // strict and share the real editability class with the route's error mapper.
-  const reconciler=loader('lib/server/publications.ts',{'./publication-interlock.ts':interlock,'drizzle-orm':orm,'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,'./social-connections/publication-authorization.ts':binding,'./planner-slots.ts':{lockOwnerSchedule:never},'./vk-video/legacy-stage-guard.ts':{legacyStagePresent:async()=>false},'./post-editability.ts':editability});
+  // Use the real stage-history query over the fixture join, not a hardcoded
+  // permit: copied stage owner fields are not authoritative.
+  const stageGuard=loader('lib/server/vk-video/legacy-stage-guard.ts',{'drizzle-orm':orm,'../../../db/schema.ts':schema});
+  const reconciler=loader('lib/server/publications.ts',{'./publication-interlock.ts':interlock,'drizzle-orm':orm,'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,'./social-connections/publication-authorization.ts':binding,'./planner-slots.ts':{lockOwnerSchedule:never},'./vk-video/legacy-stage-guard.ts':stageGuard,'./post-editability.ts':editability});
   const revisionPath='lib/server/admin-reschedule.ts';
   const revision=existsSync(new URL('../'+revisionPath,import.meta.url))?loader(revisionPath,{'./post-editability.ts':editability}):{};
   const adminAuth={withAdmin:async(_req,work)=>{if(authDenied)throw new ForbiddenError('fixture admin denied');return work(db,admin);}};
@@ -121,7 +123,7 @@ function fixture() {
   const posts=loader('lib/server/posts.ts',{
     './publication-interlock.ts':interlock,'drizzle-orm':orm,'./auth/access.ts':{ForbiddenError},zod:{ZodError},'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,
     '../contracts/planner.ts':{fromDbProvider,toDbProvider,savePostInputSchema:{parse:v=>structuredClone(v)},createPostSourceSchema:{parse:never}},
-    './vk-video/legacy-stage-guard.ts':{legacyStagePresent:never},'./publications.ts':reconciler,'./scheduler/reconcile.ts':{applyPublicationQueueChanges:async changes=>{queue.push(...structuredClone(changes));}},
+    './vk-video/legacy-stage-guard.ts':stageGuard,'./publications.ts':reconciler,'./scheduler/reconcile.ts':{applyPublicationQueueChanges:async changes=>{queue.push(...structuredClone(changes));}},
     './post-relations.ts':{validatePostRelations:async(_tx,_owner,input)=>new Map(state.socialAccounts.filter(a=>input.targets.some(t=>toDbProvider(t.provider)===a.provider)).map(a=>[a.provider,a.id]))},
     './post-relations-insert.ts':{insertPostRelations:never},'./post-idempotency.ts':{CreationConflictError:Error,creationInputHash:never,creationKeySchema:{parse:never}},
     './post-editability.ts':editability,'./auth/manual-access.ts':{requireManualWrite:async()=>{if(manualDenied)throw new ForbiddenError('fixture access denied');}},
@@ -177,6 +179,45 @@ test('admin route moves only the same selected open publication; exhausted neigh
   assert.doesNotMatch(JSON.stringify(event),/Synthetic private text|target-max|synthetic-agent|synthetic-admin/);
   assert.deepEqual(f.writes,[{kind:'update',table:'postTargets',ids:[maxTarget]},{kind:'update',table:'publications',ids:['pub-max']},{kind:'insert',table:'adminAuditEvents',ids:[event.operationId]}]);
   assert.deepEqual(f.queue,[{publicationId:'pub-max',action:'remove'},{publicationId:'pub-max',action:'enqueue',runAt:new Date(newAt)}]);
+});
+// Synthetic legacy-visible FAILED history can safely coexist with a retained
+// stage in storage. The beforeTx case is a committed-stage interposition
+// model, not a PostgreSQL lock-race test.
+function vkNeighbour(state){
+  state.publications[1].provider='VK';
+  state.socialAccounts[1].provider='VK';
+}
+function retainedNeighbour(state){
+  vkNeighbour(state);
+  state.vkVideoPublicationStages.push({publicationId:'pub-tg',userId:'irrelevant-copied-owner'});
+}
+test('ADMIN cannot change a sibling date when stage history was present or appeared after the route snapshot',async()=>{
+  for(const interposed of [false,true]){
+    const f=fixture();let expected;
+    vkNeighbour(f.state);
+    if(interposed)f.beforeTx(state=>{retainedNeighbour(state);expected=structuredClone(state);});
+    else{retainedNeighbour(f.state);expected=structuredClone(f.state);}
+    const response=await f.patch();assert.equal(response.status,409);
+    assert.deepEqual(f.state,expected);assert.deepEqual(f.writes,[]);assert.deepEqual(f.queue,[]);
+  }
+});
+test('same date with held stage records only NO_CHANGE; unrelated stage cannot block this post',async()=>{
+  const f=fixture();retainedNeighbour(f.state);
+  const before=structuredClone(f.state);
+  assert.equal((await f.patch('max',oldAt.toISOString())).status,200);
+  assert.deepEqual(f.state,{...before,adminAuditEvents:f.state.adminAuditEvents});
+  assert.equal(f.state.adminAuditEvents.length,1);
+  assert.equal(f.state.adminAuditEvents[0].outcome,'NO_CHANGE');
+  assert.equal(f.writes.length,1);assert.equal(f.writes[0].table,'adminAuditEvents');assert.deepEqual(f.queue,[]);
+  for(const foreignOwner of [true,false]){
+    const g=fixture();
+    g.state.publications.push({...g.state.publications[1],id:'unrelated-pub',postId:'other-post',
+      userId:foreignOwner?'other-owner':owner,postTargetId:'other-target',provider:'VK'});
+    g.state.vkVideoPublicationStages.push({publicationId:'unrelated-pub',userId:owner});
+    const unchanged=structuredClone(g.state.vkVideoPublicationStages);
+    assert.equal((await g.patch()).status,200);
+    assert.deepEqual(g.state.vkVideoPublicationStages,unchanged);
+  }
 });
 test('past/current date is rejected at the real route with zero writes or mirror calls',async()=>{
   for(const time of ['2000-01-01T00:00:00.000Z',new Date().toISOString()]){

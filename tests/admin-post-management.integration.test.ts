@@ -1,9 +1,9 @@
 import './helpers/require-disposable-fixture.ts';
 import test, { after, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { getDb, getPool, closeDb } from '../db/index.ts';
-import { users, sessions, posts, postTargets, socialAccounts, socialBindings, publications, mediaAssets, postMedia, adminAuditEvents } from '../db/schema.ts';
+import { users, sessions, posts, postTargets, socialAccounts, socialBindings, publications, mediaAssets, postMedia, adminAuditEvents, vkVideoPublicationStages } from '../db/schema.ts';
 import { adminAuditUserRef } from '../lib/server/auth/admin-audit.ts';
 import { socialConnectionConfig } from '../lib/server/social-connections/config.ts';
 import { hashOwnerPassword } from '../lib/server/auth/password.ts';
@@ -11,6 +11,7 @@ import { createOwnerSession } from '../lib/server/auth/session.ts';
 import { applyPublicationQueueChanges } from '../lib/server/scheduler/reconcile.ts';
 import { closePublicationQueue, ensurePublicationJob, getPublicationQueue } from '../lib/server/scheduler/queue.ts';
 import { closeRedisConnection } from '../lib/server/scheduler/redis.ts';
+import { insertFixtureStage } from './helpers/vk-video-stage-fixture.ts';
 
 const isolated = new URL(process.env.DATABASE_URL!);
 assert.ok(['127.0.0.1', 'localhost'].includes(isolated.hostname) && isolated.pathname === '/planly_test', 'Disposable native database required');
@@ -143,6 +144,64 @@ test('ADMIN moves only the existing selected target; exhausted neighbour retry a
   assert.match(audit[0].subjectRef,/^[a-f0-9]{64}$/);assert.ok(!JSON.stringify(audit).includes(targetId));
 });
 
+test('native ADMIN cannot move a valid MAX sibling while a retained VK video stage has stale-looking FAILED status',async t=>{
+  let external=0;t.mock.method(globalThis,'fetch',async()=>{external++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
+  const vkAccount='admin-posts-vk-held-account',vkTarget='admin-posts-vk-held-target',vkPublication='admin-posts-vk-held-publication',vkMedia='admin-posts-vk-held-media';
+  const ref={publicationId:vkPublication,userId:ids.agent,postId,targetId:vkTarget,accountId:vkAccount,attempt:1};
+  try{
+    await db.transaction(async tx=>{
+      await tx.insert(socialAccounts).values({id:vkAccount,userId:ids.agent,provider:'VK',displayName:'Synthetic VK',
+        providerAccountId:'-123',enabled:true,connectionStatus:'CONNECTED',bindingRevision:7,connectionGeneration:4});
+      await tx.insert(postTargets).values({id:vkTarget,postId,socialAccountId:vkAccount,active:true,scheduledAt:new Date(originalTime)});
+      await tx.insert(mediaAssets).values({id:vkMedia,userId:ids.agent,storageKey:'synthetic-held-video-key',originalName:'fixture.mp4',
+        mimeType:'video/mp4',byteSize:9_000_000,checksum:'a'.repeat(64),width:360,height:640,durationMs:1000});
+      await tx.insert(postMedia).values({postId,mediaId:vkMedia,position:0});
+      await tx.insert(publications).values({id:vkPublication,userId:ids.agent,postId,postTargetId:vkTarget,provider:'VK',
+        status:'PUBLISHING',scheduledAt:new Date(originalTime),attemptCount:1,socialBindingRevision:7,
+        socialBindingDestinationId:'-123',idempotencyKey:'publication:'+vkPublication});
+      const staged=await insertFixtureStage(tx,ref);
+      assert.equal(staged.kind,'STAGED');
+    });
+    // Synthetic stale visible status only; a real stage writer/transport is
+    // deliberately not installed. Existing revision/content gates now allow
+    // MAX (one small MP4); retained VK evidence must still fence the Post.
+    await db.update(publications).set({status:'FAILED',providerErrorCode:null}).where(eq(publications.id,vkPublication));
+    const revision=await currentRevision();
+    await ensurePublicationJob(publicationId,new Date(originalTime));
+    const q=getPublicationQueue(),beforeJob=await q.getJob(publicationId);assert.ok(beforeJob);
+    const snapshot=async()=>({
+      post:await db.select().from(posts).where(eq(posts.id,postId)),
+      targets:await db.select().from(postTargets).where(eq(postTargets.postId,postId)).orderBy(asc(postTargets.id)),
+      publications:await db.select().from(publications).where(eq(publications.postId,postId)).orderBy(asc(publications.id)),
+      stage:await db.select().from(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,vkPublication)),
+      accounts:await db.select().from(socialAccounts).where(eq(socialAccounts.userId,ids.agent)).orderBy(asc(socialAccounts.id)),
+      media:await db.select().from(mediaAssets).where(eq(mediaAssets.id,vkMedia)),
+      attachment:await db.select().from(postMedia).where(eq(postMedia.postId,postId)),
+    });
+    const before=await snapshot(),auditBefore=new Set((await rescheduleAuditRows()).map(row=>row.operationId));
+    assert.equal(before.stage.length,1);
+    const blocked=await transfer(revision);
+    assert.equal(blocked.status,409);
+    assert.equal((await blocked.json()).code,'POST_EDIT_BLOCKED');
+    assert.deepEqual(await snapshot(),before);
+    assert.deepEqual(await newRescheduleAuditRows(auditBefore),[]);
+    const still=await q.getJob(publicationId);assert.ok(still);
+    assert.equal(still.timestamp,beforeJob.timestamp);assert.equal(still.opts.delay,beforeJob.opts.delay);
+    assert.equal(await q.getJob(vkPublication),undefined);
+    // An identical date has no schedule/publication or queue effect; preserve
+    // the existing honest NO_CHANGE audit, not a fictional success.
+    assert.equal((await transfer(revision,originalTime)).status,200);
+    assert.deepEqual(await snapshot(),before);
+    const sameAudit=await newRescheduleAuditRows(auditBefore);assert.deepEqual(sameAudit.map(row=>row.outcome),['NO_CHANGE']);
+    const sameJob=await q.getJob(publicationId);assert.ok(sameJob);
+    assert.equal(sameJob.timestamp,beforeJob.timestamp);assert.equal(sameJob.opts.delay,beforeJob.opts.delay);
+    assert.equal(await q.getJob(vkPublication),undefined);
+    assert.equal(external,0);
+  }finally{
+    // Exact synthetic stage cleanup only, before existing fixture teardown.
+    await db.delete(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,vkPublication));
+  }
+});
 test('native same-date ADMIN reschedule records NO_CHANGE without modifying schedule or creating a job',async()=>{
   const auditBefore=new Set((await rescheduleAuditRows()).map(row=>row.operationId));
   const before=await db.select().from(publications).where(eq(publications.id,publicationId));
