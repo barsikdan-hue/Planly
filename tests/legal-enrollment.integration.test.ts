@@ -40,7 +40,7 @@ test('registration and invite require current TEST evidence before writing', asy
     assert.equal((await activate(post({token,password,legal:invalid}))).status,422);
   }
   assert.equal((await db.query('select id from users where email=$1',[email])).rowCount,0);
-  for(const extra of [{phone:'synthetic-not-a-phone'},{displayName:'  '},{displayName:'x'.repeat(41)}]){
+  for(const extra of [{phone:'synthetic-not-a-phone'},{displayName:'  '},{displayName:'x'.repeat(41)},{displayName:42},{displayName:null},{displayName:{name:'Synthetic invalid'}}]){
     assert.equal((await register(post({email,password,legal,...extra}))).status,422);
     assert.equal((await activate(post({token,password,legal,...extra}))).status,422);
   }
@@ -62,7 +62,7 @@ test('registration and invite require current TEST evidence before writing', asy
     await db.query('drop trigger if exists legal_failure on account_mail_outbox');
     await db.query('drop function legal_fail()');
   }
-  const responses=await Promise.all([1,2].map(()=>register(post({email,password,legal,displayName:'Synthetic optional name'}))));
+  const responses=await Promise.all([1,2].map(()=>register(post({email,password,legal,displayName:'  Synthetic optional name  '}))));
   assert.deepEqual(responses.map(r=>r.status),[202,202]);
   const read=async(address:string)=>(await db.query('select u.id,u.display_name,u.legal_receipt from users u join account_mail_outbox m on u.id=m.user_id where u.email=$1',[address])).rows;
   const rows=await read(email);

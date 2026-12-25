@@ -48,7 +48,7 @@ export function createAccountHandler(action: keyof typeof schemas) {
       const providedPassword = 'password' in input && typeof input.password === 'string' ? input.password : undefined;
       if ('email' in input) {
         const config = readAccountMailConfig();
-        if (action === 'register' && providedPassword) await registerAccount(input.email, providedPassword, config, 'legal' in input ? input.legal : undefined, 'displayName' in input ? input.displayName : undefined);
+        if (action === 'register' && providedPassword) await registerAccount(input.email, providedPassword, config, 'legal' in input ? input.legal : undefined, enrollmentDisplayNameSchema.parse('displayName' in input ? input.displayName : undefined));
         else if (action === 'resend') await requestAccountMail(input.email, 'VERIFY_EMAIL', config, providedPassword);
         else await requestAccountMail(input.email, 'RESET_PASSWORD', config);
         return reply({ accepted: true }, 202);

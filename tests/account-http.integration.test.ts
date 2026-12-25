@@ -58,6 +58,7 @@ test('M2 endpoints protect origins, hide account existence, and require verified
     assert.equal((await denied.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
     assert.equal(denied.headers.get('set-cookie'), null);
     const [user] = await db.select().from(users).where(eq(users.email, email));
+    assert.equal(user.displayName, email.split('@')[0].slice(0, 40));
     const [mail] = await db.select().from(accountMailOutbox).where(eq(accountMailOutbox.userId, user.id));
     assert.ok(mail.envelope);
     const content = openAccountMail(mail.envelope, { userId: user.id, tokenId: mail.tokenId, purpose: mail.purpose,
