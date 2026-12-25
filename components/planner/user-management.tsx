@@ -82,7 +82,7 @@ export function UserManagement() {
       if(!response.ok)throw new Error('Не удалось подтвердить изменение доступа. Обнови список перед повтором.');
       const body=await response.json();if(controller.signal.aborted)return;
       setColleagues(current=>current.map(user=>user.id===body.user.id?body.user:user));
-      setSelection(null);setNotice(chosen.action==='block'?'Пользователь заблокирован. Все его сессии отозваны.':'Доступ восстановлен. Пользователю нужно войти заново.');
+      setSelection(null);setNotice(chosen.action==='block'?'Пользователь заблокирован. Все его сессии отозваны.':'Блокировка снята. Старые сессии недействительны; нужна новая авторизация. Подтверждение почты, ручной срок и оплаченный период не изменены.');
     } catch {if(!controller.signal.aborted){setSelection(null);setError('Не удалось подтвердить изменение доступа. Обнови страницу перед повтором.');}}
     finally {mutation.current=false;if(!controller.signal.aborted)setBusy(false);}
   }
@@ -120,11 +120,11 @@ export function UserManagement() {
       </div>}
       {user.effectiveAccess ? <div className="user-billing"><span>Право на публикации по условиям аккаунта: {user.effectiveAccess.canPublish ? 'есть' : 'нет'}</span><span>{effectiveReasons[user.effectiveAccess.reason] ?? 'Причина не определена'}</span></div> : <div className="user-billing">Право на публикации по условиям аккаунта: не проверено</div>}</td>
       <td><time dateTime={user.createdAt}>{new Date(user.createdAt).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'})}</time></td>
-      <td><button className={user.accessState==="ACTIVE"?"agent-block":"agent-restore"} type="button" disabled={busy} onClick={()=>choose(user)}>{user.accessState==='ACTIVE'?'Заблокировать':'Восстановить доступ'}</button><ManagedUserLifecycle user={user} onChanged={updated=>setColleagues(current=>current.map(row=>row.id===updated.id?{...row,billing:undefined,effectiveAccess:undefined,...updated}:row))} onDeleted={()=>{setColleagues(current=>current.filter(row=>row.id!==user.id));setNotice('Аккаунт удалён. Фоновая очистка файлов и очереди ещё не подтверждена.');}} /></td>
+      <td><button className={user.accessState==="ACTIVE"?"agent-block":"agent-restore"} type="button" disabled={busy} onClick={()=>choose(user)}>{user.accessState==='ACTIVE'?'Заблокировать':'Снять блокировку'}</button><ManagedUserLifecycle user={user} onChanged={updated=>setColleagues(current=>current.map(row=>row.id===updated.id?{...row,billing:undefined,effectiveAccess:undefined,...updated}:row))} onDeleted={()=>{setColleagues(current=>current.filter(row=>row.id!==user.id));setNotice('Аккаунт удалён. Фоновая очистка файлов и очереди ещё не подтверждена.');}} /></td>
     </tr>)}</tbody></table>}
     {selection&&<dialog ref={dialog} role="alertdialog" aria-labelledby="user-action-title" aria-describedby="user-action-description" onCancel={event=>{event.preventDefault();if(!mutation.current)setSelection(null);}}>
-      <h2 id="user-action-title">{selection.action==='block'?'Заблокировать пользователя?':'Восстановить доступ?'}</h2>
-      <p><strong>{selection.user.email}</strong></p><p id="user-action-description">{selection.action==='block'?'Пользователь потеряет доступ, все его сессии будут отозваны.':'Пользователь сможет войти заново. Старые сессии останутся недействительными.'}</p>
+      <h2 id="user-action-title">{selection.action==='block'?'Заблокировать пользователя?':'Снять блокировку?'}</h2>
+      <p><strong>{selection.user.email}</strong></p><p id="user-action-description">{selection.action==='block'?'Пользователь потеряет доступ, все его сессии будут отозваны.':'Блокировка будет снята. Старые сессии останутся недействительными; нужна новая авторизация. Подтверждение почты проверяется отдельно. Ручной срок и оплаченный период не изменятся.'}</p>
       <div className="user-confirm-actions"><button type="button" className="user-cancel" autoFocus disabled={busy} onClick={()=>setSelection(null)}>Отмена</button><button type="button" disabled={busy} onClick={()=>{void confirm();}}>Подтвердить</button></div>
     </dialog>}
   </section></main>;

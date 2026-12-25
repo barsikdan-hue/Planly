@@ -97,7 +97,7 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     expect((await api('/api/auth/login', '', 'POST', { email: `${ids[1]}@example.test`, password })).status).toBe(401);
     expect((await api('/api/profile', b)).status).toBe(200);
     await page.reload(); await expect(aRow).toContainText('Заблокирован');
-    await aRow.getByRole('button', { name: 'Восстановить доступ', exact: true }).click();
+    await aRow.getByRole('button', { name: 'Снять блокировку', exact: true }).click();
     const restore = page.waitForResponse(response => new URL(response.url()).pathname === `/api/admin/users/${ids[1]}` && response.request().method() === 'POST');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Подтвердить', exact: true }).click();
     expect((await restore).status()).toBe(200); await expect(aRow).toContainText('Активен');
