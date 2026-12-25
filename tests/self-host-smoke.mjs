@@ -58,12 +58,15 @@ for (const stylesheet of styles) {
   emitted.push({path: stylesheet, css: await response.text()});
 }
 // The CI runner has no app dependencies. Parse HTTP CSS with the existing web
-// container's PostCSS dependency, feeding public CSS on stdin (no cookies/env).
+// container's exact Next PostCSS dependency, feeding public CSS on stdin (no cookies/env).
+// Same locked PostCSS8.5.23 as @tailwindcss/postcss; the wrapper is build-only.
 const checks = JSON.parse(execFileSync('docker', ['compose', '--env-file', '.env.self-host', 'exec', '-T', 'web', 'node', '--input-type=module', '-e', `
   import {readFileSync} from 'node:fs';
   import {createRequire} from 'node:module';
   const require=createRequire(process.cwd()+'/package.json');
-  const postcss=createRequire(require.resolve('@tailwindcss/postcss'))('postcss');
+  const nextRequire=createRequire(require.resolve('next/package.json'));
+  if(nextRequire('postcss/package.json').version!=='8.5.23') throw new Error('RUNTIME_POSTCSS_VERSION_MISMATCH');
+  const postcss=nextRequire('postcss');
   const collect=${collectReleaseCssChecks.toString()};
   console.log(JSON.stringify(collect(JSON.parse(readFileSync(0,'utf8')).map(css=>postcss.parse(css)))));
 `], {input: JSON.stringify(emitted.map(asset => asset.css)), encoding: 'utf8', timeout: 10000}));

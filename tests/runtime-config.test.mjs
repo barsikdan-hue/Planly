@@ -20,9 +20,11 @@ test('Node security baseline and immutable base stay aligned for build and runti
   const nodeVersion = pkg.engines.node.slice(2);
   assert.match(nodeVersion, /^22\.\d+\.\d+$/);
   const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
-  const nodeBases = [...dockerfile.matchAll(/^FROM (node:[^\s]+) AS (?:dependencies|runtime)\s*$/gm)].map((match) => match[1]);
+  const nodeBases = [...dockerfile.matchAll(/^FROM (node:[^\s]+) AS (?:package-manager|runtime)\s*$/gm)].map((match) => match[1]);
   assert.equal(nodeBases.length, 2);
   assert.equal(nodeBases[0], nodeBases[1]);
+  assert.match(dockerfile, /^FROM package-manager AS dependencies$/m);
+  assert.match(dockerfile, /^FROM package-manager AS production-dependencies$/m);
   assert.ok(nodeBases[0].startsWith(`node:${nodeVersion}-bookworm-slim@sha256:`));
   assert.match(nodeBases[0], /@sha256:[0-9a-f]{64}$/);
   for (const [workflow, expectedCount] of [
@@ -33,4 +35,33 @@ test('Node security baseline and immutable base stay aligned for build and runti
     const versions = [...source.matchAll(/^\s*node-version:\s*(\d+\.\d+\.\d+)\s*$/gm)].map((match) => match[1]);
     assert.deepEqual(versions, Array(expectedCount).fill(nodeVersion), workflow);
   }
+});
+
+test('runtime dependency install is independent, frozen and keeps migration tooling', async () => {
+  const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
+  const sections = dockerfile.split(/^FROM /m);
+  const production = sections.find((part) => part.startsWith('package-manager AS production-dependencies\n'));
+  const build = sections.find((part) => part.startsWith('dependencies AS build\n'));
+  const runtime = sections.find((part) => / AS runtime\n/.test(part));
+  assert.ok(production && build && runtime);
+  assert.match(production, /^RUN pnpm fetch --prod --frozen-lockfile --ignore-scripts$/m);
+  assert.match(production, /^RUN --network=none pnpm install --prod --offline --frozen-lockfile$/m);
+  assert.doesNotMatch(production, /COPY --from=(?:dependencies|build)/);
+  assert.match(build, /^RUN pnpm build$/m);
+  assert.match(runtime, /^COPY --from=production-dependencies --chown=node:node \/app\/node_modules \.\/node_modules$/m);
+  assert.doesNotMatch(runtime, /COPY --from=build[^\n]*node_modules/);
+  assert.match(runtime, /^RUN --network=none --mount=type=bind,from=build,[^\n]*verify-runtime-dependencies\.cjs$/m);
+  for (const [name, version] of [['drizzle-kit', '0.31.10'], ['typescript', '5.9.3']]) {
+    assert.equal(pkg.dependencies[name], version);
+    assert.equal(pkg.devDependencies[name], undefined);
+  }
+  assert.equal(pkg.dependencies.bullmq, '5.81.5');
+  const policy = await readFile(new URL('../pnpm-workspace.yaml', import.meta.url), 'utf8');
+  assert.match(policy, /^minimumReleaseAge: 10080$/m);
+  assert.match(policy, /^minimumReleaseAgeIgnoreMissingTime: false$/m);
+  assert.match(policy, /^trustLockfile: false$/m);
+  assert.match(policy, /^strictDepBuilds: true$/m);
+  assert.match(policy, /^  'recharts@3\.8\.0>es-toolkit': 1\.53\.1$/m);
+  assert.match(policy, /^  '@babel\/core@7\.29\.6>semver': 6\.3\.2$/m);
+  assert.match(policy, /^  '@babel\/helper-compilation-targets@7\.28\.6>semver': 6\.3\.2$/m);
 });
