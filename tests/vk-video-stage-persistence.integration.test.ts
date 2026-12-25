@@ -185,13 +185,13 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
 
     // Another account with a similar visible FAILED row and no stage may be
     // deleted while the protected stage remains. Do not execute its cleanup.
-    const other=await seed();
-    await bounded(tx=>tx.update(publications).set({status:'FAILED',providerErrorCode:null}).where(eq(publications.id,other.publicationId)));
-    const deleted=await prepareFixtureDeletion(other);
+    const deletable=await seed();
+    await bounded(tx=>tx.update(publications).set({status:'FAILED',providerErrorCode:null}).where(eq(publications.id,deletable.publicationId)));
+    const deleted=await prepareFixtureDeletion(deletable);
     assert.equal(deleted.cleanupPending,true);
-    assert.equal((await db.select({id:users.id}).from(users).where(eq(users.id,other.userId))).length,0);
+    assert.equal((await db.select({id:users.id}).from(users).where(eq(users.id,deletable.userId))).length,0);
     const [queued]=await db.select().from(accountDeletionTasks).where(eq(accountDeletionTasks.id,deleted.deletionId));
-    assert.deepEqual(queued.publicationIds,[other.publicationId]);
+    assert.deepEqual(queued.publicationIds,[deletable.publicationId]);
     assert.deepEqual(await stage(g),allocated);
 
     // Prior rollback vs deliberately lost known-commit acknowledgement. Test
