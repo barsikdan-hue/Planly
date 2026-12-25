@@ -3,7 +3,7 @@ import test, { after, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { asc, eq } from 'drizzle-orm';
 import { getDb, getPool, closeDb } from '../db/index.ts';
-import { users, sessions, posts, postTargets, socialAccounts, socialBindings, publications, mediaAssets, postMedia, adminAuditEvents, vkVideoPublicationStages } from '../db/schema.ts';
+import { users, sessions, posts, postTargets, socialAccounts, socialBindings, publications, mediaAssets, postMedia, adminAuditEvents, vkVideoPublicationStages, vkVideoMutationIntents } from '../db/schema.ts';
 import { adminAuditUserRef } from '../lib/server/auth/admin-audit.ts';
 import { socialConnectionConfig } from '../lib/server/social-connections/config.ts';
 import { hashOwnerPassword } from '../lib/server/auth/password.ts';
@@ -200,6 +200,7 @@ test('native ADMIN cannot move a valid MAX sibling while a retained VK video sta
     assert.equal(external,0);
   }finally{
     // Exact synthetic stage cleanup only, before existing fixture teardown.
+    await db.delete(vkVideoMutationIntents).where(eq(vkVideoMutationIntents.publicationId,vkPublication));
     await db.delete(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,vkPublication));
   }
 });

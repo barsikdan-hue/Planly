@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
+import { vkVideoMutationIntents } from '../db/schema.ts';
 import { createVkVideoStage, advanceVkVideoStage, vkVideoStageFence } from '../lib/server/vk-video/stage-machine.ts';
 import { encodeVkVideoStage, hydrateVkVideoStage } from '../lib/server/vk-video/stage-repository.ts';
 
@@ -89,5 +91,48 @@ test('0028 only adds one scalar stage table; exact previous snapshot preserved; 
     assert.match(statement,/^[^;]+;$/);
   }
   const journal=JSON.parse(file('drizzle/meta/_journal.json'));
-  assert.equal(journal.entries.at(-1).idx,28);assert.equal(journal.entries.at(-1).tag,'0028_vk_video_publication_stages');
+  assert.equal(journal.entries[28].idx,28);assert.equal(journal.entries[28].tag,'0028_vk_video_publication_stages');
+});
+
+test('0029 adds only bounded journal table; SQL, prior snapshot and real Drizzle CHECK definitions agree',()=>{
+  const prior=JSON.parse(file('drizzle/meta/0028_snapshot.json'));
+  const current=JSON.parse(file('drizzle/meta/0029_snapshot.json'));
+  const name='public.vk_video_mutation_intents', intent=current.tables[name];
+  assert.ok(intent);assert.equal(current.prevId,prior.id);assert.notEqual(current.id,prior.id);
+  const rest={...current,tables:{...current.tables},id:prior.id,prevId:prior.prevId};delete rest.tables[name];
+  assert.deepEqual(rest,prior);
+  assert.equal(Object.keys(intent.columns).length,16);
+  assert.deepEqual(Object.keys(intent.indexes),[]);
+  assert.deepEqual(intent.compositePrimaryKeys,{vkvi_publication_kind_pk:{
+    name:'vkvi_publication_kind_pk',columns:['publication_id','kind'],
+  }});
+  assert.deepEqual(intent.uniqueConstraints,{vkvi_nonce_uq:{name:'vkvi_nonce_uq',nullsNotDistinct:false,columns:['nonce']}});
+  assert.deepEqual(intent.foreignKeys,{vkvi_stage_fk:{name:'vkvi_stage_fk',tableFrom:'vk_video_mutation_intents',
+    tableTo:'vk_video_publication_stages',columnsFrom:['publication_id'],columnsTo:['publication_id'],
+    onDelete:'restrict',onUpdate:'no action'}});
+  const migration=file('drizzle/0029_vk_video_mutation_intents.sql');
+  assert.doesNotMatch(migration,/\b(?:DROP|TRUNCATE)\b|\b(?:DELETE\s+FROM|INSERT\s+INTO)\b|\bUPDATE\b(?!\s+no\s+action\b)\s+|\bALTER\s+TABLE\b(?!\s+"vk_video_mutation_intents"\s+ADD\s+CONSTRAINT\b)\s+/i);
+  const statements=migration.trim().split('--> statement-breakpoint').map(statement=>statement.trim());
+  assert.equal(statements.length,2);
+  assert.ok(statements[0].startsWith('CREATE TABLE "vk_video_mutation_intents" ('));
+  assert.ok(statements[1].startsWith('ALTER TABLE "vk_video_mutation_intents" ADD CONSTRAINT "vkvi_stage_fk" FOREIGN KEY ('));
+  assert.match(statements[1],/REFERENCES "public"\."vk_video_publication_stages"\("publication_id"\) ON DELETE restrict ON UPDATE no action;/);
+  for(const statement of statements)assert.match(statement,/^[^;]+;$/);
+  const config=getTableConfig(vkVideoMutationIntents), dialect=new PgDialect();
+  assert.equal(config.checks.length,6);assert.equal(Object.keys(intent.checkConstraints).length,6);
+  for(const check of config.checks){
+    const query=dialect.sqlToQuery(check.value);
+    assert.deepEqual(query.params,[]);
+    const expression=intent.checkConstraints[check.name].value;
+    assert.equal(query.sql,expression);
+    assert.match(expression,/ IS TRUE$/);
+    assert.ok(migration.includes('CONSTRAINT "'+check.name+'" CHECK ('+expression+')'));
+  }
+  assert.deepEqual(config.columns.map(c=>[c.name,c.notNull,c.getSQLType()]),
+    Object.values(intent.columns).map(c=>[c.name,c.notNull,c.type]));
+  const journal=JSON.parse(file('drizzle/meta/_journal.json')).entries;
+  assert.deepEqual(journal.map(e=>e.idx),journal.map((_,idx)=>idx));
+  assert.equal(new Set(journal.map(e=>e.tag)).size,journal.length);
+  assert.equal(journal[29].tag,'0029_vk_video_mutation_intents');
+  assert.ok(journal[29].when>journal[28].when);
 });

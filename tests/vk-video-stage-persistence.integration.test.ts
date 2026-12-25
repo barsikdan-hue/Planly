@@ -2,10 +2,10 @@ import './helpers/require-disposable-fixture.ts';
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
-import { getDb, closeDb } from '../db/index.ts';
+import { asc, eq, sql } from 'drizzle-orm';
+import { getDb, getPool, closeDb } from '../db/index.ts';
 import { users, posts, postTargets, publications, socialAccounts, mediaAssets, postMedia,
-  vkVideoPublicationStages, accountDeletionTasks, userInvitations, mediaUploadIntents } from '../db/schema.ts';
+  vkVideoPublicationStages, vkVideoMutationIntents, accountDeletionTasks, userInvitations, mediaUploadIntents } from '../db/schema.ts';
 import { prepareAccountDeletion, AccountDeletionConflictError } from '../lib/server/auth/account-deletion.ts';
 import { deletePost } from '../lib/server/posts.ts';
 import { PostEditConflictError } from '../lib/server/post-editability.ts';
@@ -13,7 +13,7 @@ import { apiError } from '../lib/server/http.ts';
 import { deleteMediaAsset, MediaNotFoundError, MediaStageHeldError } from '../lib/server/media.ts';
 import type { AuthTransaction } from '../lib/server/auth/admin.ts';
 import { encodeVkVideoStage, hydrateVkVideoStage, lockFreshVkVideoStageGraph, lockVkVideoStageGraph,
-  persistVkVideoStageProjection } from '../lib/server/vk-video/stage-repository.ts';
+  persistVkVideoStageProjection, VkVideoStageStorageUnavailable } from '../lib/server/vk-video/stage-repository.ts';
 import type { VkVideoStage, VkVideoStageCommand } from '../lib/server/vk-video/stage-machine.ts';
 import { type FixtureRef, fixtureInitialProjection, fixtureTransitionProjection, insertFixtureStage,
   advanceFixtureStage, fixtureCommit } from './helpers/vk-video-stage-fixture.ts';
@@ -63,6 +63,18 @@ async function rawStage(g:Seed){
 }
 async function stage(g:Seed):Promise<VkVideoStage>{
   const result=hydrateVkVideoStage(await rawStage(g));assert.ok(result);return result;
+}
+async function cleanOwnedFixtures(){
+  // B10 already admitted this disposable fixture. Journal then stage, then
+  // only precisely owned fixture rows; this is NOT app retention policy.
+  for(const g of owned.splice(0))await bounded(async tx=>{
+    await tx.delete(vkVideoMutationIntents).where(eq(vkVideoMutationIntents.publicationId,g.publicationId));
+    await tx.delete(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId));
+    await tx.delete(accountDeletionTasks).where(eq(accountDeletionTasks.userId,g.userId));
+    await tx.delete(userInvitations).where(eq(userInvitations.id,g.inviteId));
+    await tx.delete(users).where(eq(users.id,g.userId));
+  });
+  for(const id of independentUsers.splice(0))await bounded(tx=>tx.delete(users).where(eq(users.id,id)));
 }
 function beginAllocation():VkVideoStageCommand{return {kind:'BEGIN_ALLOCATION',leaseId:randomUUID(),authorization:null};}
 function sqlCode(error:unknown):{code:string;constraint?:string}|null{
@@ -351,14 +363,279 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
     }
     assert.equal(externalFetch,0);
   }finally{
-    // B10 already admitted this disposable fixture. Cleanup precise synthetic
-    // stages first (not an app cleanup policy), then only the fixture rows.
-    for(const g of owned)await bounded(async tx=>{
-      await tx.delete(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId));
-      await tx.delete(accountDeletionTasks).where(eq(accountDeletionTasks.userId,g.userId));
-      await tx.delete(userInvitations).where(eq(userInvitations.id,g.inviteId));
-      await tx.delete(users).where(eq(users.id,g.userId));
-    });
-    for(const id of independentUsers)await bounded(tx=>tx.delete(users).where(eq(users.id,id)));
+    await cleanOwnedFixtures();
   }
+});
+
+
+// A4b2 native storage-only evidence. All synthetic graph rows are created in
+// the admitted disposable fixture and removed in exact journal-first order.
+async function intents(g:Seed){
+  return db.select().from(vkVideoMutationIntents).where(eq(vkVideoMutationIntents.publicationId,g.publicationId))
+    .orderBy(asc(vkVideoMutationIntents.kind));
+}
+type IntentRow=typeof vkVideoMutationIntents.$inferSelect;
+function assertIntent(row:IntentRow,head:VkVideoStage){
+  assert.ok(head.lease);const s=head.scope;
+  assert.deepEqual(row,{
+    publicationId:s.publicationId,kind:head.lease.kind,nonce:head.lease.id,intentRevision:head.revision,
+    issuedAtMs:head.updatedAtMs,leaseUntilMs:head.lease.untilMs,
+    scopeDigest:createHash('sha256').update(JSON.stringify([
+      'lentaro-vk-intent-scope-v1',s.publicationId,s.userId,s.postId,s.targetId,s.accountId,s.attempt,s.groupId,
+      s.bindingRevision,s.connectionGeneration,s.mediaId,s.mediaSha256,s.mediaBytes,s.contentFingerprint,
+    ])).digest('hex'),
+    expectedGroupId:s.groupId,expectedVideoOwnerId:head.video?.ownerId??null,expectedVideoId:head.video?.videoId??null,
+    expectedAllocationNonce:head.video?.allocationNonce??null,unknownObservedAtMs:null,knownObservedAtMs:null,
+    receiptOwnerId:null,receiptObjectId:null,conflictObservedAtMs:null,
+  });
+}
+async function start(g:Seed){
+  assert.equal((await bounded(tx=>insertFixtureStage(tx,ref(g)))).kind,'STAGED');return stage(g);
+}
+async function move(g:Seed,prior:VkVideoStage,command:VkVideoStageCommand){
+  const result=await bounded(tx=>advanceFixtureStage(tx,ref(g),prior,command));
+  assert.equal(result.kind,'STAGED');assert.ok(!Object.hasOwn(result,'effectAfterCommit'));
+  return stage(g);
+}
+function allocationResult(head:VkVideoStage):VkVideoStageCommand{
+  assert.ok(head.lease);
+  return {kind:'ALLOCATION_RESULT',leaseId:head.lease.id,evidence:{kind:'CONFIRMED',ownerId:-head.scope.groupId,videoId:789,
+    uploadProof:{kind:'VERIFIED_IN_MEMORY',allocationNonce:head.lease.id,ownerId:-head.scope.groupId,videoId:789,
+      expiresAtMs:head.deadlineAtMs}}};
+}
+function beginUpload(head:VkVideoStage,until=head.deadlineAtMs):VkVideoStageCommand{
+  assert.ok(head.video);
+  return {kind:'BEGIN_UPLOAD',leaseId:randomUUID(),authorization:null,uploadProof:{kind:'VERIFIED_IN_MEMORY',
+    allocationNonce:head.video.allocationNonce,ownerId:head.video.ownerId,videoId:head.video.videoId,expiresAtMs:until}};
+}
+async function waitPast(at:number){
+  // Synthetic DB clock, no external sleep/worker. Hold no transaction/locks.
+  const clock=await db.execute<{ms:string}>(sql.raw('select floor(extract(epoch from clock_timestamp()) * 1000)::bigint::text as ms'));
+  await new Promise(resolve=>setTimeout(resolve,Math.max(0,at-Number(clock.rows[0].ms))+100));
+}
+test('A4b2 native durable identities retained through actual synthetic mutation/read projections, stale clock and historical HOLD', {timeout:60_000},async t=>{
+  let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
+  try{
+    const g=await seed(), pre=await start(g);
+    assert.deepEqual(await intents(g),[]);
+    const originalGraph=await rowsFor(g);
+    const allocating=await move(g,pre,beginAllocation());
+    const [allocation]=await intents(g);assertIntent(allocation,allocating);
+    const allocated=await move(g,allocating,allocationResult(allocating));
+    assert.deepEqual(await intents(g),[allocation]);assert.equal(allocated.lease,null);
+    // Historical ALLOCATED head with missing or wrong scoped predecessor
+    // must not reconstruct the ledger from its stored video allocationNonce.
+    await bounded(tx=>tx.delete(vkVideoMutationIntents).where(eq(vkVideoMutationIntents.publicationId,g.publicationId)));
+    assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(g),allocated,beginUpload(allocated))),{kind:'HOLD',code:'INTENT_MISMATCH'});
+    assert.deepEqual(await stage(g),allocated);assert.deepEqual(await intents(g),[]);
+    await bounded(tx=>tx.insert(vkVideoMutationIntents).values({...allocation,scopeDigest:'c'.repeat(64)}));
+    assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(g),allocated,beginUpload(allocated))),{kind:'HOLD',code:'INTENT_MISMATCH'});
+    assert.deepEqual(await stage(g),allocated);
+    await bounded(tx=>tx.update(vkVideoMutationIntents).set({scopeDigest:allocation.scopeDigest})
+      .where(eq(vkVideoMutationIntents.publicationId,g.publicationId)));
+    // A2 proposal was valid when created; rechecking after time passes
+    // must prevent *issuance*, on the same real Postgres transaction.
+    await bounded(async tx=>{
+      const locked=await lockVkVideoStageGraph(tx,ref(g));assert.equal(locked.kind,'LOCKED');if(locked.kind!=='LOCKED')throw Error('fixture lock');
+      const p=fixtureTransitionProjection(locked.snapshot,allocated,beginUpload(allocated,locked.snapshot.nowMs+300));assert.ok(p);
+      await tx.execute(sql.raw('select pg_sleep(0.35)'));
+      assert.deepEqual(await persistVkVideoStageProjection(tx,locked.snapshot,p),{kind:'HOLD',code:'STALE_FENCE'});
+    });
+    assert.deepEqual(await intents(g),[allocation]);assert.deepEqual(await stage(g),allocated);
+    await assert.rejects(bounded(async tx=>{
+      const locked=await lockVkVideoStageGraph(tx,ref(g));assert.equal(locked.kind,'LOCKED');if(locked.kind!=='LOCKED')throw Error('fixture lock');
+      const p=fixtureTransitionProjection(locked.snapshot,allocated,beginUpload(allocated));assert.ok(p);
+      await tx.update(posts).set({baseText:'Synthetic change within locked transaction'}).where(eq(posts.id,g.postId));
+      assert.deepEqual(await persistVkVideoStageProjection(tx,locked.snapshot,p),{kind:'HOLD',code:'STALE_FENCE'});
+      throw Error('SYNTHETIC_GRAPH_ROLLBACK');
+    }),/SYNTHETIC_GRAPH_ROLLBACK/);
+    assert.deepEqual(await intents(g),[allocation]);assert.deepEqual(await stage(g),allocated);
+    const uploading=await move(g,allocated,beginUpload(allocated));
+    const [a,u]=await intents(g);assert.deepEqual(a,allocation);assertIntent(u,uploading);assert.notEqual(a.nonce,u.nonce);
+    const processing=await move(g,uploading,{kind:'UPLOAD_RESULT',leaseId:uploading.lease!.id,
+      evidence:{kind:'CONFIRMED',ownerId:-g.groupId,videoId:789,uploadAccepted:true}});
+    assert.deepEqual(await intents(g),[a,u]);assert.equal(processing.lease,null);
+    assert.ok(processing.nextReadAt);await waitPast(processing.nextReadAt);
+    const observing=await move(g,processing,{kind:'BEGIN_VIDEO_READ',leaseId:randomUUID(),authorization:null});
+    assert.deepEqual(await intents(g),[a,u]);
+    const ready=await move(g,observing,{kind:'VIDEO_READ_RESULT',leaseId:observing.lease!.id,authorization:null,
+      evidence:{kind:'READY',ownerId:-g.groupId,videoId:789,playbackVerified:true}});
+    const walling=await move(g,ready,{kind:'BEGIN_WALL',leaseId:randomUUID(),authorization:null});
+    const [aa,uu,w]=await intents(g);assert.deepEqual([aa,uu],[a,u]);assertIntent(w,walling);
+    assert.equal(new Set([a.nonce,u.nonce,w.nonce]).size,3);
+    const wall=await move(g,walling,{kind:'WALL_RESULT',leaseId:walling.lease!.id,
+      evidence:{kind:'CONFIRMED',ownerId:-g.groupId,postId:456}});
+    assert.deepEqual(await intents(g),[a,u,w]);assert.equal(wall.lease,null);
+    assert.ok(wall.nextReadAt);await waitPast(wall.nextReadAt);
+    const reading=await move(g,wall,{kind:'BEGIN_WALL_READ',leaseId:randomUUID(),authorization:null});
+    assert.deepEqual(await intents(g),[a,u,w]);
+    const final=await move(g,reading,{kind:'WALL_READ_RESULT',leaseId:reading.lease!.id,authorization:null,
+      evidence:{kind:'VERIFIED',ownerId:-g.groupId,postId:456,fromId:-g.groupId,attachmentOwnerId:-g.groupId,
+        attachmentVideoId:789,exactlyOneExpectedVideo:true,playbackVerified:true}});
+    assert.equal(final.phase,'PUBLISHED'); // synthetic A2 storage shape ONLY
+    assert.deepEqual(await intents(g),[a,u,w]);assert.deepEqual(await rowsFor(g),originalGraph);
+    assert.ok((await rowsFor(g)).pub[0].providerRemoteId===null);
+
+    // Existing in-flight lease with no historical journal row cannot be
+    // cleared even by STOP or a coherent result. Wrong nonce also fails.
+    const orphan=await seed(),old=await start(orphan),active=await move(orphan,old,beginAllocation());
+    const [saved]=await intents(orphan);
+    await bounded(tx=>tx.delete(vkVideoMutationIntents).where(eq(vkVideoMutationIntents.publicationId,orphan.publicationId)));
+    for(const command of [{kind:'STOP',reason:'CANCEL_REQUESTED'} as const,allocationResult(active)]){
+      assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(orphan),active,command)),{kind:'HOLD',code:'INTENT_MISMATCH'});
+      assert.deepEqual(await stage(orphan),active);assert.deepEqual(await intents(orphan),[]);
+    }
+    await bounded(tx=>tx.insert(vkVideoMutationIntents).values({...saved,nonce:randomUUID()}));
+    assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(orphan),active,{kind:'STOP',reason:'CANCEL_REQUESTED'})),{kind:'HOLD',code:'INTENT_MISMATCH'});
+    assert.deepEqual(await stage(orphan),active);
+    await bounded(tx=>tx.update(vkVideoMutationIntents).set({nonce:saved.nonce}).where(eq(vkVideoMutationIntents.publicationId,orphan.publicationId)));
+    const stopped=await move(orphan,active,{kind:'STOP',reason:'CANCEL_REQUESTED'});
+    assert.equal(stopped.phase,'AMBIGUOUS_DELIVERY');assert.equal(stopped.lease,null);assert.deepEqual(await intents(orphan),[saved]);
+
+    // Exact expired journal permits valid STOP and EXPIRE: these clear the
+    // head but neither lose the original nonce nor create another mutation.
+    const expiredCases: {g:Seed;head:VkVideoStage;before:IntentRow[];command:VkVideoStageCommand}[]=[];
+    for(const command of [{kind:'EXPIRE'} as const,{kind:'STOP',reason:'CANCEL_REQUESTED'} as const]){
+      const e=await seed(),initial=await start(e),active=await move(e,initial,beginAllocation());
+      const allocated=await move(e,active,allocationResult(active));
+      await bounded(async tx=>{
+        const lock=await lockVkVideoStageGraph(tx,ref(e));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+        const p=fixtureTransitionProjection(lock.snapshot,allocated,beginUpload(allocated,lock.snapshot.nowMs+1500));assert.ok(p);
+        assert.equal((await persistVkVideoStageProjection(tx,lock.snapshot,p)).kind,'STAGED');
+      });
+      const head=await stage(e);assert.ok(head.lease);expiredCases.push({g:e,head,before:await intents(e),command});
+    }
+    await waitPast(Math.max(...expiredCases.map(e=>e.head.lease!.untilMs)));
+    for(const e of expiredCases){
+      const ended=await move(e.g,e.head,e.command);
+      assert.equal(ended.lease,null);assert.equal(ended.phase,e.command.kind==='EXPIRE'?'UPLOAD_UNCERTAIN':'AMBIGUOUS_DELIVERY');
+      assert.deepEqual(await intents(e.g),e.before);
+    }
+    assert.equal(fetches,0);
+  }finally{await cleanOwnedFixtures();}
+});
+
+
+function deferred<T>(){let resolve!:(value:T)=>void;const promise=new Promise<T>(r=>resolve=r);return {promise,resolve};}
+test('A4b2 native atomic CAS and journal insert: real lock contender, cross-owner UUID collision, fault rollback, unknown ack', {timeout:45_000},async t=>{
+  let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
+  const entered=deferred<number>(),release=deferred<void>();
+  let writer:Promise<unknown>|undefined,contender:Promise<unknown>|undefined;
+  try{
+    const g=await seed(),pre=await start(g),originalGraph=await rowsFor(g);
+    const cmd=beginAllocation(),loser=beginAllocation();
+    writer=bounded(async tx=>{
+      const result=await advanceFixtureStage(tx,ref(g),pre,cmd);assert.equal(result.kind,'STAGED');
+      const pid=await tx.execute<{pid:number}>(sql.raw('select pg_backend_pid() AS pid'));
+      entered.resolve(pid.rows[0].pid);await release.promise;
+    });
+    void writer.catch(()=>{});
+    const pid=await Promise.race([entered.promise,writer.then(()=>{throw Error('writer exited before gate');})]);
+    // Independent read sees neither half until the actual COMMIT.
+    assert.deepEqual(await stage(g),pre);assert.deepEqual(await intents(g),[]);
+    contender=bounded(tx=>advanceFixtureStage(tx,ref(g),pre,loser));void contender.catch(()=>{});
+    let waiting=false;const deadline=Date.now()+3_000;
+    while(Date.now()<deadline){
+      const result=await getPool().query<{waiting:boolean}>(
+        "select exists(select 1 from pg_stat_activity where wait_event_type='Lock' and $1=any(pg_blocking_pids(pid))) as waiting",[pid]);
+      if(result.rows[0].waiting){waiting=true;break;}
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(waiting,true,'prove actual DB lock wait, not a timed guess');
+    release.resolve(undefined);await writer;
+    assert.deepEqual(await contender,{kind:'HOLD',code:'STALE_FENCE'});
+    const active=await stage(g),[allocation]=await intents(g);assertIntent(allocation,active);
+    assert.deepEqual(await rowsFor(g),originalGraph);
+    // Global UUID uniqueness must roll the stage CAS back for another owner
+    // without surfacing the foreign publication/nonce or unique violation.
+    const foreign=await seed(),foreignPre=await start(foreign);
+    const foreignGraph=await rowsFor(foreign);
+    const collision=await bounded(tx=>advanceFixtureStage(tx,ref(foreign),foreignPre,cmd)).then(()=>null,e=>e);
+    assert.ok(collision instanceof VkVideoStageStorageUnavailable);assert.equal(collision.message,'VK_VIDEO_STAGE_STORAGE_UNAVAILABLE');
+    assert.deepEqual(await stage(foreign),foreignPre);assert.deepEqual(await intents(foreign),[]);
+    assert.deepEqual(await rowsFor(foreign),foreignGraph);assert.deepEqual(await intents(g),[allocation]);
+
+    let observedActualUpdate=false;
+    await assert.rejects(bounded(async tx=>{
+      // Intercept only journal INSERT, after the real stage UPDATE. Inspect
+      // exact tx-local row; throw instead of forwarding an unknown table.
+      const broken=new Proxy(tx,{get(target,key){
+        if(key==='insert')return (table:unknown)=>{
+          if(table!==vkVideoMutationIntents)throw Error('UNEXPECTED_SYNTHETIC_INSERT_TABLE');
+          return {values:()=>({returning:async()=>{
+            const [inside]=await target.select().from(vkVideoPublicationStages)
+              .where(eq(vkVideoPublicationStages.publicationId,foreign.publicationId));
+            observedActualUpdate=inside.phase==='ALLOCATING'&&inside.revision===1&&inside.leaseId!==null;
+            throw Error('SYNTHETIC_JOURNAL_INSERT_FAILURE');
+          }})};
+        };
+        const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
+      }});
+      return advanceFixtureStage(broken,ref(foreign),foreignPre,beginAllocation());
+    }),VkVideoStageStorageUnavailable);
+    assert.equal(observedActualUpdate,true);assert.deepEqual(await stage(foreign),foreignPre);
+    assert.deepEqual(await intents(foreign),[]);
+    const unknown=await fixtureCommit(async()=>{
+      assert.equal((await bounded(tx=>advanceFixtureStage(tx,ref(foreign),foreignPre,beginAllocation()))).kind,'STAGED');
+      throw Error('SYNTHETIC_COMMIT_ACK_LOST');
+    });
+    assert.deepEqual(unknown,{kind:'HOLD',code:'COMMIT_NOT_CONFIRMED'});
+    const persisted=await stage(foreign),[stored]=await intents(foreign);assertIntent(stored,persisted);
+    assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(foreign),foreignPre,beginAllocation())),{kind:'HOLD',code:'STALE_FENCE'});
+    assert.deepEqual(await stage(foreign),persisted);assert.deepEqual(await intents(foreign),[stored]);
+    assert.deepEqual(await rowsFor(foreign),foreignGraph);assert.equal(fetches,0);
+  }finally{
+    release.resolve(undefined);
+    await Promise.allSettled([writer,contender].filter((value):value is Promise<unknown>=>value!==undefined));
+    await cleanOwnedFixtures();
+  }
+});
+
+test('A4b2 native additive journal enforces restrictive FK, bounded uniqueness and explicit NULL-safe observation tuples', {timeout:45_000},async()=>{
+  try{
+    const g=await seed(),pre=await start(g);
+    // Direct test-only rows prove schema constraints; runtime never writes
+    // these observation fields or manufactures any late provider evidence.
+    const at=pre.updatedAtMs, nonce=randomUUID();
+    const alloc:IntentRow={publicationId:g.publicationId,kind:'ALLOCATE',nonce,intentRevision:1,issuedAtMs:at,
+      leaseUntilMs:at+1000,scopeDigest:'a'.repeat(64),expectedGroupId:g.groupId,expectedVideoOwnerId:null,
+      expectedVideoId:null,expectedAllocationNonce:null,unknownObservedAtMs:null,knownObservedAtMs:null,
+      receiptOwnerId:null,receiptObjectId:null,conflictObservedAtMs:null};
+    const upload:IntentRow={...alloc,kind:'UPLOAD',nonce:randomUUID(),intentRevision:3,expectedVideoOwnerId:-g.groupId,
+      expectedVideoId:789,expectedAllocationNonce:nonce};
+    const validKnown={...upload,unknownObservedAtMs:at+1500,knownObservedAtMs:at+2000,receiptOwnerId:-g.groupId,
+      receiptObjectId:789,conflictObservedAtMs:at+2500}; // late shape accepted, not evidence
+    for(const bad of [
+      {...alloc,kind:'READ_VIDEO'},{...alloc,nonce:'00000000-0000-1000-8000-000000000001'},
+      {...alloc,scopeDigest:'not-sha256'},{...alloc,intentRevision:0},{...alloc,intentRevision:47},
+      {...alloc,expectedGroupId:0},{...alloc,expectedGroupId:Number.MAX_SAFE_INTEGER+1},
+      {...alloc,issuedAtMs:-1},{...alloc,leaseUntilMs:at},{...alloc,leaseUntilMs:at+120001},
+      {...alloc,expectedVideoId:1},{...upload,expectedVideoOwnerId:null},{...upload,expectedVideoId:null},
+      {...upload,expectedAllocationNonce:null},{...upload,expectedVideoOwnerId:g.groupId},
+      {...upload,expectedAllocationNonce:upload.nonce},{...upload,expectedVideoId:0},
+      {...alloc,unknownObservedAtMs:at-1},{...alloc,knownObservedAtMs:at+1},
+      {...alloc,receiptOwnerId:-g.groupId,receiptObjectId:789},{...alloc,conflictObservedAtMs:at+1},
+      {...validKnown,receiptOwnerId:null},{...validKnown,receiptObjectId:null},{...validKnown,knownObservedAtMs:null},
+      {...validKnown,receiptOwnerId:-g.groupId-1},{...validKnown,receiptObjectId:790},
+      {...validKnown,unknownObservedAtMs:at+3000},{...validKnown,conflictObservedAtMs:at+1999},
+      {...validKnown,knownObservedAtMs:at-1},{...validKnown,conflictObservedAtMs:Number.MAX_SAFE_INTEGER+1},
+    ]){
+      await assert.rejects(bounded(tx=>tx.insert(vkVideoMutationIntents).values(bad as typeof vkVideoMutationIntents.$inferInsert)),
+        error=>{const e=sqlCode(error);return e?.code==='23514'&&!!e.constraint?.startsWith('vkvi_');});
+      assert.deepEqual(await intents(g),[]);
+    }
+    await assert.rejects(bounded(tx=>tx.insert(vkVideoMutationIntents).values({...alloc,publicationId:randomUUID()})),
+      error=>{const e=sqlCode(error);return e?.code==='23503'&&e.constraint==='vkvi_stage_fk';});
+    await bounded(tx=>tx.insert(vkVideoMutationIntents).values([alloc,validKnown]));
+    assert.deepEqual(await intents(g),[alloc,validKnown]);
+    await assert.rejects(bounded(tx=>tx.insert(vkVideoMutationIntents).values({...alloc,nonce:randomUUID()})),
+      error=>{const e=sqlCode(error);return e?.code==='23505'&&e.constraint==='vkvi_publication_kind_pk';});
+    await assert.rejects(bounded(tx=>tx.delete(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId))),
+      error=>{const e=sqlCode(error);return e?.code==='23503'&&e.constraint==='vkvi_stage_fk';});
+    assert.deepEqual(await intents(g),[alloc,validKnown]);assert.deepEqual(await stage(g),pre);
+    // Stage writer does not accept a pre-existing duplicate kind even
+    // before the CAS; observation slots lack an actual evidence authority.
+    assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(g),pre,beginAllocation())),{kind:'HOLD',code:'INTENT_MISMATCH'});
+    assert.deepEqual(await stage(g),pre);assert.deepEqual(await intents(g),[alloc,validKnown]);
+  }finally{await cleanOwnedFixtures();}
 });

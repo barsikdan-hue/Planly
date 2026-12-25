@@ -670,3 +670,36 @@ export const vkVideoPublicationStages = pgTable('vk_video_publication_stages', {
   check('vkvs_reason', sql`((${table.phase} IN ('UPLOAD_UNCERTAIN','UPLOAD_UNCERTAIN_READ_IN_FLIGHT') AND ${table.reason} IS NOT NULL AND ${table.reason} = 'UPLOAD_UNCERTAIN') OR (${table.phase} IN ('CANCELLED','REVIEW_REQUIRED','AMBIGUOUS_DELIVERY') AND ${table.reason} IS NOT NULL AND ${table.reason} IN ('CANCEL_REQUESTED','AUTHORIZATION_CHANGED','FEATURE_DISABLED','UPLOAD_PROOF_LOST','ALLOCATION_UNCERTAIN','UPLOAD_UNCERTAIN','WALL_UNCERTAIN','ALLOCATION_UPLOAD_PROOF_MISSING','VIDEO_READ_UNVERIFIED','WALL_READ_UNVERIFIED','DEADLINE_EXPIRED','READ_BUDGET_EXHAUSTED')) OR (NOT (${table.phase} IN ('CANCELLED','REVIEW_REQUIRED','AMBIGUOUS_DELIVERY','UPLOAD_UNCERTAIN','UPLOAD_UNCERTAIN_READ_IN_FLIGHT')) AND ${table.reason} IS NULL)) IS TRUE`),
   check('vkvs_phase_shape', sql`((${table.phase} IN ('PRECHECK','ALLOCATING') AND ${table.videoId} IS NULL AND ${table.wallPostId} IS NULL AND NOT ${table.uploadConfirmed} AND NOT ${table.readyObserved} AND ${table.readAttempts} = 0) OR (${table.phase} IN ('ALLOCATED','UPLOAD_IN_FLIGHT','UPLOAD_UNCERTAIN','UPLOAD_UNCERTAIN_READ_IN_FLIGHT') AND ${table.videoId} IS NOT NULL AND ${table.wallPostId} IS NULL AND NOT ${table.uploadConfirmed} AND NOT ${table.readyObserved}) OR (${table.phase} IN ('PROCESSING','PROCESSING_READ_IN_FLIGHT') AND ${table.videoId} IS NOT NULL AND ${table.wallPostId} IS NULL AND ${table.uploadConfirmed} AND NOT ${table.readyObserved}) OR (${table.phase} IN ('VIDEO_READY','WALL_IN_FLIGHT') AND ${table.videoId} IS NOT NULL AND ${table.wallPostId} IS NULL AND ${table.uploadConfirmed} AND ${table.readyObserved}) OR (${table.phase} IN ('WALL_READBACK','WALL_READBACK_IN_FLIGHT','PUBLISHED') AND ${table.wallPostId} IS NOT NULL AND ${table.videoId} IS NOT NULL AND ${table.uploadConfirmed} AND ${table.readyObserved}) OR (${table.phase} = 'CANCELLED' AND ${table.videoId} IS NULL AND ${table.wallPostId} IS NULL AND NOT ${table.uploadConfirmed} AND NOT ${table.readyObserved} AND ${table.revision} = 1 AND ${table.readAttempts} = 0 AND ${table.reason} IS NOT NULL AND ${table.reason} = 'CANCEL_REQUESTED') OR ${table.phase} IN ('REVIEW_REQUIRED','AMBIGUOUS_DELIVERY')) IS TRUE`),
 ]);
+
+// A4b2 storage-only identities. At most three mutation kinds per original
+// stage. No runtime issuer or evidence writer; nullable observation slots
+// reserve a bounded future receipt shape, not proof. App storage writer only
+// inserts identities. Retention/disposal policy remains a separate release gate.
+export const vkVideoMutationIntents = pgTable('vk_video_mutation_intents', {
+  publicationId: text('publication_id').notNull(),
+  kind: text('kind').$type<'ALLOCATE'|'UPLOAD'|'WALL_POST'>().notNull(),
+  nonce: uuid('nonce').notNull(),
+  intentRevision: integer('intent_revision').notNull(),
+  issuedAtMs: bigint('issued_at_ms', { mode: 'number' }).notNull(),
+  leaseUntilMs: bigint('lease_until_ms', { mode: 'number' }).notNull(),
+  scopeDigest: text('scope_digest').notNull(),
+  expectedGroupId: bigint('expected_group_id', { mode: 'number' }).notNull(),
+  expectedVideoOwnerId: bigint('expected_video_owner_id', { mode: 'number' }),
+  expectedVideoId: bigint('expected_video_id', { mode: 'number' }),
+  expectedAllocationNonce: uuid('expected_allocation_nonce'),
+  unknownObservedAtMs: bigint('unknown_observed_at_ms', { mode: 'number' }),
+  knownObservedAtMs: bigint('known_observed_at_ms', { mode: 'number' }),
+  receiptOwnerId: bigint('receipt_owner_id', { mode: 'number' }),
+  receiptObjectId: bigint('receipt_object_id', { mode: 'number' }),
+  conflictObservedAtMs: bigint('conflict_observed_at_ms', { mode: 'number' }),
+}, table => [
+  primaryKey({ name: 'vkvi_publication_kind_pk', columns: [table.publicationId, table.kind] }),
+  unique('vkvi_nonce_uq').on(table.nonce),
+  foreignKey({ name: 'vkvi_stage_fk', columns: [table.publicationId], foreignColumns: [vkVideoPublicationStages.publicationId] }).onDelete('restrict'),
+  check('vkvi_identity', sql`(${table.kind} IN ('ALLOCATE','UPLOAD','WALL_POST') AND ${table.nonce}::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' AND ${table.scopeDigest} ~ '^[0-9a-f]{64}$' AND ${table.expectedGroupId} BETWEEN 1 AND 9007199254740991 AND ${table.intentRevision} BETWEEN 1 AND 46) IS TRUE`),
+  check('vkvi_clock', sql`(${table.issuedAtMs} BETWEEN 0 AND 9007199254740991 AND ${table.leaseUntilMs} BETWEEN 0 AND 9007199254740991 AND ${table.leaseUntilMs} > ${table.issuedAtMs} AND ${table.leaseUntilMs} - ${table.issuedAtMs} <= 120000) IS TRUE`),
+  check('vkvi_expected_video', sql`((${table.kind} = 'ALLOCATE' AND ${table.expectedVideoOwnerId} IS NULL AND ${table.expectedVideoId} IS NULL AND ${table.expectedAllocationNonce} IS NULL) OR (${table.kind} IN ('UPLOAD','WALL_POST') AND ${table.expectedVideoOwnerId} IS NOT NULL AND ${table.expectedVideoId} IS NOT NULL AND ${table.expectedAllocationNonce} IS NOT NULL AND ${table.expectedVideoOwnerId} = -${table.expectedGroupId} AND ${table.expectedVideoId} BETWEEN 1 AND 9007199254740991 AND ${table.expectedAllocationNonce}::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' AND ${table.expectedAllocationNonce} <> ${table.nonce})) IS TRUE`),
+  check('vkvi_observation_clock', sql`((${table.unknownObservedAtMs} IS NULL OR ${table.unknownObservedAtMs} BETWEEN ${table.issuedAtMs} AND 9007199254740991) AND (${table.knownObservedAtMs} IS NULL OR ${table.knownObservedAtMs} BETWEEN ${table.issuedAtMs} AND 9007199254740991) AND (${table.unknownObservedAtMs} IS NULL OR ${table.knownObservedAtMs} IS NULL OR ${table.unknownObservedAtMs} <= ${table.knownObservedAtMs})) IS TRUE`),
+  check('vkvi_receipt', sql`((${table.knownObservedAtMs} IS NULL AND ${table.receiptOwnerId} IS NULL AND ${table.receiptObjectId} IS NULL AND ${table.conflictObservedAtMs} IS NULL) OR (${table.knownObservedAtMs} IS NOT NULL AND ${table.receiptOwnerId} IS NOT NULL AND ${table.receiptObjectId} IS NOT NULL AND ${table.receiptOwnerId} = -${table.expectedGroupId} AND ${table.receiptObjectId} BETWEEN 1 AND 9007199254740991 AND (${table.kind} <> 'UPLOAD' OR (${table.receiptOwnerId} = ${table.expectedVideoOwnerId} AND ${table.receiptObjectId} = ${table.expectedVideoId})))) IS TRUE`),
+  check('vkvi_conflict_clock', sql`(${table.conflictObservedAtMs} IS NULL OR (${table.knownObservedAtMs} IS NOT NULL AND ${table.conflictObservedAtMs} BETWEEN ${table.knownObservedAtMs} AND 9007199254740991)) IS TRUE`),
+]);

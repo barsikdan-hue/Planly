@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { and, asc, eq, lte, sql } from 'drizzle-orm';
-import { mediaAssets, postMedia, posts, postTargets, publications, socialAccounts, users, vkVideoPublicationStages } from '../../../db/schema.ts';
+import { mediaAssets, postMedia, posts, postTargets, publications, socialAccounts, users, vkVideoPublicationStages, vkVideoMutationIntents } from '../../../db/schema.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
 import { advanceVkVideoStage, type VkVideoScope, type VkVideoStage } from './stage-machine.ts';
 
@@ -15,7 +15,7 @@ import { advanceVkVideoStage, type VkVideoScope, type VkVideoStage } from './sta
 type Row = typeof vkVideoPublicationStages.$inferSelect;
 type GraphRef = Readonly<Pick<VkVideoScope,'publicationId'|'userId'|'postId'|'targetId'|'accountId'|'attempt'>>;
 export type LockedVkVideoStage = Readonly<{ scope:VkVideoScope; nowMs:number; current:VkVideoStage|null }>;
-type HoldCode='GRAPH_CHANGED'|'INVALID_STAGE'|'STALE_FENCE'|'ALREADY_EXISTS'|'INVALID_PROJECTION'|'STORAGE_CONTEXT'|'INITIAL_CLAIM_REQUIRED';
+type HoldCode='GRAPH_CHANGED'|'INVALID_STAGE'|'STALE_FENCE'|'ALREADY_EXISTS'|'INVALID_PROJECTION'|'STORAGE_CONTEXT'|'INITIAL_CLAIM_REQUIRED'|'INTENT_MISMATCH';
 type Hold=Readonly<{ kind:'HOLD'; code:HoldCode }>;
 export type LockStageResult=Hold|Readonly<{ kind:'LOCKED'; snapshot:LockedVkVideoStage }>;
 export type StoreStageResult=Hold|Readonly<{ kind:'STAGED'; phase:VkVideoStage['phase']; revision:number }>;
@@ -282,6 +282,73 @@ function coherentAdvance(old:VkVideoStage,next:VkVideoStage):boolean {
   const reads=next.phase==='PROCESSING_READ_IN_FLIGHT'||next.phase==='UPLOAD_UNCERTAIN_READ_IN_FLIGHT'||next.phase==='WALL_READBACK_IN_FLIGHT';
   return next.readAttempts===old.readAttempts+(reads?1:0);
 }
+type IntentRow = typeof vkVideoMutationIntents.$inferSelect;
+type MutationKind = IntentRow['kind'];
+const mutationKinds=['ALLOCATE','UPLOAD','WALL_POST'] as const;
+const mutationPhase:Readonly<Record<MutationKind,VkVideoStage['phase']>>={
+  ALLOCATE:'ALLOCATING',UPLOAD:'UPLOAD_IN_FLIGHT',WALL_POST:'WALL_IN_FLIGHT',
+};
+const mutationPredecessor:Readonly<Record<MutationKind,VkVideoStage['phase']>>={
+  ALLOCATE:'PRECHECK',UPLOAD:'ALLOCATED',WALL_POST:'VIDEO_READY',
+};
+const uuidV4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+function scopeDigest(scope:VkVideoScope):string {
+  return createHash('sha256').update(JSON.stringify([
+    'lentaro-vk-intent-scope-v1',scope.publicationId,scope.userId,scope.postId,scope.targetId,scope.accountId,
+    scope.attempt,scope.groupId,scope.bindingRevision,scope.connectionGeneration,scope.mediaId,
+    scope.mediaSha256,scope.mediaBytes,scope.contentFingerprint,
+  ])).digest('hex');
+}
+// Caller has already verified the full A2 model and exact locked scope.
+// Project only immutable identity of a mutation in flight; no read lease,
+// provider evidence, authority or executable intent is supplied or returned.
+function mutationIntent(state:VkVideoStage):IntentRow|null {
+  const lease=state.lease;
+  if(!lease||lease.kind==='READ_VIDEO'||lease.kind==='READ_WALL'||state.phase!==mutationPhase[lease.kind])return null;
+  const kind=lease.kind, video=state.video;
+  return {publicationId:state.scope.publicationId,kind,nonce:lease.id,intentRevision:state.revision,
+    issuedAtMs:state.updatedAtMs,leaseUntilMs:lease.untilMs,scopeDigest:scopeDigest(state.scope),
+    expectedGroupId:state.scope.groupId,expectedVideoOwnerId:video?.ownerId??null,
+    expectedVideoId:video?.videoId??null,expectedAllocationNonce:video?.allocationNonce??null,
+    unknownObservedAtMs:null,knownObservedAtMs:null,receiptOwnerId:null,receiptObjectId:null,conflictObservedAtMs:null};
+}
+const intentKeys=[
+  'publicationId','kind','nonce','intentRevision','issuedAtMs','leaseUntilMs','scopeDigest','expectedGroupId',
+  'expectedVideoOwnerId','expectedVideoId','expectedAllocationNonce','unknownObservedAtMs','knownObservedAtMs',
+  'receiptOwnerId','receiptObjectId','conflictObservedAtMs',
+] as const satisfies readonly (keyof IntentRow)[];
+function sameIntent(row:IntentRow,expected:IntentRow):boolean {
+  return exactKeys(row,intentKeys)&&intentKeys.every(k=>row[k]===expected[k]);
+}
+function predecessorIntentMatches(row:IntentRow,kind:'ALLOCATE'|'UPLOAD',state:VkVideoStage):boolean {
+  const video=state.video;
+  if(!video||row.kind!==kind||row.publicationId!==state.scope.publicationId||
+     row.scopeDigest!==scopeDigest(state.scope)||row.expectedGroupId!==state.scope.groupId||
+     !uuidV4.test(row.nonce)||row.intentRevision!==(kind==='ALLOCATE'?1:3)||
+     !safeInt(row.issuedAtMs)||row.issuedAtMs<state.createdAtMs||row.issuedAtMs>state.updatedAtMs||
+     !safeInt(row.leaseUntilMs)||row.leaseUntilMs<=row.issuedAtMs||row.leaseUntilMs>state.deadlineAtMs||
+     row.leaseUntilMs-row.issuedAtMs>120000||
+     // Reserved observation slots have no trusted writer in A4b2. Fail
+     // closed rather than treating a raw row's 'known' fields as authority.
+     row.unknownObservedAtMs!==null||row.knownObservedAtMs!==null||row.receiptOwnerId!==null||
+     row.receiptObjectId!==null||row.conflictObservedAtMs!==null)return false;
+  return kind==='ALLOCATE'?
+    row.nonce===video.allocationNonce&&row.expectedVideoOwnerId===null&&row.expectedVideoId===null&&row.expectedAllocationNonce===null:
+    row.nonce!==video.allocationNonce&&row.expectedVideoOwnerId===video.ownerId&&row.expectedVideoId===video.videoId&&
+      row.expectedAllocationNonce===video.allocationNonce;
+}
+// Scope and predecessor facts are immutable in the app writer, NOT backed
+// by an update-preventing DB trigger. Check exact ordered prefix, never
+// reconstruct missing old intent from a head's current lease/video receipt.
+function validIntentPrefix(rows:readonly IntentRow[],kind:MutationKind,state:VkVideoStage):boolean {
+  const count=mutationKinds.indexOf(kind);
+  if(rows.length!==count)return false;
+  if(count===0)return true;
+  if(!predecessorIntentMatches(rows[0],'ALLOCATE',state))return false;
+  return count===1||(predecessorIntentMatches(rows[1],'UPLOAD',state)&&
+    rows[1].issuedAtMs>=rows[0].issuedAtMs&&rows[1].issuedAtMs<state.deadlineAtMs);
+}
+
 export type VkVideoStageProjection=Readonly<{previous:VkVideoStage|null;next:VkVideoStage}>;
 export async function persistVkVideoStageProjection(tx:AuthTransaction,snapshot:LockedVkVideoStage,
   projection:VkVideoStageProjection):Promise<StoreStageResult> {
@@ -332,6 +399,39 @@ export async function persistVkVideoStageProjection(tx:AuthTransaction,snapshot:
     const before=encodeVkVideoStage(projection.previous);
     if(!before||!ctx.row||!snapshot.current||!sameRow(before,ctx.row))return hold('STALE_FENCE');
     if(!coherentAdvance(snapshot.current,next))return hold('INVALID_PROJECTION');
+    const previousIntent=mutationIntent(snapshot.current), newIntent=mutationIntent(next);
+    if(previousIntent||newIntent){
+      // Original stage row lock serializes the bounded prefix. Lock these
+      // rows last, ordered by kind. Never select another owner's nonce.
+      const rows=await tx.select().from(vkVideoMutationIntents)
+        .where(eq(vkVideoMutationIntents.publicationId,encoded.publicationId))
+        .orderBy(asc(vkVideoMutationIntents.kind)).for('update');
+      if(previousIntent){
+        // Even a valid expired STOP/EXPIRE may clear the scalar lease only
+        // if its ORIGINAL journal identity is still here. No expiry gate on
+        // this preservation path and no backfill of historical rows.
+        const last=rows.at(-1);
+        if(newIntent||!last||!sameIntent(last,previousIntent)||
+           !validIntentPrefix(rows.slice(0,-1),previousIntent.kind,snapshot.current))return hold('INTENT_MISMATCH');
+      }
+      if(newIntent){
+        if(snapshot.current.phase!==mutationPredecessor[newIntent.kind]||snapshot.current.lease!==null||
+           !validIntentPrefix(rows,newIntent.kind,snapshot.current)||
+           rows.some(row=>row.nonce===newIntent.nonce))return hold('INTENT_MISMATCH');
+        // Same transaction can edit its own locks. Re-read exact current
+        // graph and scalar row without new locks, and enforce unexpired
+        // issuance using a fresh database clock, not the snapshot clock.
+        const rechecked=await lockStageGraph(tx,{
+          publicationId:before.publicationId,userId:before.userId,postId:before.postId,
+          targetId:before.targetId,accountId:before.accountId,attempt:before.claimedAttempt,
+        },false,true);
+        const row=rechecked.kind==='LOCKED'&&rechecked.snapshot.current?
+          encodeVkVideoStage(rechecked.snapshot.current):null;
+        if(!row||!sameRow(row,before)||rechecked.kind!=='LOCKED'||
+           !sameScope(rechecked.snapshot.scope,snapshot.scope)||
+           rechecked.snapshot.nowMs<snapshot.nowMs||rechecked.snapshot.nowMs>=newIntent.leaseUntilMs)return hold('STALE_FENCE');
+      }
+    }
     // Immutable columns deliberately absent. All previous scalar columns,
     // including nullable lease/receipt facts and all scope fields, are CAS
     // predicates using PostgreSQL NULL-safe equality. No obsolete fence can
@@ -349,6 +449,15 @@ export async function persistVkVideoStageProjection(tx:AuthTransaction,snapshot:
       .returning({id:vkVideoPublicationStages.publicationId});
     if(updated.length===0)return hold('STALE_FENCE');
     if(updated.length!==1||updated[0].id!==encoded.publicationId)throw new VkVideoStageStorageUnavailable();
+    if(newIntent){
+      // Plain unique INSERT, not ON CONFLICT DO NOTHING. Any failure after
+      // the stage CAS MUST throw to roll back both writes. A successful
+      // statement still is not a known commit or a dispatch permit.
+      const inserted=await tx.insert(vkVideoMutationIntents).values(newIntent)
+        .returning({id:vkVideoMutationIntents.publicationId,kind:vkVideoMutationIntents.kind,nonce:vkVideoMutationIntents.nonce});
+      if(inserted.length!==1||inserted[0].id!==encoded.publicationId||
+         inserted[0].kind!==newIntent.kind||inserted[0].nonce!==newIntent.nonce)throw new VkVideoStageStorageUnavailable();
+    }
     return {kind:'STAGED',phase:encoded.phase,revision:encoded.revision};
   } catch {
     throw new VkVideoStageStorageUnavailable();

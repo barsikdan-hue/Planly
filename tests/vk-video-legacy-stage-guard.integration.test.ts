@@ -4,7 +4,7 @@ import test, { after } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { asc, eq, sql } from 'drizzle-orm';
 import { getDb, getPool, closeDb } from '../db/index.ts';
-import { users, posts, postTargets, publications, socialAccounts, mediaAssets, postMedia, vkVideoPublicationStages } from '../db/schema.ts';
+import { users, posts, postTargets, publications, socialAccounts, mediaAssets, postMedia, vkVideoPublicationStages, vkVideoMutationIntents } from '../db/schema.ts';
 import { processPublication, claimLegacyVkPublicationInTx } from '../lib/server/scheduler/processor.ts';
 import { processPublicationJob } from '../lib/server/scheduler/worker.ts';
 import { prepareTemporaryPublicationRetry } from '../lib/server/scheduler/retry.ts';
@@ -77,6 +77,7 @@ async function stage(g:Seed){
 }
 async function clean(g:Seed){
   await bounded(async tx=>{
+    await tx.delete(vkVideoMutationIntents).where(eq(vkVideoMutationIntents.publicationId,g.publicationId));
     await tx.delete(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId));
     await tx.delete(users).where(eq(users.id,g.userId));
   });
