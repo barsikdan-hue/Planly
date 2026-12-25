@@ -672,9 +672,10 @@ export const vkVideoPublicationStages = pgTable('vk_video_publication_stages', {
 ]);
 
 // A4b2 storage-only identities. At most three mutation kinds per original
-// stage. No runtime issuer or evidence writer; nullable observation slots
-// reserve a bounded future receipt shape, not proof. App storage writer only
-// inserts identities. Retention/disposal policy remains a separate release gate.
+// stage. No runtime issuer or verified provider evidence writer. A4b3
+// storage-only fixtures exercise bounded observation slots, not proof;
+// immutable identity fields are never updated by the storage writer.
+// Retention/disposal policy remains a separate release gate.
 export const vkVideoMutationIntents = pgTable('vk_video_mutation_intents', {
   publicationId: text('publication_id').notNull(),
   kind: text('kind').$type<'ALLOCATE'|'UPLOAD'|'WALL_POST'>().notNull(),

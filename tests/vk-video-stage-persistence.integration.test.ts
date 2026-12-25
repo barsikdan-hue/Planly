@@ -13,10 +13,11 @@ import { apiError } from '../lib/server/http.ts';
 import { deleteMediaAsset, MediaNotFoundError, MediaStageHeldError } from '../lib/server/media.ts';
 import type { AuthTransaction } from '../lib/server/auth/admin.ts';
 import { encodeVkVideoStage, hydrateVkVideoStage, lockFreshVkVideoStageGraph, lockVkVideoStageGraph,
-  persistVkVideoStageProjection, VkVideoStageStorageUnavailable } from '../lib/server/vk-video/stage-repository.ts';
+  persistVkVideoStageProjection, persistVkVideoMutationObservationStorage, recordVkVideoOriginalObservationStorage,
+  type VkVideoOriginalMutation, VkVideoStageStorageUnavailable } from '../lib/server/vk-video/stage-repository.ts';
 import type { VkVideoStage, VkVideoStageCommand } from '../lib/server/vk-video/stage-machine.ts';
 import { type FixtureRef, fixtureInitialProjection, fixtureTransitionProjection, insertFixtureStage,
-  advanceFixtureStage, fixtureCommit } from './helpers/vk-video-stage-fixture.ts';
+  advanceFixtureStage, fixtureCommit, fixtureOriginal, fixtureActiveObservation } from './helpers/vk-video-stage-fixture.ts';
 
 // Native PREPARED ONLY. B10 fixture guard first. Synthetic rows only, no
 // actual provider/storage/queue/worker access, no real authorization or app
@@ -413,15 +414,16 @@ async function waitPast(at:number){
   const clock=await db.execute<{ms:string}>(sql.raw('select floor(extract(epoch from clock_timestamp()) * 1000)::bigint::text as ms'));
   await new Promise(resolve=>setTimeout(resolve,Math.max(0,at-Number(clock.rows[0].ms))+100));
 }
-test('A4b2 native durable identities retained through actual synthetic mutation/read projections, stale clock and historical HOLD', {timeout:60_000},async t=>{
+test('A4b2/A4b3 native durable identities and first receipts through synthetic mutation/read decisions, stale clock and historical HOLD', {timeout:60_000},async t=>{
   let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
   try{
     const g=await seed(), pre=await start(g);
     assert.deepEqual(await intents(g),[]);
     const originalGraph=await rowsFor(g);
     const allocating=await move(g,pre,beginAllocation());
-    const [allocation]=await intents(g);assertIntent(allocation,allocating);
+    const [issuedAllocation]=await intents(g);assertIntent(issuedAllocation,allocating);
     const allocated=await move(g,allocating,allocationResult(allocating));
+    const allocation={...issuedAllocation,knownObservedAtMs:allocated.updatedAtMs,receiptOwnerId:-g.groupId,receiptObjectId:789};
     assert.deepEqual(await intents(g),[allocation]);assert.equal(allocated.lease,null);
     // Historical ALLOCATED head with missing or wrong scoped predecessor
     // must not reconstruct the ledger from its stored video allocationNonce.
@@ -432,6 +434,14 @@ test('A4b2 native durable identities retained through actual synthetic mutation/
     assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(g),allocated,beginUpload(allocated))),{kind:'HOLD',code:'INTENT_MISMATCH'});
     assert.deepEqual(await stage(g),allocated);
     await bounded(tx=>tx.update(vkVideoMutationIntents).set({scopeDigest:allocation.scopeDigest})
+      .where(eq(vkVideoMutationIntents.publicationId,g.publicationId)));
+    // A later matching observation on a historical positive-looking
+    // head is not the atomic active successor clock. No wall/upload work.
+    await bounded(tx=>tx.update(vkVideoMutationIntents).set({knownObservedAtMs:allocated.updatedAtMs+1})
+      .where(eq(vkVideoMutationIntents.publicationId,g.publicationId)));
+    assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(g),allocated,beginUpload(allocated))),{kind:'HOLD',code:'INTENT_MISMATCH'});
+    assert.deepEqual(await stage(g),allocated);
+    await bounded(tx=>tx.update(vkVideoMutationIntents).set({knownObservedAtMs:allocation.knownObservedAtMs})
       .where(eq(vkVideoMutationIntents.publicationId,g.publicationId)));
     // A2 proposal was valid when created; rechecking after time passes
     // must prevent *issuance*, on the same real Postgres transaction.
@@ -454,26 +464,40 @@ test('A4b2 native durable identities retained through actual synthetic mutation/
     const [a,u]=await intents(g);assert.deepEqual(a,allocation);assertIntent(u,uploading);assert.notEqual(a.nonce,u.nonce);
     const processing=await move(g,uploading,{kind:'UPLOAD_RESULT',leaseId:uploading.lease!.id,
       evidence:{kind:'CONFIRMED',ownerId:-g.groupId,videoId:789,uploadAccepted:true}});
-    assert.deepEqual(await intents(g),[a,u]);assert.equal(processing.lease,null);
+    const uploaded={...u,knownObservedAtMs:processing.updatedAtMs,receiptOwnerId:-g.groupId,receiptObjectId:789};
+    assert.deepEqual(await intents(g),[a,uploaded]);assert.equal(processing.lease,null);
     assert.ok(processing.nextReadAt);await waitPast(processing.nextReadAt);
     const observing=await move(g,processing,{kind:'BEGIN_VIDEO_READ',leaseId:randomUUID(),authorization:null});
-    assert.deepEqual(await intents(g),[a,u]);
-    const ready=await move(g,observing,{kind:'VIDEO_READ_RESULT',leaseId:observing.lease!.id,authorization:null,
-      evidence:{kind:'READY',ownerId:-g.groupId,videoId:789,playbackVerified:true}});
+    assert.deepEqual(await intents(g),[a,uploaded]);
+    const readResult:VkVideoStageCommand={kind:'VIDEO_READ_RESULT',leaseId:observing.lease!.id,authorization:null,
+      evidence:{kind:'READY',ownerId:-g.groupId,videoId:789,playbackVerified:true}};
+    await bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const p=fixtureTransitionProjection(lock.snapshot,observing,readResult);assert.ok(p);
+      assert.deepEqual(await persistVkVideoStageProjection(tx,lock.snapshot,p),{kind:'HOLD',code:'INVALID_PROJECTION'});
+    });
+    const ready=await move(g,observing,readResult);
     const walling=await move(g,ready,{kind:'BEGIN_WALL',leaseId:randomUUID(),authorization:null});
-    const [aa,uu,w]=await intents(g);assert.deepEqual([aa,uu],[a,u]);assertIntent(w,walling);
+    const [aa,uu,w]=await intents(g);assert.deepEqual([aa,uu],[a,uploaded]);assertIntent(w,walling);
     assert.equal(new Set([a.nonce,u.nonce,w.nonce]).size,3);
     const wall=await move(g,walling,{kind:'WALL_RESULT',leaseId:walling.lease!.id,
       evidence:{kind:'CONFIRMED',ownerId:-g.groupId,postId:456}});
-    assert.deepEqual(await intents(g),[a,u,w]);assert.equal(wall.lease,null);
+    const posted={...w,knownObservedAtMs:wall.updatedAtMs,receiptOwnerId:-g.groupId,receiptObjectId:456};
+    assert.deepEqual(await intents(g),[a,uploaded,posted]);assert.equal(wall.lease,null);
     assert.ok(wall.nextReadAt);await waitPast(wall.nextReadAt);
     const reading=await move(g,wall,{kind:'BEGIN_WALL_READ',leaseId:randomUUID(),authorization:null});
-    assert.deepEqual(await intents(g),[a,u,w]);
-    const final=await move(g,reading,{kind:'WALL_READ_RESULT',leaseId:reading.lease!.id,authorization:null,
+    assert.deepEqual(await intents(g),[a,uploaded,posted]);
+    const wallResult:VkVideoStageCommand={kind:'WALL_READ_RESULT',leaseId:reading.lease!.id,authorization:null,
       evidence:{kind:'VERIFIED',ownerId:-g.groupId,postId:456,fromId:-g.groupId,attachmentOwnerId:-g.groupId,
-        attachmentVideoId:789,exactlyOneExpectedVideo:true,playbackVerified:true}});
+        attachmentVideoId:789,exactlyOneExpectedVideo:true,playbackVerified:true}};
+    await bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const p=fixtureTransitionProjection(lock.snapshot,reading,wallResult);assert.ok(p);
+      assert.deepEqual(await persistVkVideoStageProjection(tx,lock.snapshot,p),{kind:'HOLD',code:'INVALID_PROJECTION'});
+    });
+    const final=await move(g,reading,wallResult);
     assert.equal(final.phase,'PUBLISHED'); // synthetic A2 storage shape ONLY
-    assert.deepEqual(await intents(g),[a,u,w]);assert.deepEqual(await rowsFor(g),originalGraph);
+    assert.deepEqual(await intents(g),[a,uploaded,posted]);assert.deepEqual(await rowsFor(g),originalGraph);
     assert.ok((await rowsFor(g)).pub[0].providerRemoteId===null);
 
     // Existing in-flight lease with no historical journal row cannot be
@@ -637,5 +661,293 @@ test('A4b2 native additive journal enforces restrictive FK, bounded uniqueness a
     // before the CAS; observation slots lack an actual evidence authority.
     assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(g),pre,beginAllocation())),{kind:'HOLD',code:'INTENT_MISMATCH'});
     assert.deepEqual(await stage(g),pre);assert.deepEqual(await intents(g),[alloc,validKnown]);
+  }finally{await cleanOwnedFixtures();}
+});
+
+
+// A4b3 originals and observations are synthetic fixture values. No runtime
+// proof maker, provider access, actual playback or customer publication.
+type MutationKind=IntentRow['kind'];
+async function prepareMutation(g:Seed,kind:MutationKind){
+  const pre=await start(g),allocating=await move(g,pre,beginAllocation());
+  if(kind==='ALLOCATE')return allocating;
+  const allocated=await move(g,allocating,allocationResult(allocating));
+  const uploading=await move(g,allocated,beginUpload(allocated));
+  if(kind==='UPLOAD')return uploading;
+  const processing=await move(g,uploading,{kind:'UPLOAD_RESULT',leaseId:uploading.lease!.id,
+    evidence:{kind:'CONFIRMED',ownerId:-g.groupId,videoId:789,uploadAccepted:true}});
+  assert.ok(processing.nextReadAt);await waitPast(processing.nextReadAt);
+  const reading=await move(g,processing,{kind:'BEGIN_VIDEO_READ',leaseId:randomUUID(),authorization:null});
+  const ready=await move(g,reading,{kind:'VIDEO_READ_RESULT',leaseId:reading.lease!.id,authorization:null,
+    evidence:{kind:'READY',ownerId:-g.groupId,videoId:789,playbackVerified:true}});
+  return move(g,ready,{kind:'BEGIN_WALL',leaseId:randomUUID(),authorization:null});
+}
+function knownFor(head:VkVideoStage){
+  return {kind:'KNOWN' as const,ownerId:-head.scope.groupId,objectId:head.lease?.kind==='WALL_POST'?456:789};
+}
+function proofFor(head:VkVideoStage){
+  return head.lease?.kind==='ALLOCATE'?{kind:'VERIFIED_IN_MEMORY',allocationNonce:head.lease.id,
+    ownerId:-head.scope.groupId,videoId:789,expiresAtMs:head.deadlineAtMs}:undefined;
+}
+async function activeOriginal(tx:AuthTransaction,g:Seed,original:VkVideoOriginalMutation,value:unknown,proof?:unknown){
+  const lock=await lockVkVideoStageGraph(tx,ref(g));if(lock.kind==='HOLD')return lock;
+  return fixtureActiveObservation(tx,lock.snapshot,original,value,proof);
+}
+function commandFor(head:VkVideoStage):VkVideoStageCommand{
+  if(head.lease?.kind==='ALLOCATE')return allocationResult(head);
+  if(head.lease?.kind==='UPLOAD')return {kind:'UPLOAD_RESULT',leaseId:head.lease.id,
+    evidence:{kind:'CONFIRMED',ownerId:-head.scope.groupId,videoId:789,uploadAccepted:true}};
+  assert.equal(head.lease?.kind,'WALL_POST');
+  return {kind:'WALL_RESULT',leaseId:head.lease!.id,evidence:{kind:'CONFIRMED',ownerId:-head.scope.groupId,postId:456}};
+}
+function knownRow(before:IntentRow,head:VkVideoStage,objectId:number):IntentRow{
+  return {...before,knownObservedAtMs:head.updatedAtMs,receiptOwnerId:-head.scope.groupId,receiptObjectId:objectId};
+}
+test('A4b3 native all three mutations actual active-vs-original late CAS, both lock orders, duplicate and conflict nonreplay',{timeout:75_000},async t=>{
+  let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
+  try{
+    // Independent fixtures, two wall readiness waits occur in parallel.
+    const cases=await Promise.all((['ALLOCATE','UPLOAD','WALL_POST'] as const).flatMap(kind=>
+      (['active','late'] as const).map(async first=>{
+        const g=await seed(),head=await prepareMutation(g,kind);return {g,head,kind,first};
+      })));
+    const wallConflicts:{g:Seed;head:VkVideoStage;before:IntentRow[]}[]=[];
+    for(const {g,head,kind,first} of cases){
+      const original=fixtureOriginal(head),known=knownFor(head),proof=proofFor(head),before=await intents(g),graph=await rowsFor(g);
+      const entered=deferred<number>(),release=deferred<void>();
+      let writer:Promise<unknown>|undefined,contender:Promise<unknown>|undefined;
+      const active=(tx:AuthTransaction)=>activeOriginal(tx,g,original,known,proof);
+      const late=(tx:AuthTransaction)=>recordVkVideoOriginalObservationStorage(tx,original,known);
+      try{
+        writer=bounded(async tx=>{
+          const outcome=await (first==='active'?active(tx):late(tx));
+          assert.equal(outcome.kind,first==='active'?'STAGED':'RECORDED');
+          const pid=await tx.execute<{pid:number}>(sql.raw('select pg_backend_pid() AS pid'));
+          entered.resolve(pid.rows[0].pid);await release.promise;
+        });
+        void writer.catch(()=>{});
+        const pid=await Promise.race([entered.promise,writer.then(()=>{throw Error('writer exited before gate');})]);
+        assert.deepEqual(await stage(g),head);assert.deepEqual(await intents(g),before);
+        contender=bounded(async tx=>first==='active'?late(tx):active(tx));void contender.catch(()=>{});
+        let waiting=false;const deadline=Date.now()+3_000;
+        while(Date.now()<deadline){
+          const result=await getPool().query<{waiting:boolean}>(
+            "select exists(select 1 from pg_stat_activity where wait_event_type='Lock' and $1=any(pg_blocking_pids(pid))) as waiting",[pid]);
+          if(result.rows[0].waiting){waiting=true;break;}
+          await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        assert.equal(waiting,true,kind+' '+first+' actual PostgreSQL lock wait');
+        release.resolve(undefined);await writer;
+        const actual=await stage(g),rows=await intents(g),observed=rows.at(-1),issued=before.at(-1);
+        assert.ok(observed&&issued);
+        assert.deepEqual(rows.slice(0,-1),before.slice(0,-1));assert.ok(observed.knownObservedAtMs!==null);
+        assert.deepEqual(observed,{...issued,knownObservedAtMs:observed.knownObservedAtMs,
+          receiptOwnerId:known.ownerId,receiptObjectId:known.objectId});
+        if(first==='active'){
+          assert.deepEqual(await contender,{kind:'UNCHANGED',state:'KNOWN'});
+          assert.equal(actual.phase,kind==='ALLOCATE'?'ALLOCATED':kind==='UPLOAD'?'PROCESSING':'WALL_READBACK');
+          assert.deepEqual(observed,knownRow(issued,actual,known.objectId));
+        }else{
+          assert.deepEqual(await contender,{kind:'HOLD',code:'OBSERVATION_ALREADY_RECORDED'});
+          assert.deepEqual(actual,head);
+          // Even exact A2 positive result shape from the old leased row
+          // cannot bypass the combined first-observation gate.
+          await bounded(async tx=>{
+            const lock=await lockVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+            const projection=fixtureTransitionProjection(lock.snapshot,head,commandFor(head));assert.ok(projection);
+            assert.deepEqual(await persistVkVideoStageProjection(tx,lock.snapshot,projection),{kind:'HOLD',code:'INVALID_PROJECTION'});
+          });
+          assert.deepEqual(await stage(g),head);assert.deepEqual(await intents(g),rows);
+        }
+        assert.deepEqual(await bounded(late),{kind:'UNCHANGED',state:'KNOWN'});
+        assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,{kind:'UNKNOWN'})),{kind:'UNCHANGED',state:'KNOWN'});
+        assert.deepEqual(await intents(g),rows);
+        const differing={...known,objectId:known.objectId+1};
+        if(kind==='UPLOAD'){
+          assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,differing)),{kind:'HOLD',code:'OBSERVATION_INVALID'});
+          assert.deepEqual(await intents(g),rows);
+        }else{
+          assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,differing)),{kind:'RECORDED',state:'CONFLICT'});
+          const conflicted=await intents(g),last=conflicted.at(-1);assert.ok(last&&last.conflictObservedAtMs!==null);
+          assert.deepEqual(last,{...observed,conflictObservedAtMs:last.conflictObservedAtMs});
+          for(const again of [known,differing,{...known,objectId:known.objectId+2},{kind:'UNKNOWN'}])
+            assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,again)),{kind:'UNCHANGED',state:'CONFLICT'});
+          assert.deepEqual(await intents(g),conflicted);
+          if(first==='active'&&kind==='ALLOCATE')
+            assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(g),actual,beginUpload(actual))),{kind:'HOLD',code:'INTENT_MISMATCH'});
+          if(first==='active'&&kind==='WALL_POST')wallConflicts.push({g,head:actual,before:conflicted});
+        }
+        if(first==='late'){
+          const retained=await intents(g),stopped=await move(g,head,{kind:'STOP',reason:'CANCEL_REQUESTED'});
+          assert.equal(stopped.phase,'AMBIGUOUS_DELIVERY');assert.deepEqual(await intents(g),retained);
+        }
+        assert.deepEqual(await rowsFor(g),graph);
+      }finally{
+        release.resolve(undefined);
+        await Promise.allSettled([writer,contender].filter((v):v is Promise<unknown>=>v!==undefined));
+      }
+    }
+    for(const {g,head,before} of wallConflicts){
+      assert.ok(head.nextReadAt);await waitPast(head.nextReadAt);
+      assert.deepEqual(await bounded(tx=>advanceFixtureStage(tx,ref(g),head,{kind:'BEGIN_WALL_READ',leaseId:randomUUID(),authorization:null})),{kind:'HOLD',code:'INTENT_MISMATCH'});
+      assert.deepEqual(await stage(g),head);assert.deepEqual(await intents(g),before);
+    }
+    assert.equal(fetches,0);
+  }finally{await cleanOwnedFixtures();}
+});
+
+test('A4b3 native unknown first, late known, wrong identity/clock, revoked/rebound graph and exact expiry preservation',{timeout:65_000},async t=>{
+  let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
+  try{
+    const g=await seed(),head=await prepareMutation(g,'UPLOAD'),original=fixtureOriginal(head),before=await intents(g);
+    // Active uncertainty is a real synthetic A2 decision, not a proof of
+    // upload acceptance. Later positive observation never upgrades it.
+    assert.equal((await bounded(tx=>activeOriginal(tx,g,original,{kind:'UNKNOWN'}))).kind,'STAGED');
+    const uncertain=await stage(g),[allocation,unknown]=await intents(g);
+    assert.equal(uncertain.phase,'UPLOAD_UNCERTAIN');assert.equal(uncertain.uploadConfirmed,false);
+    assert.deepEqual(allocation,before[0]);assert.deepEqual(unknown,{...before[1],unknownObservedAtMs:uncertain.updatedAtMs});
+    assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,knownFor(head))),{kind:'RECORDED',state:'KNOWN'});
+    const enriched=await intents(g);assert.ok(enriched[1].knownObservedAtMs!==null);
+    assert.deepEqual(enriched[1],{...unknown,knownObservedAtMs:enriched[1].knownObservedAtMs,receiptOwnerId:-g.groupId,receiptObjectId:789});
+    assert.deepEqual(await stage(g),uncertain);
+    assert.ok(uncertain.nextReadAt);await waitPast(uncertain.nextReadAt);
+    const reading=await move(g,uncertain,{kind:'BEGIN_VIDEO_READ',leaseId:randomUUID(),authorization:null});
+    const reviewed=await move(g,reading,{kind:'VIDEO_READ_RESULT',leaseId:reading.lease!.id,authorization:null,
+      evidence:{kind:'READY',ownerId:-g.groupId,videoId:789,playbackVerified:true}});
+    assert.equal(reviewed.phase,'REVIEW_REQUIRED');assert.equal(reviewed.uploadConfirmed,false);
+    assert.deepEqual(await intents(g),enriched);
+
+    const orphan=await seed(),active=await prepareMutation(orphan,'ALLOCATE'),origin=fixtureOriginal(active),known=knownFor(active);
+    const other=await seed(),foreign=await prepareMutation(other,'ALLOCATE'),foreignBefore=await intents(other);
+    const baseline=await intents(orphan);
+    // Direct active entry does not accept a missing or nonliteral live
+    // authority even though the underlying A2 finish accepts shape.
+    for(const mode of [null,'blocked','LIVE','live','stale']){
+      await bounded(async tx=>{
+        const lock=await lockVkVideoStageGraph(tx,ref(orphan));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+        const auth=mode===null?null:{scope:lock.snapshot.scope,checkedAtMs:lock.snapshot.nowMs-(mode==='stale'?1:0),
+          publicationStatus:'PUBLISHING',publicationMode:mode==='stale'?'live':mode,featureEnabled:true,appVideoApproved:true,
+          videoGrantVerified:mode!=='live',communityControlVerified:true,connectionVerified:true,
+          manualAccessAllowed:true,billingAccessAllowed:true,mediaVerified:true};
+        assert.deepEqual(await persistVkVideoMutationObservationStorage(tx,lock.snapshot,origin,known,auth,proofFor(active)),
+          {kind:'HOLD',code:'AUTHORIZATION_REQUIRED'});
+      });
+    }
+    await assert.rejects(bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(orphan));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      await tx.update(posts).set({baseText:'Synthetic stale receipt graph'}).where(eq(posts.id,orphan.postId));
+      assert.deepEqual(await fixtureActiveObservation(tx,lock.snapshot,origin,known,proofFor(active)),{kind:'HOLD',code:'STALE_FENCE'});
+      throw Error('SYNTHETIC_ACTIVE_GRAPH_ROLLBACK');
+    }),/SYNTHETIC_ACTIVE_GRAPH_ROLLBACK/);
+    for(const bad of [
+      {...origin,scope:{...origin.scope,userId:other.userId}},
+      {...origin,scope:{...origin.scope,targetId:randomUUID()}},
+      {...origin,scope:{...origin.scope,attempt:2}},
+      {...origin,scope:{...origin.scope,contentFingerprint:'e'.repeat(64)}},
+      {...origin,identity:{...origin.identity,nonce:randomUUID()}},
+      {...origin,identity:{...origin.identity,expectedGroupId:44}},
+      {...origin,identity:{...origin.identity,kind:'UPLOAD' as const}},
+    ])assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,bad,known)),{kind:'HOLD',code:'INTENT_MISMATCH'});
+    for(const bad of [{...known,ownerId:-orphan.groupId-1},{...known,objectId:0},{...known,objectId:'789'},{...known,providerProof:true}])
+      assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,origin,bad)),{kind:'HOLD',code:'OBSERVATION_INVALID'});
+    assert.deepEqual(await intents(orphan),baseline);assert.deepEqual(await intents(other),foreignBefore);assert.deepEqual(await stage(other),foreign);
+    // Valid shape but future first unknown time: no rewriting or clamping
+    // to fabricate a chronological known receipt (test-only raw setup).
+    const future=Date.now()+60_000;
+    await bounded(tx=>tx.update(vkVideoMutationIntents).set({unknownObservedAtMs:future}).where(eq(vkVideoMutationIntents.publicationId,orphan.publicationId)));
+    const futureRow=await intents(orphan);
+    assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,origin,known)),{kind:'HOLD',code:'OBSERVATION_INVALID'});
+    assert.deepEqual(await intents(orphan),futureRow);
+    await bounded(tx=>tx.update(vkVideoMutationIntents).set({unknownObservedAtMs:null}).where(eq(vkVideoMutationIntents.publicationId,orphan.publicationId)));
+    // Original receipt still recordable after actual graph invalidation or
+    // different visible attempt. Do not query current destination/media.
+    await bounded(async tx=>{
+      await tx.update(users).set({accessState:'BLOCKED'}).where(eq(users.id,orphan.userId));
+      await tx.update(socialAccounts).set({enabled:false,connectionGeneration:5,providerAccountId:'-999'}).where(eq(socialAccounts.id,orphan.accountId));
+      await tx.delete(postMedia).where(eq(postMedia.postId,orphan.postId));
+      await tx.update(publications).set({status:'FAILED',attemptCount:2}).where(eq(publications.id,orphan.publicationId));
+    });
+    const detached=await rowsFor(orphan);
+    assert.deepEqual(await bounded(tx=>activeOriginal(tx,orphan,origin,known,proofFor(active))),{kind:'HOLD',code:'GRAPH_CHANGED'});
+    assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,origin,known)),{kind:'RECORDED',state:'KNOWN'});
+    assert.deepEqual(await stage(orphan),active);assert.deepEqual(await rowsFor(orphan),detached);
+    assert.deepEqual(await intents(other),foreignBefore);
+
+    // Short valid A2 upload proof; wait beyond actual lease, then authentic
+    // original observation is journal-only. Exact EXPIRE retains its fact.
+    const e=await seed(),pre=await start(e),allocating=await move(e,pre,beginAllocation());
+    const allocated=await move(e,allocating,allocationResult(allocating));
+    await bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(e));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const p=fixtureTransitionProjection(lock.snapshot,allocated,beginUpload(allocated,lock.snapshot.nowMs+1500));assert.ok(p);
+      assert.equal((await persistVkVideoStageProjection(tx,lock.snapshot,p)).kind,'STAGED');
+    });
+    const expired=await stage(e),expiredOrigin=fixtureOriginal(expired);assert.ok(expired.lease);await waitPast(expired.lease.untilMs);
+    assert.deepEqual(await bounded(tx=>activeOriginal(tx,e,expiredOrigin,knownFor(expired))),{kind:'HOLD',code:'STALE_FENCE'});
+    assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,expiredOrigin,knownFor(expired))),{kind:'RECORDED',state:'KNOWN'});
+    const kept=await intents(e),ended=await move(e,expired,{kind:'EXPIRE'});
+    assert.equal(ended.phase,'UPLOAD_UNCERTAIN');assert.deepEqual(await intents(e),kept);assert.equal(ended.uploadConfirmed,false);
+    assert.equal(fetches,0);
+  }finally{await cleanOwnedFixtures();}
+});
+
+
+test('A4b3 native observation CAS fault rollback after actual stage update and unknown commit nonreplay',{timeout:35_000},async()=>{
+  try{
+    const g=await seed(),head=await prepareMutation(g,'ALLOCATE'),original=fixtureOriginal(head),before=await intents(g);
+    const known=knownFor(head),proof=proofFor(head),graph=await rowsFor(g);
+    for(const mode of ['zero','throw'] as const){
+      let sawRealUpdate=false;
+      await assert.rejects(bounded(async tx=>{
+        const broken=new Proxy(tx,{get(target,key){
+          if(key==='update')return (table:unknown)=>{
+            if(table===vkVideoPublicationStages)return target.update(vkVideoPublicationStages);
+            if(table!==vkVideoMutationIntents)throw Error('UNEXPECTED_SYNTHETIC_UPDATE_TABLE');
+            return {set:()=>({where:()=>({returning:async()=>{
+              const [inside]=await target.select().from(vkVideoPublicationStages)
+                .where(eq(vkVideoPublicationStages.publicationId,g.publicationId));
+              sawRealUpdate=inside.phase==='ALLOCATED'&&inside.revision===2&&inside.leaseId===null;
+              if(mode==='throw')throw Error('SYNTHETIC_OBSERVATION_CAS_FAILURE');
+              return []; // inject lost journal CAS outcome after actual stage CAS
+            }})})};
+          };
+          const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
+        }});
+        return activeOriginal(broken,g,original,known,proof);
+      }),VkVideoStageStorageUnavailable);
+      assert.equal(sawRealUpdate,true);assert.deepEqual(await stage(g),head);
+      assert.deepEqual(await intents(g),before);assert.deepEqual(await rowsFor(g),graph);
+    }
+    const unknown=await fixtureCommit(async()=>{
+      assert.equal((await bounded(tx=>activeOriginal(tx,g,original,known,proof))).kind,'STAGED');
+      throw Error('SYNTHETIC_COMMIT_ACK_LOST');
+    });
+    assert.deepEqual(unknown,{kind:'HOLD',code:'COMMIT_NOT_CONFIRMED'});
+    const selected=await stage(g),rows=await intents(g);
+    assert.deepEqual(rows,[knownRow(before[0],selected,known.objectId)]);
+    assert.equal(selected.phase,'ALLOCATED');
+    assert.deepEqual(await bounded(tx=>activeOriginal(tx,g,original,known,proof)),{kind:'HOLD',code:'STALE_FENCE'});
+    assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,known)),{kind:'UNCHANGED',state:'KNOWN'});
+    assert.deepEqual(await stage(g),selected);assert.deepEqual(await intents(g),rows);assert.deepEqual(await rowsFor(g),graph);
+
+    const other=await seed(),leased=await prepareMutation(other,'ALLOCATE'),late=fixtureOriginal(leased);
+    await assert.rejects(async()=>{
+      assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,late,{kind:'UNKNOWN'})),{kind:'RECORDED',state:'UNKNOWN'});
+      throw Error('SYNTHETIC_LATE_ACK_LOST');
+    },/SYNTHETIC_LATE_ACK_LOST/);
+    const stored=await intents(other);assert.ok(stored[0].unknownObservedAtMs!==null);
+    assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,late,{kind:'UNKNOWN'})),{kind:'UNCHANGED',state:'UNKNOWN'});
+    assert.deepEqual(await intents(other),stored);assert.deepEqual(await stage(other),leased);
+    // Late UNKNOWN means subsequent active first-known cannot promote,
+    // even if the exact active scope and unexpired lease still match.
+    assert.deepEqual(await bounded(tx=>activeOriginal(tx,other,late,knownFor(leased),proofFor(leased))),
+      {kind:'HOLD',code:'OBSERVATION_ALREADY_RECORDED'});
+    assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,late,knownFor(leased))),{kind:'RECORDED',state:'KNOWN'});
+    const enriched=await intents(other);assert.equal(enriched[0].unknownObservedAtMs,stored[0].unknownObservedAtMs);
+    assert.ok(enriched[0].knownObservedAtMs!==null);assert.deepEqual(await stage(other),leased);
+    assert.deepEqual(await bounded(tx=>activeOriginal(tx,other,late,knownFor(leased),proofFor(leased))),
+      {kind:'HOLD',code:'OBSERVATION_ALREADY_RECORDED'});
+    const stopped=await move(other,leased,{kind:'STOP',reason:'CANCEL_REQUESTED'});
+    assert.equal(stopped.phase,'AMBIGUOUS_DELIVERY');assert.deepEqual(await intents(other),enriched);
   }finally{await cleanOwnedFixtures();}
 });
