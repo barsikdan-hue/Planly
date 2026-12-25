@@ -11,5 +11,70 @@ test('production runtime uses standard Next.js commands', () => {
   assert.equal(pkg.scripts.typecheck, 'tsc --noEmit');
   assert.ok(typeof pkg.scripts.test === 'string' && pkg.scripts.test.includes('node --test'));
   assert.equal(pkg.packageManager, 'pnpm@11.25.0');
-  assert.equal(pkg.engines.node, '>=22.13.0');
+  assert.equal(pkg.engines.node, '>=22.24.0');
+  assert.equal(pkg.dependencies.next, '16.5.2');
+  assert.equal(pkg.devDependencies['eslint-config-next'], pkg.dependencies.next);
+});
+
+test('Node security baseline and immutable base stay aligned for build and runtime', async () => {
+  const nodeVersion = pkg.engines.node.slice(2);
+  assert.match(nodeVersion, /^22\.\d+\.\d+$/);
+  const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
+  const nodeBases = [...dockerfile.matchAll(/^FROM (node:[^\s]+) AS (?:package-manager|runtime)\s*$/gm)].map((match) => match[1]);
+  assert.equal(nodeBases.length, 2);
+  assert.equal(nodeBases[0], nodeBases[1]);
+  assert.match(dockerfile, /^FROM package-manager AS dependencies$/m);
+  assert.match(dockerfile, /^FROM package-manager AS production-dependencies$/m);
+  assert.ok(nodeBases[0].startsWith(`node:${nodeVersion}-bookworm-slim@sha256:`));
+  assert.match(nodeBases[0], /@sha256:[0-9a-f]{64}$/);
+  for (const [workflow, expectedCount] of [
+    ['ci.yml', 1], ['self-host.yml', 2], ['max-live-media.yml', 1],
+    ['max-live-text.yml', 1], ['max-preflight.yml', 1],
+  ]) {
+    const source = await readFile(new URL(`../.github/workflows/${workflow}`, import.meta.url), 'utf8');
+    const versions = [...source.matchAll(/^\s*node-version:\s*(\d+\.\d+\.\d+)\s*$/gm)].map((match) => match[1]);
+    assert.deepEqual(versions, Array(expectedCount).fill(nodeVersion), workflow);
+  }
+});
+
+test('runtime dependency install is independent, frozen and keeps migration tooling', async () => {
+  const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
+  const sections = dockerfile.split(/^FROM /m);
+  const production = sections.find((part) => part.startsWith('package-manager AS production-dependencies\n'));
+  const build = sections.find((part) => part.startsWith('dependencies AS build\n'));
+  const runtime = sections.find((part) => / AS runtime\n/.test(part));
+  assert.ok(production && build && runtime);
+  assert.match(production, /^RUN pnpm fetch --prod --frozen-lockfile --ignore-scripts$/m);
+  assert.match(production, /^RUN --network=none pnpm install --prod --offline --frozen-lockfile$/m);
+  assert.doesNotMatch(production, /COPY --from=(?:dependencies|build)/);
+  assert.match(build, /^RUN pnpm build$/m);
+  assert.match(runtime, /^COPY --from=production-dependencies --chown=node:node \/app\/node_modules \.\/node_modules$/m);
+  assert.doesNotMatch(runtime, /COPY --from=build[^\n]*node_modules/);
+  assert.match(runtime, /^RUN --network=none --mount=type=bind,from=build,source=\/app\/scripts\/verify-runtime-dependencies\.mjs,target=\/tmp\/verify-runtime-dependencies\.mjs,ro node \/tmp\/verify-runtime-dependencies\.mjs$/m);
+  const verifier = await readFile(new URL('../scripts/verify-runtime-dependencies.mjs', import.meta.url), 'utf8');
+  for (const [binding, module] of [['fs','fs'], ['path','path'], ['crypto','crypto']]) {
+    assert.ok(verifier.includes(`import ${binding} from 'node:${module}';`));
+  }
+  assert.ok(verifier.includes("import { createRequire } from 'node:module';"));
+  assert.doesNotMatch(verifier, /\brequire\s*\(/);
+  for (const [name, version] of [['drizzle-kit', '0.31.10'], ['typescript', '5.9.3']]) {
+    assert.equal(pkg.dependencies[name], version);
+    assert.equal(pkg.devDependencies[name], undefined);
+  }
+  assert.equal(pkg.dependencies.bullmq, '5.81.5');
+  const policy = await readFile(new URL('../pnpm-workspace.yaml', import.meta.url), 'utf8');
+  assert.match(policy, /^minimumReleaseAge: 10080$/m);
+  assert.match(policy, /^minimumReleaseAgeIgnoreMissingTime: false$/m);
+  assert.match(policy, /^trustLockfile: false$/m);
+  assert.match(policy, /^strictDepBuilds: true$/m);
+  assert.match(policy, /^  'recharts@3\.8\.0>es-toolkit': 1\.53\.1$/m);
+  assert.match(policy, /^  '@babel\/core@7\.29\.6>semver': 6\.3\.2$/m);
+  assert.match(policy, /^  '@babel\/helper-compilation-targets@7\.28\.6>semver': 6\.3\.2$/m);
+});
+
+test('unused server image optimizer is disabled; static image sources remain direct', async () => {
+  const config = await readFile(new URL('../next.config.ts', import.meta.url), 'utf8');
+  assert.match(config, /images:\s*\{\s*unoptimized:\s*true\s*\}/);
+  const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
+  assert.match(dockerfile, /^COPY --from=build --chown=node:node .* \/app\/next\.config\.ts \.\/$/m);
 });
