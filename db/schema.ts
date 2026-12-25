@@ -21,6 +21,7 @@ import type { SchedulingPlanReceipt } from '../lib/contracts/scheduling-plan.ts'
 import type { LibraryItemDto } from '../lib/contracts/library.ts';
 import type { LibraryBatchIntent, LibraryBatchReceipt } from '../lib/contracts/library-batch.ts';
 import type { MailEnvelope } from '../lib/contracts/account.ts';
+import { adminAuditActions, adminAuditReasons, adminAuditOutcomes } from '../lib/contracts/admin-audit.ts';
 
 const createdAt = timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
 const updatedAt = timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
@@ -60,6 +61,7 @@ export const users = pgTable('users', {
   accessExpiresAt: timestamp('access_expires_at', { withTimezone: true, mode: 'date' }),
   passwordHash: text('password_hash'),
   authInitialized: boolean('auth_initialized').notNull().default(false),
+  legalReceipt: jsonb('legal_receipt').$type<import('../lib/server/auth/legal.ts').EnrollmentReceipt>(),
   sessionVersion: integer('session_version').notNull().default(0),
   createdAt,
   updatedAt,
@@ -137,8 +139,9 @@ export const accountDeletionTasks = pgTable('account_deletion_tasks', {
   createdAt,
 });
 
-// Registered before external PUT. Unknown outcomes remain held for readback;
-// only completed PUTs with failed metadata can enter automatic compensation.
+// Registered before external PUT. Unknown outcomes remain held for readback.
+// Cleanup-ready intents cover confirmed PUTs with failed metadata, or known
+// owned objects whose media metadata was deleted in the same transaction.
 export const mediaUploadIntents = pgTable('media_upload_intents', {
   id: uuid('id').primaryKey(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
@@ -184,6 +187,7 @@ export const loginRateLimits = pgTable('login_rate_limits', {
   keyHash: text('key_hash').primaryKey(),
   failedCount: integer('failed_count').notNull().default(0),
   windowStartedAt: timestamp('window_started_at', { withTimezone: true, mode: 'date' }).notNull(),
+  reservationId: uuid('reservation_id'),
   updatedAt,
 });
 
@@ -577,4 +581,40 @@ export const billingEntitlements = pgTable('billing_entitlements', {
   updatedAt,
 }, table => [
   primaryKey({ columns: [table.userId, table.mode] }),
+]);
+
+// Pseudonymous immutable admin events survive deletion of business rows.
+// Time precision matches the JS Date cursor; operation UUID breaks ties.
+// No user/content/provider/credential FK or raw request payload is retained.
+export const adminAuditActionEnum = pgEnum('admin_audit_action', adminAuditActions);
+export const adminAuditReasonEnum = pgEnum('admin_audit_reason', adminAuditReasons);
+export const adminAuditOutcomeEnum = pgEnum('admin_audit_outcome', adminAuditOutcomes);
+export const adminAuditEvents = pgTable('admin_audit_events', {
+  operationId: uuid('operation_id').primaryKey(),
+  relatedOperationId: uuid('related_operation_id'),
+  actorRef: text('actor_ref').notNull(),
+  subjectRef: text('subject_ref').notNull(),
+  targetUserRef: text('target_user_ref'),
+  action: adminAuditActionEnum('action').notNull(),
+  reason: adminAuditReasonEnum('reason').notNull(),
+  outcome: adminAuditOutcomeEnum('outcome').notNull(),
+  occurredAt: timestamp('occurred_at',{withTimezone:true,mode:'date',precision:3}).notNull().defaultNow(),
+}, table=>[
+  index('admin_audit_order_idx').on(table.occurredAt,table.operationId),
+  index('admin_audit_user_order_idx').on(table.targetUserRef,table.occurredAt,table.operationId),
+  index('admin_audit_actor_order_idx').on(table.actorRef,table.occurredAt,table.operationId),
+  check('admin_audit_ref_format',sql`${table.actorRef} ~ '^[0-9a-f]{64}$' AND ${table.subjectRef} ~ '^[0-9a-f]{64}$' AND (${table.targetUserRef} IS NULL OR ${table.targetUserRef} ~ '^[0-9a-f]{64}$')`),
+  check('admin_audit_scope',sql`
+    (${table.action} NOT IN ('USER_BLOCK','USER_RESTORE','USER_SET_EXPIRY','USER_UNLIMITED','USER_DELETE','USER_RESET_PASSWORD','USER_REVOKE_SESSIONS')
+      OR (${table.targetUserRef} IS NOT NULL AND ${table.targetUserRef} = ${table.subjectRef}))
+    AND (${table.action} <> 'POST_RESCHEDULE' OR ${table.targetUserRef} IS NOT NULL)
+  `),
+  check('admin_audit_outcome_scope',sql`
+    (${table.relatedOperationId} IS NOT NULL AND ${table.relatedOperationId} <> ${table.operationId} AND ${table.outcome} IN ('REJECTED','FAILED','UNKNOWN'))
+    OR (${table.relatedOperationId} IS NULL AND (
+      (${table.action} = 'USER_DELETE' AND ${table.outcome} = 'CLEANUP_PENDING')
+      OR (${table.action} = 'POST_RESCHEDULE' AND ${table.outcome} IN ('QUEUE_RECONCILE_PENDING','NO_CHANGE'))
+      OR (${table.action} NOT IN ('USER_DELETE','POST_RESCHEDULE') AND ${table.outcome} IN ('DB_COMMITTED','NO_CHANGE'))
+    ))
+  `),
 ]);

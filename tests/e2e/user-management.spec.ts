@@ -1,3 +1,4 @@
+import { requireDisposableFixture } from '../helpers/disposable-fixture.mjs';
 import { test as baseTest, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -12,6 +13,7 @@ import { hashOwnerPassword } from '../../lib/server/auth/password.ts';
 type ManagementRuntime = { backend: string; base: string };
 const test = baseTest.extend<object, { managementRuntime: ManagementRuntime }>({
   managementRuntime: [async ({ browser }, provide) => {
+    await requireDisposableFixture();
     expect(browser.version().length > 0).toBe(true);
     const database = new URL(process.env.DATABASE_URL ?? '');
     expect(['localhost', '127.0.0.1'].includes(database.hostname) && database.pathname === '/planly_test').toBe(true);
@@ -59,10 +61,18 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     await page.getByRole('menuitem', { name: 'Настройки профиля', exact: true }).click();
     await expect(page.getByText('О Lentaro', { exact: true })).toHaveCount(0);
     if (test.info().project.name === 'mobile') await page.getByRole('button', { name: 'Toggle Sidebar', exact: true }).filter({ visible: true }).click();
+    // This nonce-created active ADMIN is intentionally not the configured
+    // owner. The summary is exact-owner-only, while role-authorized tabs remain.
+    expect(`${ids[0]}@example.test` === process.env.OWNER_EMAIL?.trim().toLowerCase()).toBe(false);
+    const dashboard = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/dashboard' && response.request().method() === 'GET');
     await page.getByRole('link', { name: 'Админ-панель', exact: true }).click();
     await expect(page).toHaveURL(`${base}/admin`);
-    await expect(page.getByRole('heading', { name: 'Администрирование', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Панель администратора', level: 1, exact: true })).toBeVisible();
+    expect((await dashboard).status()).toBe(403);
+    await expect(page.getByRole('heading', { name: 'Сводка доступна только владельцу', level: 2, exact: true })).toBeVisible();
+    await expect(page.locator('[data-kpi]')).toHaveCount(0);
     const adminTabs = page.getByRole('navigation', { name: 'Разделы администратора' });
+    await expect(adminTabs.getByRole('link', { name: 'Обзор', exact: true })).toHaveAttribute('aria-current', 'page');
     await adminTabs.getByRole('link', { name: 'Помощь агентам' }).click();
     await expect(page.getByRole('heading', { name: 'Помощь агентам', exact: true })).toBeVisible();
     await expect(adminTabs.getByRole('link', { name: 'Помощь агентам' })).toHaveAttribute('aria-current', 'page');
@@ -95,7 +105,7 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     expect((await api('/api/auth/login', '', 'POST', { email: `${ids[1]}@example.test`, password })).status).toBe(401);
     expect((await api('/api/profile', b)).status).toBe(200);
     await page.reload(); await expect(aRow).toContainText('Заблокирован');
-    await aRow.getByRole('button', { name: 'Восстановить доступ', exact: true }).click();
+    await aRow.getByRole('button', { name: 'Снять блокировку', exact: true }).click();
     const restore = page.waitForResponse(response => new URL(response.url()).pathname === `/api/admin/users/${ids[1]}` && response.request().method() === 'POST');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Подтвердить', exact: true }).click();
     expect((await restore).status()).toBe(200); await expect(aRow).toContainText('Активен');
@@ -105,18 +115,18 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     expect((await api('/admin/users', newA)).status).toBe(307);
     // The server exposes only access-management fields to this administrator.
     const list = await page.evaluate(async () => (await (await fetch('/api/admin/users')).json()).users as Record<string, unknown>[]);
-    expect(list.every(row => Object.keys(row).sort().join(',') === 'accessExpiresAt,accessState,createdAt,displayName,email,id')).toBe(true);
+    expect(list.every(row => Object.keys(row).sort().join(',') === 'accessExpiresAt,accessState,createdAt,displayName,effectiveAccess,email,id')).toBe(true);
     // Exercise the new access/reset/deletion UI against the compiled real server.
     await aRow.getByLabel(`Срок доступа ${ids[1]}@example.test (МСК)`, { exact: true }).fill('2030-01-02T10:00');
     const deadlineResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/admin/users/${ids[1]}` && response.request().method() === 'POST');
     await aRow.getByRole('button', { name: 'Сохранить срок', exact: true }).click();
     expect((await deadlineResponse).status()).toBe(200);
-    await expect(aRow).toContainText('Доступ до');
+    await expect(aRow).toContainText('Ручной срок доступа: до');
     expect((await (await api('/api/access', newA)).json()).expiresAt).toBe('2030-01-02T07:00:00.000Z');
     const unlimitedResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/admin/users/${ids[1]}` && response.request().method() === 'POST');
-    await aRow.getByRole('button', { name: 'Бессрочный доступ', exact: true }).click();
+    await aRow.getByRole('button', { name: 'Снять ограничение по дате', exact: true }).click();
     expect((await unlimitedResponse).status()).toBe(200);
-    await expect(aRow.getByRole('status')).toContainText('Срок доступа обновлён');
+    await expect(aRow.getByRole('status')).toContainText('Ручной срок доступа обновлён');
     expect((await (await api('/api/access', newA)).json()).expiresAt).toBe(null);
     await bRow.getByRole('button', { name: 'Сбросить пароль', exact: true }).click();
     const resetLink = bRow.getByLabel('Одноразовая ссылка сброса', { exact: true });
