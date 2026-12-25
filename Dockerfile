@@ -32,7 +32,8 @@ WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 COPY --from=production-dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/.next ./.next
-COPY --from=build --chown=node:node /app/package.json /app/drizzle.config.ts /app/tsconfig.json ./
+# next start loads the actual config at runtime; build metadata alone is insufficient.
+COPY --from=build --chown=node:node /app/package.json /app/drizzle.config.ts /app/tsconfig.json /app/next.config.ts ./
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/worker ./worker
 COPY --from=build --chown=node:node /app/lib ./lib

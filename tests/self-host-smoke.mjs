@@ -28,6 +28,48 @@ function admitComposeFixture() {
   });
 }
 admitComposeFixture();
+
+// Benign read-only checks on the actual compiled production web fixture.
+// No dev server, malformed exploit input, external URL, or provider call.
+const imageConfig = compose('exec', '-T', 'web', 'node', '-e',
+  "const fs=require('node:fs');const x=JSON.parse(fs.readFileSync('.next/required-server-files.json','utf8'));process.stdout.write(String(fs.existsSync('next.config.ts')&&x.config.images.unoptimized===true));"
+).trim();
+assert.equal(imageConfig, 'true', 'COMPILED_IMAGE_OPTIMIZER_NOT_DISABLED');
+const publicGet = p => fetch(base + p, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+const optimizerProbe = await publicGet('/_next/image?url=%2Fsocial-guide%2Fenabled.png&w=64&q=75');
+assert.equal(optimizerProbe.status, 404, 'UNUSED_IMAGE_OPTIMIZER_STILL_REACHABLE');
+assert.ok(!(optimizerProbe.headers.get('content-type') ?? '').startsWith('image/'));
+const favicon = await publicGet('/favicon.svg');
+assert.equal(favicon.status, 200);
+assert.match(favicon.headers.get('content-type') ?? '', /^image\/svg\+xml/);
+assert.deepEqual(Buffer.from(await favicon.arrayBuffer()), readFileSync(new URL('../public/favicon.svg', import.meta.url)));
+for (const name of ['input', 'max', 'proof', 'finish', 'enabled']) {
+  const image = await publicGet('/social-guide/' + name + '.png');
+  assert.equal(image.status, 200);
+  assert.match(image.headers.get('content-type') ?? '', /^image\/png/);
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), readFileSync(new URL('../public/social-guide/' + name + '.png', import.meta.url)));
+}
+const publicHome = await publicGet('/');
+assert.equal(publicHome.status, 200);
+const homeImages = [...(await publicHome.text()).matchAll(/<img\b[^>]*>/gi)].map(x => x[0]);
+assert.ok(homeImages.some(x => /\bsrc="\/favicon\.svg"/.test(x)));
+assert.ok(homeImages.every(x => !x.includes('/_next/image')));
+const guidePage = await publicGet('/help/social-networks');
+assert.equal(guidePage.status, 200);
+const guideImages = [...(await guidePage.text()).matchAll(/<img\b[^>]*>/gi)].map(x => x[0]);
+assert.ok(guideImages.some(x => /\bsrc="\/favicon\.svg"/.test(x)));
+assert.ok(guideImages.every(x => !x.includes('/_next/image')));
+const compiledGuideSources = [...new Set(guideImages.map(x => /\bsrc="([^"]+)"/.exec(x)?.[1]).filter(x =>
+  typeof x === 'string' && /^\/_next\/static\/media\/[A-Za-z0-9_.-]+\.png$/.test(x)))];
+assert.equal(compiledGuideSources.length, 5);
+for (const src of compiledGuideSources) {
+  const image = await publicGet(src);
+  assert.equal(image.status, 200);
+  assert.match(image.headers.get('content-type') ?? '', /^image\/png/);
+  assert.ok((await image.arrayBuffer()).byteLength > 0);
+}
+console.log('PASS compiled optimizer disabled and static public image delivery unchanged');
+
 const smoke = phase => execFileSync(process.execPath, ['tests/foundation-smoke.mjs'], {
   env: { ...process.env, PLANLY_SMOKE_PHASE: phase }, encoding: 'utf8', timeout: 60000,
 });

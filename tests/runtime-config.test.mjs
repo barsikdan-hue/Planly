@@ -65,3 +65,10 @@ test('runtime dependency install is independent, frozen and keeps migration tool
   assert.match(policy, /^  '@babel\/core@7\.29\.6>semver': 6\.3\.2$/m);
   assert.match(policy, /^  '@babel\/helper-compilation-targets@7\.28\.6>semver': 6\.3\.2$/m);
 });
+
+test('unused server image optimizer is disabled; static image sources remain direct', async () => {
+  const config = await readFile(new URL('../next.config.ts', import.meta.url), 'utf8');
+  assert.match(config, /images:\s*\{\s*unoptimized:\s*true\s*\}/);
+  const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
+  assert.match(dockerfile, /^COPY --from=build --chown=node:node .* \/app\/next\.config\.ts \.\/$/m);
+});

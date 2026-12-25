@@ -87,6 +87,13 @@ function main() {
   }
 
   const nextRoot = path.join(ROOT, '.next');
+  const configSource = real(path.join(ROOT, 'next.config.ts'));
+  need(fs.statSync(configSource).isFile()
+    && /images:\s*\{\s*unoptimized:\s*true\s*\}/.test(fs.readFileSync(configSource,'utf8')),
+    'RUNTIME_IMAGE_OPTIMIZER_CONFIG_MISSING');
+  const requiredServerFiles = json(path.join(nextRoot, 'required-server-files.json'));
+  need(requiredServerFiles.config?.images?.unoptimized === true, 'RUNTIME_COMPILED_OPTIMIZER_CONFIG_MISSING');
+
   const traces = [];
   let walked = 0;
   function walk(dir) {
