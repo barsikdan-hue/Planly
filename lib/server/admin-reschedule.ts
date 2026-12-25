@@ -40,8 +40,8 @@ export function adminRescheduleSnapshot(post: Post, target: Target, account: Acc
     target.id, target.updatedAt.toISOString(), target.scheduledAt.toISOString(),
     account.id, account.bindingRevision, account.connectionGeneration,
     publication.id, publication.updatedAt.toISOString(), publication.status,
-    publication.scheduledAt.toISOString(), publication.nextRetryAt?.toISOString() ?? null,
-    publication.attemptCount, publication.lastAttemptAt?.toISOString() ?? null,
+    publication.scheduledAt.toISOString(), null,
+    publication.attemptCount, null,
   ])).digest('hex');
   return { revision, publication };
 }
