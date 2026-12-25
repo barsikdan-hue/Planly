@@ -61,10 +61,18 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     await page.getByRole('menuitem', { name: 'Настройки профиля', exact: true }).click();
     await expect(page.getByText('О Lentaro', { exact: true })).toHaveCount(0);
     if (test.info().project.name === 'mobile') await page.getByRole('button', { name: 'Toggle Sidebar', exact: true }).filter({ visible: true }).click();
+    // This nonce-created active ADMIN is intentionally not the configured
+    // owner. The summary is exact-owner-only, while role-authorized tabs remain.
+    expect(`${ids[0]}@example.test` === process.env.OWNER_EMAIL?.trim().toLowerCase()).toBe(false);
+    const dashboard = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/dashboard' && response.request().method() === 'GET');
     await page.getByRole('link', { name: 'Админ-панель', exact: true }).click();
     await expect(page).toHaveURL(`${base}/admin`);
-    await expect(page.getByRole('heading', { name: 'Администрирование', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Панель администратора', level: 1, exact: true })).toBeVisible();
+    expect((await dashboard).status()).toBe(403);
+    await expect(page.getByRole('heading', { name: 'Сводка доступна только владельцу', level: 2, exact: true })).toBeVisible();
+    await expect(page.locator('[data-kpi]')).toHaveCount(0);
     const adminTabs = page.getByRole('navigation', { name: 'Разделы администратора' });
+    await expect(adminTabs.getByRole('link', { name: 'Обзор', exact: true })).toHaveAttribute('aria-current', 'page');
     await adminTabs.getByRole('link', { name: 'Помощь агентам' }).click();
     await expect(page.getByRole('heading', { name: 'Помощь агентам', exact: true })).toBeVisible();
     await expect(adminTabs.getByRole('link', { name: 'Помощь агентам' })).toHaveAttribute('aria-current', 'page');

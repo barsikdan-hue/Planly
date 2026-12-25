@@ -63,14 +63,23 @@ test('ADMIN manually shares a single-use invite and USER activates an isolated w
     await page.locator('.profile-button').click();
     await page.getByRole('menuitem', { name: 'Настройки профиля', exact: true }).click();
     if (test.info().project.name === 'mobile') await page.getByRole('button', { name: 'Toggle Sidebar', exact: true }).filter({ visible: true }).click();
+    // The configured owner receives the real read-only dashboard before using
+    // the invitation flow; the new overview must not hide an unavailable API.
+    const dashboard = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/dashboard' && response.request().method() === 'GET');
     await page.getByRole('link', { name: 'Админ-панель', exact: true }).click();
     await expect(page).toHaveURL(`${base}/admin`);
-    await expect(page.getByRole('heading', { name: 'Администрирование', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Панель администратора', level: 1, exact: true })).toBeVisible();
+    expect((await dashboard).status()).toBe(200);
+    await expect(page.getByRole('heading', { name: 'Обзор', level: 2, exact: true })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Снимок на' })).toBeVisible();
+    await expect(page.locator('[data-kpi]')).toHaveCount(4);
+    const inviteLink = page.getByRole('link', { name: 'Пригласить коллегу', exact: true });
+    await expect(inviteLink).toHaveAttribute('href', '/admin/invitations');
     const mounted = page.waitForResponse(response => {
       const referer = response.request().headers().referer;
       return new URL(response.url()).pathname === '/api/admin/invitations' && response.request().method() === 'GET' && Boolean(referer && new URL(referer).pathname === '/admin/invitations');
     });
-    await page.getByRole('link', { name: /Пригласить коллегу/ }).click();
+    await inviteLink.click();
     expect((await mounted).status()).toBe(200);
     await expect(page.getByRole('heading', { name: 'Приглашения', exact: true })).toBeVisible();
     const create = async (email: string) => {
