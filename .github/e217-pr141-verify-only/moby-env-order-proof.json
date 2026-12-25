@@ -1,0 +1,10 @@
+{
+  "conclusion": "Docker merges explicit CLI user env first, then appends unmatched image env entries. Exact scoped override LANG/LC_ALL before unchanged image env.",
+  "lines": [
+    40,
+    59
+  ],
+  "sha256": "2e96269633364c317b4ce6a94c3b666d559d4d7c54720ee92774c4e0ec6f04ac",
+  "status": "OFFICIAL_MOBY_EXACT_ENV_MERGE_SOURCE_READ_ONLY",
+  "url": "https://raw.githubusercontent.com/moby/moby/docker-v29.9.3/daemon/commit.go"
+}

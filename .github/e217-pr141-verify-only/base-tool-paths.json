@@ -1,0 +1,125 @@
+{
+  "base_inventory_sha256": "674cf59dfb18882ee0b45dc9de9e5949b8e8db11fce7fbb7874979bf0e4da743",
+  "base_manifest": "sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6",
+  "descendant_counts": {
+    "opt/yarn-v1.22.22/": 13,
+    "usr/local/lib/node_modules/corepack/": 58,
+    "usr/local/lib/node_modules/npm/": 2463
+  },
+  "entries": {
+    "opt/yarn-v1.22.22": {
+      "layer": 3,
+      "mode": "0o755",
+      "path": "opt/yarn-v1.22.22",
+      "size": 0,
+      "target": null,
+      "type": "directory"
+    },
+    "opt/yarn-v1.22.22/package.json": {
+      "layer": 3,
+      "manifest_sha256": "9533b84eaaeea708ab99bcf92772bc81c7389f90a04f8b0188c163f9b3b621c3",
+      "mode": "0o644",
+      "package": "yarn",
+      "path": "opt/yarn-v1.22.22/package.json",
+      "size": 634,
+      "target": null,
+      "type": "file",
+      "version": "1.22.22"
+    },
+    "usr/local/bin/corepack": {
+      "layer": 2,
+      "mode": "0o777",
+      "path": "usr/local/bin/corepack",
+      "size": 0,
+      "target": "../lib/node_modules/corepack/dist/corepack.js",
+      "type": "symlink"
+    },
+    "usr/local/bin/node": {
+      "layer": 2,
+      "mode": "0o755",
+      "path": "usr/local/bin/node",
+      "size": 124721368,
+      "target": null,
+      "type": "file"
+    },
+    "usr/local/bin/nodejs": {
+      "layer": 2,
+      "mode": "0o777",
+      "path": "usr/local/bin/nodejs",
+      "size": 0,
+      "target": "/usr/local/bin/node",
+      "type": "symlink"
+    },
+    "usr/local/bin/npm": {
+      "layer": 2,
+      "mode": "0o777",
+      "path": "usr/local/bin/npm",
+      "size": 0,
+      "target": "../lib/node_modules/npm/bin/npm-cli.js",
+      "type": "symlink"
+    },
+    "usr/local/bin/npx": {
+      "layer": 2,
+      "mode": "0o777",
+      "path": "usr/local/bin/npx",
+      "size": 0,
+      "target": "../lib/node_modules/npm/bin/npx-cli.js",
+      "type": "symlink"
+    },
+    "usr/local/bin/yarn": {
+      "layer": 3,
+      "mode": "0o777",
+      "path": "usr/local/bin/yarn",
+      "size": 0,
+      "target": "/opt/yarn-v1.22.22/bin/yarn",
+      "type": "symlink"
+    },
+    "usr/local/bin/yarnpkg": {
+      "layer": 3,
+      "mode": "0o777",
+      "path": "usr/local/bin/yarnpkg",
+      "size": 0,
+      "target": "/opt/yarn-v1.22.22/bin/yarnpkg",
+      "type": "symlink"
+    },
+    "usr/local/lib/node_modules/corepack": {
+      "layer": 2,
+      "mode": "0o755",
+      "path": "usr/local/lib/node_modules/corepack",
+      "size": 0,
+      "target": null,
+      "type": "directory"
+    },
+    "usr/local/lib/node_modules/corepack/package.json": {
+      "layer": 2,
+      "manifest_sha256": "75263c04afcfc2acecfab8baab4e03a11f6f396cff3e83fb375936123fb57dcd",
+      "mode": "0o644",
+      "package": "corepack",
+      "path": "usr/local/lib/node_modules/corepack/package.json",
+      "size": 2879,
+      "target": null,
+      "type": "file",
+      "version": "0.37.0"
+    },
+    "usr/local/lib/node_modules/npm": {
+      "layer": 2,
+      "mode": "0o755",
+      "path": "usr/local/lib/node_modules/npm",
+      "size": 0,
+      "target": null,
+      "type": "directory"
+    },
+    "usr/local/lib/node_modules/npm/package.json": {
+      "layer": 2,
+      "manifest_sha256": "7c04bf69824d17a1db64defd3a9a86d538781bf2d6ca2764e3f1143fa5b71166",
+      "mode": "0o644",
+      "package": "npm",
+      "path": "usr/local/lib/node_modules/npm/package.json",
+      "size": 6706,
+      "target": null,
+      "type": "file",
+      "version": "10.9.9"
+    }
+  },
+  "status": "OFFICIAL_PINNED_LAYERS_2_3_EXACT_TOOL_PATHS_NOT_FINAL_IMAGE"
+}

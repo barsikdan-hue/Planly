@@ -1,0 +1,651 @@
+{
+  "lock_sha256": "3e14f212e29e953b83d92592a9e9849e5580d2e160be2f47c482cf79f8fc35e2",
+  "note": "Only immutable official tar member path SHA size and exact signature offsets rebound to exact new lock integrity and static prod closure. Every fresh OCI byte still scanned; other/new files strict. Not image safety.",
+  "old_graph_allowlist_reused": false,
+  "old_immutable_public_member_proof_sha256": "b4122a8f75a2b3661d10a52da8d34a7ffe283127f609784a9f3001ada1d78759",
+  "previous_same_lock_proof_sha256": "e9940aab085429c31b079482f602bb932856e129db915f8a072896ba44fb8407",
+  "records": [
+    {
+      "bytes": 9347072,
+      "classification": "UPSTREAM_EXACT_LIKELY_NONCREDENTIAL_CSS_SUBSTRING",
+      "details": [
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "size"
+          ],
+          "length": 82,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 5796310,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "image"
+          ],
+          "length": 71,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 5799366,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "composite"
+          ],
+          "length": 86,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 5811455,
+          "preceding_ascii_word_char": true
+        }
+      ],
+      "file_sha256": "82afa0d18098bef823ba5b5c89bb5cfbea1a25f0721416d29a9dd7ba73fd237d",
+      "matches": [
+        {
+          "category": "SERVICE_SK",
+          "length": 82,
+          "offset": 5796310
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 71,
+          "offset": 5799366
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 86,
+          "offset": 5811455
+        }
+      ],
+      "member": "package/bin/esbuild",
+      "new_lock_integrity": "sha512-UYqiqemphJcNsFEskc73jQ7B9jgwjWrSayxawS6UVFZGWrAAtkzjxSqnoclCXxWtfwLdzU+vTpcNYhpn43uP1w==",
+      "package": "@esbuild/linux-x64",
+      "path": "app/node_modules/.pnpm/@esbuild+linux-x64@0.18.20/node_modules/@esbuild/linux-x64/bin/esbuild",
+      "public_metadata_sha256": "21dce2027a95270974ca42f9bcf215841b14ea39bd91f3d0f170da57115e9e96",
+      "public_tarball_bytes": 3923240,
+      "public_tarball_sha256": "d755469b986aa73c7db75cb7714d6ea009016fe4a923a50945aeb9117eb176a2",
+      "source_public_proof": {
+        "kind": "IMMUTABLE_OFFICIAL_TARBALL_RECEIPT_REBOUND",
+        "receipt_sha256": "7221804e08bbb5d527ae709bc9da5f307a6fdb46b0e75e3b2de539739fdf5b9e"
+      },
+      "version": "0.18.20"
+    },
+    {
+      "bytes": 10358936,
+      "classification": "UPSTREAM_EXACT_LIKELY_NONCREDENTIAL_CSS_SUBSTRING",
+      "details": [
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "size"
+          ],
+          "length": 70,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6398652,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "image"
+          ],
+          "length": 142,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6401427,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "origin"
+          ],
+          "length": 141,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6404609,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "position"
+          ],
+          "length": 141,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6410902,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "composite"
+          ],
+          "length": 184,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6414413,
+          "preceding_ascii_word_char": true
+        }
+      ],
+      "file_sha256": "bab29b2ca7a9e89b67cf720b77b2d743f9f31f5cf0d5bd74ee8c8de30ced7014",
+      "matches": [
+        {
+          "category": "SERVICE_SK",
+          "length": 70,
+          "offset": 6398652
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 142,
+          "offset": 6401427
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 141,
+          "offset": 6404609
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 141,
+          "offset": 6410902
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 184,
+          "offset": 6414413
+        }
+      ],
+      "member": "package/bin/esbuild",
+      "new_lock_integrity": "sha512-uqZMTLr/zR/ed4jIGnwSLkaHmPjOjJvnm6TVVitAa08SLS9Z0VM8wIRx7gWbJB5/J54YuIMInDquWyYvQLZkgw==",
+      "package": "@esbuild/linux-x64",
+      "path": "app/node_modules/.pnpm/@esbuild+linux-x64@0.25.12/node_modules/@esbuild/linux-x64/bin/esbuild",
+      "public_metadata_sha256": "fbe354283efc0fe2ff022119e42a3d5dba299676426dcae05f1d0fcced689860",
+      "public_tarball_bytes": 4395720,
+      "public_tarball_sha256": "f7efc127658a108dcda9d4210b01804ee8f5d6b3acbd6d63f20aa51d3b50bd5f",
+      "source_public_proof": {
+        "kind": "IMMUTABLE_OFFICIAL_TARBALL_RECEIPT_REBOUND",
+        "receipt_sha256": "7221804e08bbb5d527ae709bc9da5f307a6fdb46b0e75e3b2de539739fdf5b9e"
+      },
+      "version": "0.25.12"
+    },
+    {
+      "bytes": 11366512,
+      "classification": "UPSTREAM_EXACT_LIKELY_NONCREDENTIAL_CSS_SUBSTRING",
+      "details": [
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "size"
+          ],
+          "length": 70,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6873650,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "image"
+          ],
+          "length": 142,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6876577,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "origin"
+          ],
+          "length": 141,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6879902,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "position"
+          ],
+          "length": 141,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6886519,
+          "preceding_ascii_word_char": true
+        },
+        {
+          "category": "SERVICE_SK",
+          "elf_sections": [
+            ".rodata"
+          ],
+          "following_delimiter_kind": "ascii_nonword",
+          "known_css_word_after_sk_hyphen": [
+            "composite"
+          ],
+          "length": 184,
+          "lexical_prefix_matches": [
+            "MASK",
+            "ASK"
+          ],
+          "offset": 6890355,
+          "preceding_ascii_word_char": true
+        }
+      ],
+      "file_sha256": "aafacdf135322bf47c882a4ea4db33d0375583f5b9c3fd2d4e12258e470568be",
+      "matches": [
+        {
+          "category": "SERVICE_SK",
+          "length": 70,
+          "offset": 6873650
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 142,
+          "offset": 6876577
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 141,
+          "offset": 6879902
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 141,
+          "offset": 6886519
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 184,
+          "offset": 6890355
+        }
+      ],
+      "member": "package/bin/esbuild",
+      "new_lock_integrity": "sha512-us0dSb9iFxIi8srnpl931Nvs65it/Jd2a2K3qs7fz2WfGPHqzfzZTfec7oxZJRNPXPnNYZtanmRc4AL/JwVzHQ==",
+      "package": "@esbuild/linux-x64",
+      "path": "app/node_modules/.pnpm/@esbuild+linux-x64@0.28.0/node_modules/@esbuild/linux-x64/bin/esbuild",
+      "public_metadata_sha256": "5ba26b423a551abf4ba776b1531d7ffb7b73e3d81cd83d3d189a78187805d268",
+      "public_tarball_bytes": 4717499,
+      "public_tarball_sha256": "e94bf1c7f44197b22cf6a787578eca9af805aa9624104488252de2a765c6a4f0",
+      "source_public_proof": {
+        "kind": "IMMUTABLE_OFFICIAL_TARBALL_RECEIPT_REBOUND",
+        "receipt_sha256": "7221804e08bbb5d527ae709bc9da5f307a6fdb46b0e75e3b2de539739fdf5b9e"
+      },
+      "version": "0.28.0"
+    },
+    {
+      "bytes": 18891264,
+      "classification": "FRESH_UPSTREAM_EXACT_CSS_MASK_PROPERTY_SUBSTRING_IN_READONLY_RODATA",
+      "details": [
+        {
+          "length": 244,
+          "offset": 16162724,
+          "public_css_prefix": "mask-type",
+          "section": ".rodata"
+        }
+      ],
+      "file_sha256": "b0c697d2c03b0da57649e2243be4b2a42c7f35a28c7fc97dfda94b22c26869cc",
+      "matches": [
+        {
+          "category": "SERVICE_SK",
+          "length": 244,
+          "offset": 16162724
+        }
+      ],
+      "member": "package/lib/libvips-cpp.so.8.18.8",
+      "new_lock_integrity": "sha512-3VGDsRGFGVidz6AIeLWYxNlo6yZizVkEr0O3dgex6rsNHtCm6jgIj6bseSfOamn8Nq/Hcw6JZ9TxTT5ASjy+Sg==",
+      "package": "@img/sharp-libvips-linux-x64",
+      "path": "app/node_modules/.pnpm/@img+sharp-libvips-linux-x64@1.3.5/node_modules/@img/sharp-libvips-linux-x64/lib/libvips-cpp.so.8.18.8",
+      "public_metadata_sha256": "a69c2a79bf903e757278cafdddbb1cc9ce53e1bbb7c63686898d7817cc7e5b13",
+      "public_tarball_bytes": 8324796,
+      "public_tarball_sha256": "608d489355053a22215a3f6cf0f5741f907c3b5ff38b7fb5c9f4e84e8298e008",
+      "source_public_proof": {
+        "kind": "FRESH_OFFICIAL_REGISTRY_TARBALL_SRI_VERIFIED",
+        "metadata_url": "https://registry.npmjs.org/%40img%2Fsharp-libvips-linux-x64/1.3.5",
+        "tarball_url": "https://registry.npmjs.org/@img/sharp-libvips-linux-x64/-/sharp-libvips-linux-x64-1.3.5.tgz"
+      },
+      "version": "1.3.5"
+    },
+    {
+      "bytes": 103767488,
+      "classification": "FRESH_UPSTREAM_EXACT_CSS_MASK_PROPERTY_SUBSTRING_IN_READONLY_RODATA",
+      "details": [
+        {
+          "length": 46,
+          "offset": 5774898,
+          "public_css_prefix": "mask-border",
+          "section": ".rodata"
+        },
+        {
+          "length": 78,
+          "offset": 5795522,
+          "public_css_prefix": "mask-box-image",
+          "section": ".rodata"
+        },
+        {
+          "length": 47,
+          "offset": 5811714,
+          "public_css_prefix": "mask-border",
+          "section": ".rodata"
+        },
+        {
+          "length": 61,
+          "offset": 5844722,
+          "public_css_prefix": "mask-border-mode",
+          "section": ".rodata"
+        },
+        {
+          "length": 78,
+          "offset": 5857138,
+          "public_css_prefix": "mask-border",
+          "section": ".rodata"
+        },
+        {
+          "length": 253,
+          "offset": 9141131,
+          "public_css_prefix": "mask-image",
+          "section": ".rodata"
+        },
+        {
+          "length": 248,
+          "offset": 9141391,
+          "public_css_prefix": "mask-box-image-source",
+          "section": ".rodata"
+        },
+        {
+          "length": 256,
+          "offset": 10598796,
+          "public_css_prefix": "mask-box-image-slice",
+          "section": ".rodata"
+        },
+        {
+          "length": 82,
+          "offset": 10599061,
+          "public_css_prefix": "mask-composite",
+          "section": ".rodata"
+        }
+      ],
+      "file_sha256": "2c2c7369f16ee41ac64c2090f3b6d73ab0e628c9a3cb1b9013c5206d25cb507b",
+      "matches": [
+        {
+          "category": "SERVICE_SK",
+          "length": 46,
+          "offset": 5774898
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 78,
+          "offset": 5795522
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 47,
+          "offset": 5811714
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 61,
+          "offset": 5844722
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 78,
+          "offset": 5857138
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 253,
+          "offset": 9141131
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 248,
+          "offset": 9141391
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 256,
+          "offset": 10598796
+        },
+        {
+          "category": "SERVICE_SK",
+          "length": 82,
+          "offset": 10599061
+        }
+      ],
+      "member": "package/next-swc.linux-x64-gnu.node",
+      "new_lock_integrity": "sha512-vT0YsV7Q6Jlo5f3ChUAaYsAJQXQu5rxvIFktzmu9lxsnYKODGUT2PYW+LQrIn6MuDG6GF5JqeR71PainF0VmSg==",
+      "package": "@next/swc-linux-x64-gnu",
+      "path": "app/node_modules/.pnpm/@next+swc-linux-x64-gnu@16.5.2/node_modules/@next/swc-linux-x64-gnu/next-swc.linux-x64-gnu.node",
+      "public_metadata_sha256": "2d9c912110a3489311c4b61c0e1f65e2cda42cf4285f430f36b3545b88ca244a",
+      "public_tarball_bytes": 37313690,
+      "public_tarball_sha256": "51bcbe1c892d37613932390e3251f572835a4ebb33cba733497b822f71e6d0d4",
+      "source_public_proof": {
+        "kind": "FRESH_OFFICIAL_REGISTRY_TARBALL_SRI_VERIFIED",
+        "metadata_url": "https://registry.npmjs.org/%40next%2Fswc-linux-x64-gnu/16.5.2",
+        "tarball_url": "https://registry.npmjs.org/@next/swc-linux-x64-gnu/-/swc-linux-x64-gnu-16.5.2.tgz"
+      },
+      "version": "16.5.2"
+    },
+    {
+      "bytes": 2956135,
+      "classification": "literal public CLI error message, generic username/password/host placeholders; no real target",
+      "details": [],
+      "file_sha256": "5c39a62e2e5fc1554b8e423b1ffe453ccc975e0ccca0090f0cf3210aeb6c49fc",
+      "matches": [
+        {
+          "category": "AUTH_DATABASE_URI",
+          "length": 27,
+          "offset": 2838608
+        }
+      ],
+      "member": "package/api.js",
+      "new_lock_integrity": "sha512-7OZcmQUrdGI+DUNNsKBn1aW8qSoKuTH7d0mYgSP8bAzdFzKoovxEFnoGQp2dVs82EOJeYycqRtciopszwUf8bw==",
+      "package": "drizzle-kit",
+      "path": "app/node_modules/.pnpm/drizzle-kit@0.31.10/node_modules/drizzle-kit/api.js",
+      "public_metadata_sha256": "7fc04e06771366a959a654a2a2def8f8c2cac9666c06175a0d1db41b371add0d",
+      "public_tarball_bytes": 1638315,
+      "public_tarball_sha256": "dbfcac9baf43a591b2652b43f46b12d8fb21b80ba4c8103b919dd29d15d0270d",
+      "source_public_proof": {
+        "kind": "IMMUTABLE_OFFICIAL_TARBALL_RECEIPT_REBOUND",
+        "receipt_sha256": "31e8df64c301692ae5db394c0bdf709a1883df1c02b74c0556015cb4ed77c237"
+      },
+      "version": "0.31.10"
+    },
+    {
+      "bytes": 2946338,
+      "classification": "literal public CLI error message, generic username/password/host placeholders; no real target",
+      "details": [],
+      "file_sha256": "680719eabea08e3e7155c822adcaf9343b3d9b30a9baea935be8de8069bcee4e",
+      "matches": [
+        {
+          "category": "AUTH_DATABASE_URI",
+          "length": 27,
+          "offset": 2832354
+        }
+      ],
+      "member": "package/api.mjs",
+      "new_lock_integrity": "sha512-7OZcmQUrdGI+DUNNsKBn1aW8qSoKuTH7d0mYgSP8bAzdFzKoovxEFnoGQp2dVs82EOJeYycqRtciopszwUf8bw==",
+      "package": "drizzle-kit",
+      "path": "app/node_modules/.pnpm/drizzle-kit@0.31.10/node_modules/drizzle-kit/api.mjs",
+      "public_metadata_sha256": "7fc04e06771366a959a654a2a2def8f8c2cac9666c06175a0d1db41b371add0d",
+      "public_tarball_bytes": 1638315,
+      "public_tarball_sha256": "dbfcac9baf43a591b2652b43f46b12d8fb21b80ba4c8103b919dd29d15d0270d",
+      "source_public_proof": {
+        "kind": "IMMUTABLE_OFFICIAL_TARBALL_RECEIPT_REBOUND",
+        "receipt_sha256": "31e8df64c301692ae5db394c0bdf709a1883df1c02b74c0556015cb4ed77c237"
+      },
+      "version": "0.31.10"
+    },
+    {
+      "bytes": 3693410,
+      "classification": "literal public CLI error message, generic username/password/host placeholders; no real target",
+      "details": [],
+      "file_sha256": "44f5420e63c88e13e750f5233878b054e262c3223bd94eabf6ac05b2ae77abd7",
+      "matches": [
+        {
+          "category": "AUTH_DATABASE_URI",
+          "length": 27,
+          "offset": 3164058
+        }
+      ],
+      "member": "package/bin.cjs",
+      "new_lock_integrity": "sha512-7OZcmQUrdGI+DUNNsKBn1aW8qSoKuTH7d0mYgSP8bAzdFzKoovxEFnoGQp2dVs82EOJeYycqRtciopszwUf8bw==",
+      "package": "drizzle-kit",
+      "path": "app/node_modules/.pnpm/drizzle-kit@0.31.10/node_modules/drizzle-kit/bin.cjs",
+      "public_metadata_sha256": "7fc04e06771366a959a654a2a2def8f8c2cac9666c06175a0d1db41b371add0d",
+      "public_tarball_bytes": 1638315,
+      "public_tarball_sha256": "dbfcac9baf43a591b2652b43f46b12d8fb21b80ba4c8103b919dd29d15d0270d",
+      "source_public_proof": {
+        "kind": "IMMUTABLE_OFFICIAL_TARBALL_RECEIPT_REBOUND",
+        "receipt_sha256": "31e8df64c301692ae5db394c0bdf709a1883df1c02b74c0556015cb4ed77c237"
+      },
+      "version": "0.31.10"
+    },
+    {
+      "bytes": 4932,
+      "classification": "three public README parse/config code examples; generic username/password and reserved example domain confirmed, no values retained",
+      "details": [],
+      "file_sha256": "c2cba494f78d950f91ec21298bbf60a949dc379d4f873ffe3ee319c918a175e0",
+      "matches": [
+        {
+          "category": "AUTH_DATABASE_URI",
+          "length": 42,
+          "offset": 474
+        },
+        {
+          "category": "AUTH_DATABASE_URI",
+          "length": 42,
+          "offset": 1579
+        },
+        {
+          "category": "AUTH_DATABASE_URI",
+          "length": 42,
+          "offset": 1892
+        }
+      ],
+      "member": "package/README.md",
+      "new_lock_integrity": "sha512-XwWDGcLRGCXAR8F/AM5bG7Q+A3Wm2s6QeEjlOKZLlH3UYcguiqCWKyWXVag5TLTIjR7oOJUY8kcADaZgWPyLeg==",
+      "package": "pg-connection-string",
+      "path": "app/node_modules/.pnpm/pg-connection-string@2.14.0/node_modules/pg-connection-string/README.md",
+      "public_metadata_sha256": "fd05f198783fc80ead8fb3b9f0ade099c4c693d1ffb512fc1399dc805b59cc6e",
+      "public_tarball_bytes": 5825,
+      "public_tarball_sha256": "314e8be01b0c5217f51b51a8d334ddbb41d84de437e1296e2608b97dc1dfc120",
+      "source_public_proof": {
+        "kind": "IMMUTABLE_OFFICIAL_TARBALL_RECEIPT_REBOUND",
+        "receipt_sha256": "31e8df64c301692ae5db394c0bdf709a1883df1c02b74c0556015cb4ed77c237"
+      },
+      "version": "2.14.0"
+    },
+    {
+      "bytes": 13094,
+      "classification": "public README commented URI-to-config transform example, generic DB user/host placeholders, nonnumeric hash placeholder port, illustrative (no actual endpoint). Password not assumed generic by dictionary; no raw credential text retained.",
+      "details": [],
+      "file_sha256": "9d7028ff70e7cddeb97e7a2fda222e12c0e52fe954baf640d62d29880d9628bb",
+      "matches": [
+        {
+          "category": "AUTH_DATABASE_URI",
+          "length": 32,
+          "offset": 2051
+        }
+      ],
+      "member": "package/README.md",
+      "new_lock_integrity": "sha512-gKtPkFdQPU3DksooVLi9LsjZxrsBUZIpa+7aVx+LV5pNh0KzP4Zleud2po+ConrxbuXGBJ6Hfer6hdgpIBpBaw==",
+      "package": "pg-pool",
+      "path": "app/node_modules/.pnpm/pg-pool@3.14.0_pg@8.23.0/node_modules/pg-pool/README.md",
+      "public_metadata_sha256": "2306b78d03e80e7d89d63647ca46109cd8f1f9980a432de906e279205538106d",
+      "public_tarball_bytes": 9579,
+      "public_tarball_sha256": "0b0b8729c09d5eaa059313c9c3d11efc8907441386bbf86ccc57e1298c6ce71a",
+      "source_public_proof": {
+        "kind": "IMMUTABLE_OFFICIAL_TARBALL_RECEIPT_REBOUND",
+        "receipt_sha256": "31e8df64c301692ae5db394c0bdf709a1883df1c02b74c0556015cb4ed77c237"
+      },
+      "version": "3.14.0"
+    }
+  ],
+  "source_head": "dd497f61858324c0f3f77d4c9c1554e6275c9951",
+  "static_excluded_records": 6,
+  "status": "NEW_LOCK_PUBLIC_FILE_PROOF_PENDING_ACTUAL_GRAPH",
+  "unresolved": []
+}

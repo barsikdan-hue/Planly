@@ -1,0 +1,29 @@
+# Omit unused global package managers from the merged terminal filesystem.
+# Builder stages are unchanged. Inherited immutable base layer bytes remain.
+# Exact Node 22.24 bookworm image paths/manifests; fail on a changed base layout.
+RUN --network=none set -eu; \
+    for directory in /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v1.22.22; do \
+        test -d "$directory"; test ! -L "$directory"; test "$(readlink -f "$directory")" = "$directory"; \
+        test -f "$directory/package.json"; test ! -L "$directory/package.json"; \
+    done; \
+    printf '%s  %s\n' \
+        7c04bf69824d17a1db64defd3a9a86d538781bf2d6ca2764e3f1143fa5b71166 /usr/local/lib/node_modules/npm/package.json \
+        75263c04afcfc2acecfab8baab4e03a11f6f396cff3e83fb375936123fb57dcd /usr/local/lib/node_modules/corepack/package.json \
+        9533b84eaaeea708ab99bcf92772bc81c7389f90a04f8b0188c163f9b3b621c3 /opt/yarn-v1.22.22/package.json | sha256sum -c -; \
+    test "$(readlink /usr/local/bin/npm)" = ../lib/node_modules/npm/bin/npm-cli.js; \
+    test "$(readlink /usr/local/bin/npx)" = ../lib/node_modules/npm/bin/npx-cli.js; \
+    test "$(readlink /usr/local/bin/corepack)" = ../lib/node_modules/corepack/dist/corepack.js; \
+    test "$(readlink /usr/local/bin/yarn)" = /opt/yarn-v1.22.22/bin/yarn; \
+    test "$(readlink /usr/local/bin/yarnpkg)" = /opt/yarn-v1.22.22/bin/yarnpkg; \
+    test ! -e /usr/local/bin/pnpm; test ! -L /usr/local/bin/pnpm; \
+    test ! -e /usr/local/bin/pnpx; test ! -L /usr/local/bin/pnpx; \
+    rm -- /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg; \
+    rm -rf -- /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v1.22.22; \
+    for removed in /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v1.22.22; do \
+        test ! -e "$removed"; test ! -L "$removed"; \
+    done; \
+    for manager in npm npx corepack yarn yarnpkg pnpm pnpx; do \
+        if command -v "$manager" >/dev/null 2>&1; then exit 1; fi; \
+    done; \
+    test -x /usr/local/bin/node; test "$(readlink /usr/local/bin/nodejs)" = /usr/local/bin/node; \
+    test -x /usr/local/bin/docker-entrypoint.sh; test "$(node --version)" = v22.24.0
