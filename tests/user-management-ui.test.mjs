@@ -21,7 +21,7 @@ test('cancelled confirmation never changes access; confirmed block updates the e
   button('Заблокировать').props.onClick();await app.settle();
   await button('Подтвердить').props.onClick();await app.settle();
   assert.deepEqual(writes,[{url:'/api/admin/users/fixture-user',body:{action:'block'}}]);
-  assert.ok(button('Восстановить доступ'));assert.ok(find(app.tree,n=>n.props?.role==='status'));
+  assert.ok(button('Снять блокировку'));assert.ok(find(app.tree,n=>n.props?.role==='status'));
 });
 test('expired ADMIN mutation cannot show success or retain a colleague action',async()=>{
   const redirects=[];await setup(async()=>Response.json({error:'Unauthorized'},{status:401}));
@@ -34,7 +34,7 @@ test('two confirmation callbacks while one mutation is pending send only once',a
   await setup(async()=>{writes++;await held;return Response.json({user:{...colleague,accessState:'BLOCKED'}});});
   button('Заблокировать').props.onClick();await app.settle();const confirm=button('Подтвердить').props.onClick;
   const first=confirm(),second=confirm();assert.equal(writes,1);
-  release();await Promise.all([first,second]);await app.settle();assert.ok(button('Восстановить доступ'));
+  release();await Promise.all([first,second]);await app.settle();assert.ok(button('Снять блокировку'));
 });
 
 test('admin narrows the list locally by name, email and status and can recover an empty result',async()=>{
@@ -65,4 +65,60 @@ test('admin narrows the list locally by name, email and status and can recover a
   assert.doesNotMatch(text(app.tree),/anna@example/);
   assert.match(text(app.tree),/colleague@example/);
   assert.equal(reads,1);
+});
+
+test('admin sees account, manual and paid rights as independent facts and no delivery promise', async()=>{
+  globalThis.window={location:{assign(){}}};
+  globalThis.fetch=async()=>Response.json({users:[{...colleague,billing:{mode:'TEST',emailVerified:false,pending:1,confirmed:0,paidThrough:null},effectiveAccess:{canPublish:false,reason:'EMAIL_UNVERIFIED'}}]});
+  app=createHarness(()=>UserManagement());await app.settle();
+  const rendered=text(app.tree);
+  assert.match(rendered,/Активен/);
+  assert.match(rendered,/Оплаченных периодов нет/);
+  assert.match(rendered,/Право на публикации по условиям аккаунта: нет/);
+  assert.match(rendered,/Почта не подтверждена/);
+  assert.match(rendered,/не подтверждает доступность соцсети/);
+});
+
+test('block then restore keep the current server billing row and pending filter',async()=>{
+  const writes=[];const known={...colleague,billing:{mode:'TEST',emailVerified:true,pending:1,confirmed:2,paidThrough:'2099-01-01T00:00:00Z'},effectiveAccess:{canPublish:true,reason:'ALLOWED'}};
+  globalThis.window={location:{assign(){}}};globalThis.fetch=async(_url,init)=>{
+    if(init?.method!=='POST')return Response.json({users:[known]});
+    const {action}=JSON.parse(init.body);writes.push(action);
+    return Response.json({user:{...known,accessState:action==='block'?'BLOCKED':'ACTIVE',billing:{...known.billing,paidThrough:action==='block'?known.billing.paidThrough:'2099-02-01T00:00:00Z'},effectiveAccess:action==='block'?{canPublish:false,reason:'ACCOUNT_BLOCKED'}:known.effectiveAccess}});
+  };
+  app=createHarness(()=>UserManagement());await app.settle();
+  find(app.tree,node=>node.type==='select').props.onChange({target:{value:'pending'}});await app.settle();
+  button('Заблокировать').props.onClick();await app.settle();await button('Подтвердить').props.onClick();await app.settle();
+  assert.match(text(app.tree),/Найдено 1 из 1/);assert.match(text(app.tree),/Оплаченный период до/);assert.match(text(app.tree),/Право на публикации по условиям аккаунта: нет/);
+  button('Снять блокировку').props.onClick();await app.settle();await button('Подтвердить').props.onClick();await app.settle();
+  assert.match(text(app.tree),/Найдено 1 из 1/);assert.match(text(app.tree),/Оплаченный период до/);assert.match(text(app.tree),/Право на публикации по условиям аккаунта: есть/);assert.deepEqual(writes,['block','restore']);
+});
+
+test('unblocking does not promise login or publication access when other account requirements are unmet', async()=>{
+  const blocked={...colleague,accessState:'BLOCKED',accessExpiresAt:'2020-01-01T00:00:00Z',billing:{mode:'TEST',emailVerified:false,pending:1,confirmed:0,paidThrough:null},effectiveAccess:{canPublish:false,reason:'ACCOUNT_BLOCKED'}};
+  const restored={...blocked,accessState:'ACTIVE',effectiveAccess:{canPublish:false,reason:'MANUAL_ACCESS_EXPIRED'}};
+  const writes=[];
+  globalThis.window={location:{assign(){}}};
+  globalThis.fetch=async(_url,init)=>{
+    if(init?.method!=='POST')return Response.json({users:[blocked]});
+    writes.push(JSON.parse(init.body));
+    return Response.json({user:restored});
+  };
+  app=createHarness(()=>UserManagement());await app.settle();
+  button('Снять блокировку').props.onClick();await app.settle();
+  const dialog=find(app.tree,n=>n.props?.role==='alertdialog');
+  assert.match(text(dialog),/Снять блокировку\?/);
+  assert.match(text(dialog),/Старые сессии останутся недействительными/);
+  assert.match(text(dialog),/Подтверждение почты проверяется отдельно/);
+  assert.match(text(dialog),/Ручной срок и оплаченный период не изменятся/);
+  button('Подтвердить').props.onClick();await app.settle();
+  assert.deepEqual(writes,[{action:'restore'}]);
+  const notice=text(find(app.tree,n=>n.props?.role==='status'));
+  assert.match(notice,/Блокировка снята/);
+  assert.match(notice,/нужна новая авторизация/);
+  assert.match(notice,/Подтверждение почты, ручной срок и оплаченный период не изменены/);
+  assert.doesNotMatch(notice,/Доступ восстановлен|сможет войти/);
+  assert.match(text(app.tree),/Оплаченных периодов нет/);
+  assert.match(text(app.tree),/Право на публикации по условиям аккаунта: нет/);
+  assert.match(text(app.tree),/Ручной срок истёк/);
 });

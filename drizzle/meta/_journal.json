@@ -176,6 +176,41 @@
       "when": 1796881287783,
       "tag": "0024_m2_invoice_merchant",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797953950681,
+      "tag": "0025_enrollment_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798119374936,
+      "tag": "0026_login_admission_reservation",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798179714518,
+      "tag": "0027_admin_audit_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798189265076,
+      "tag": "0028_vk_video_publication_stages",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798189265077,
+      "tag": "0029_vk_video_mutation_intents",
+      "breakpoints": true
     }
   ]
 }

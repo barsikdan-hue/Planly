@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 // Native PostgreSQL: catches duplicate intent, mutable replay, resurrection and incomplete rollback.
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';

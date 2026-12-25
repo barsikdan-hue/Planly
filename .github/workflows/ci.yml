@@ -34,8 +34,9 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     env:
-      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/planly_test
-      REDIS_URL: redis://127.0.0.1:6379
+      DATABASE_URL: postgresql://planly_test_runner:ci-fixture-only@127.0.0.1:5432/planly_test
+      REDIS_URL: redis://127.0.0.1:6379/15
+      PLANLY_TEST_ALLOW_DESTRUCTIVE: disposable-fixture-v1
       NODE_ENV: test
       OWNER_EMAIL: owner@example.test
       OWNER_PASSWORD_HASH: scrypt$1$16384$8$1$MRKHWrP9j2HsWqyI1-1eWg$HUYq2oQbrO3ToeGuVS_BBUCpewsP5WFCjbUfrYLSAoVUHoRe6zgujxITVbc1yH51FbjZdjoQ_08y-lnl0bgcUA
@@ -47,13 +48,31 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22.13.0
+          node-version: 22.24.0
 
       - name: Install pnpm
         run: npm install --global pnpm@11.25.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Provision independent disposable test identities
+        env:
+          POSTGRES_FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+          REDIS_FIXTURE_CONTAINER: ${{ job.services.redis.id }}
+        run: |
+          set -euo pipefail
+          marker=$(openssl rand -hex 32)
+          docker exec "$POSTGRES_FIXTURE_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE planly_test_runner LOGIN NOSUPERUSER NOCREATEROLE CREATEDB NOREPLICATION NOBYPASSRLS PASSWORD 'ci-fixture-only'"
+          docker exec "$POSTGRES_FIXTURE_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE planly_test OWNER TO planly_test_runner"
+          previous="$(docker exec "$POSTGRES_FIXTURE_CONTAINER" psql -U postgres -d postgres -At -v ON_ERROR_STOP=1 -c "SELECT pg_catalog.shobj_description(oid,'pg_database') FROM pg_catalog.pg_database WHERE datname='planly_test'")"
+          test -z "$previous"
+          docker exec "$POSTGRES_FIXTURE_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "COMMENT ON DATABASE planly_test IS '$marker'"
+          test "$(docker exec "$REDIS_FIXTURE_CONTAINER" redis-cli -n 15 SET planly:qa:disposable-fixture "$marker" NX)" = OK
+          printf 'PLANLY_TEST_FIXTURE_ID=%s\n' "$marker" >> "$GITHUB_ENV"
+
+      - name: Admit exact test DB and Redis before migration
+        run: node --experimental-strip-types tests/helpers/require-disposable-fixture.ts
 
       - name: Verify migration drift
         run: |
@@ -71,6 +90,9 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+      - name: Worker probe identity tests
+        run: python3 -B tests/publication_worker_probe_test.py
 
       - name: Build
         run: pnpm build

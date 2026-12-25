@@ -1,17 +1,18 @@
+import './helpers/require-disposable-fixture.ts';
 import test, { before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { eq, sql } from 'drizzle-orm';
+import { eq, or, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { getDb, getPool, closeDb } from '../db/index.ts';
-import { users, sessions, libraryItems, libraryItemMedia, mediaAssets, posts, publications, postTargets } from '../db/schema.ts';
+import { users, sessions, libraryItems, libraryItemMedia, mediaAssets, mediaUploadIntents, posts, publications, postTargets, sharedLibraryCopyReceipts } from '../db/schema.ts';
 import { createOwnerSession } from '../lib/server/auth/session.ts';
 import { hashOwnerPassword } from '../lib/server/auth/password.ts';
 import { resetServerEnvForTests } from '../lib/server/env.ts';
 import { updateLibraryItem, deleteLibraryItem, listLibraryItems } from '../lib/server/library-items.ts';
-import { createMediaAsset, listMediaAssetsWithPreview } from '../lib/server/media.ts';
+import { createMediaAsset, deleteMediaAsset, listMediaAssetsWithPreview, MediaAttachedError } from '../lib/server/media.ts';
 import { getObjectStorage } from '../lib/server/storage.ts';
 
 // All data and HTTP objects belong to this disposable local test fixture.
@@ -355,4 +356,174 @@ for(const mutation of ['unshare','edit','delete'] as const)test(`copy holds sour
     changing=mutation==='unshare'?share('source-one',false):mutation==='edit'?updateLibraryItem(owners[0],'source-one',{text:'Race edit',status:'READY',mediaIds:[]}):deleteLibraryItem(owners[0],'source-one');
     await waitBlocked(Number(activity.rows[0].pid));release();const response=await copying;assert.equal(response.status,201);assert.equal((await response.json()).items[0].text,'Shared body');await changing;
   }finally{release();await copying;await changing;}
+});
+// Native PostgreSQL regression: independent users may read/copy the SAME
+// catalogue rows concurrently, but unshare and media deletion still wait.
+// Storage is the existing loopback in-memory fixture, never a cloud bucket.
+// C is a third USER, not the administrator (whose own lifecycle lock differs).
+// Both writers now serialize on the same administrator lifecycle row. Exercise
+// both orders with fresh fixtures so each original data lock is proved directly,
+// not merely inferred from the second writer waiting on the owner lock.
+for(const firstWriter of ['source','media'] as const)test(`native shared readers overlap held GET/PUT, while ${firstWriter}-first writers wait through the owner lock; isolated rollback and receipts survive`, {timeout:45_000}, async()=>{
+  const actorC='shared-c';
+  await db.insert(users).values({id:actorC,email:'shared-c@example.test',displayName:actorC,role:'USER',accessState:'ACTIVE',authInitialized:true});
+  const tokenC=await createOwnerSession(actorC);
+  await fixtureMedia('source-one',owners[0],1);
+  const id=await published(), operationId=randomUUID();
+  const [originalSource]=await db.select().from(libraryItems).where(eq(libraryItems.id,'source-one'));
+  const [originalAsset]=await db.select().from(mediaAssets).where(eq(mediaAssets.id,'source-one-asset-0'));
+  const originalLinks=await db.select().from(libraryItemMedia).where(eq(libraryItemMedia.libraryItemId,originalSource.id));
+  assert.equal(originalLinks.length,1);assert.equal(originalLinks[0].mediaId,originalAsset.id);
+  const originalBytes=Buffer.from(objectBytes.get(originalAsset.storageKey)!);
+  const actorPrefix=(actor:string)=>`users/${createHash('sha256').update(actor).digest('hex').slice(0,16)}/`;
+  const prefixB=actorPrefix(owners[2]),prefixC=actorPrefix(actorC);
+  let enteredGet!:()=>void,enteredPut!:()=>void;
+  const onGet=new Promise<void>(r=>{enteredGet=r;}),onPut=new Promise<void>(r=>{enteredPut=r;});
+  let heldGet:ServerResponse|undefined,heldPut:ServerResponse|undefined,failedCKey:string|undefined;
+  const releaseGet=()=>{if(heldGet&&!heldGet.writableEnded)heldGet.end(originalBytes);};
+  const releasePut=()=>{if(heldPut&&!heldPut.writableEnded)heldPut.end();};
+  storageStep=(method,res)=>{
+    if(method==='GET' && !heldGet){heldGet=res;enteredGet();return true;}
+    if(method==='PUT'){
+      const key=puts.at(-1)!;
+      if(key.startsWith(prefixB) && !heldPut){heldPut=res;enteredPut();return true;}
+      if(key.startsWith(prefixC) && !failedCKey){failedCKey=key;res.writeHead(503);res.end();return true;}
+    }
+    return false;
+  };
+  // The overlap is defined by observations, NOT by elapsed sleep. One bounded
+  // diagnostic window (< real 30s per transport) covers all held phases.
+  const deadline=performance.now()+20_000;
+  async function bounded<T>(pending:Promise<T>,reason:string):Promise<T>{
+    const remaining=Math.max(0,deadline-performance.now());
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{return await Promise.race([pending,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error(reason)),remaining);})]);}
+    finally{if(timer!==undefined)clearTimeout(timer);}
+  }
+  const pending:Promise<unknown>[]=[];
+  function track<T>(operation:Promise<T>):Promise<T>{pending.push(operation);void operation.catch(()=>{});return operation;}
+  async function copyingPids(){
+    const result=await getPool().query<{pid:number}>(`SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND usename=current_user AND state='idle in transaction' AND query LIKE '%insert into "library_items"%' ORDER BY pid`);
+    return result.rows.map(row=>row.pid);
+  }
+  type WriterTarget='source'|'media';
+  type WriterWait={pid:number,blockers:number[],target:WriterTarget|'owner'};
+  const finishedWriters=new Set<WriterTarget>();
+  function startWriter(target:WriterTarget){
+    const result=target==='source'
+      ? share('source-one',false).then(response=>{assert.equal(response.status,200);})
+      : assert.rejects(deleteMediaAsset(owners[0],originalAsset.id),MediaAttachedError);
+    return track(result.finally(()=>{finishedWriters.add(target);}));
+  }
+  async function writerWaits():Promise<WriterWait[]>{
+    const result=await getPool().query<WriterWait>(`SELECT pid,pg_blocking_pids(pid) AS blockers,CASE WHEN query LIKE '%from "library_items"%' THEN 'source' WHEN query LIKE '%from "media_assets"%' THEN 'media' ELSE 'owner' END AS target FROM pg_stat_activity WHERE datname=current_database() AND usename=current_user AND pid<>pg_backend_pid() AND state='active' AND wait_event_type='Lock' AND query LIKE '%for update%' AND (query LIKE '%from "library_items"%' OR query LIKE '%from "media_assets"%' OR query LIKE '%from "users"%') ORDER BY pid`);
+    return result.rows;
+  }
+  function directlyBlockedBy(wait:WriterWait,holds:number[]){
+    return wait.blockers.length>0 && wait.blockers.every(pid=>holds.includes(pid));
+  }
+  function assertWritersPending(){
+    assert.deepEqual([...finishedWriters],[],'a writer settled before the held reader transactions were released');
+  }
+  async function awaitFirstWriter(holds:number[],reason:string){
+    while(performance.now()<deadline){
+      assertWritersPending();
+      const waits=await bounded(writerWaits(),reason);
+      // Only the first writer has been started. A multi-transaction row lock
+      // can report one of its reader blockers at a time.
+      if(waits.length===1 && waits[0].target===firstWriter && !holds.includes(waits[0].pid) && directlyBlockedBy(waits[0],holds)){
+        assertWritersPending();return waits[0].pid;
+      }
+      await delay(10);
+    }
+    assert.fail(reason);
+  }
+  async function awaitWriterChain(firstPid:number,holds:number[],reason:string,expectedSecondPid?:number){
+    while(performance.now()<deadline){
+      assertWritersPending();
+      const waits=await bounded(writerWaits(),reason);
+      const direct=waits.find(w=>w.pid===firstPid && w.target===firstWriter);
+      const owner=waits.find(w=>w.target==='owner' && w.pid!==firstPid && !holds.includes(w.pid));
+      // Actual PostgreSQL graph: second writer -> first writer (owner row)
+      // -> held reader (source/media row). Require the exact distinct sessions,
+      // not merely any two blocked queries from the test role.
+      if(waits.length===2 && direct && owner && (expectedSecondPid===undefined || owner.pid===expectedSecondPid)
+        && directlyBlockedBy(direct,holds) && directlyBlockedBy(owner,[firstPid])){
+        assertWritersPending();return owner.pid;
+      }
+      await delay(10);
+    }
+    assert.fail(reason);
+  }
+  async function assertCopied(response:Response,actor:string){
+    assert.equal(response.status,201);
+    const result=await response.json(),item=result.items[0];
+    assert.equal(result.items.length,1);assert.equal(item.status,'READY');assert.equal(item.sourcePostId,null);assert.equal(item.text,originalSource.bodyText);assert.equal(item.mediaIds.length,1);
+    const [asset]=await db.select().from(mediaAssets).where(eq(mediaAssets.id,item.mediaIds[0]));
+    assert.equal(asset.userId,actor);assert.ok(asset.storageKey.startsWith(actorPrefix(actor)));assert.equal(asset.checksum,originalAsset.checksum);
+    assert.deepEqual(objectBytes.get(asset.storageKey),originalBytes);
+    return {result,itemId:item.id as string,key:asset.storageKey};
+  }
+  try{
+    const a=track(copy([id],tokens[1],operationId));
+    await bounded(onGet,'A did not enter the real media GET barrier');
+    const pidsA=await bounded(copyingPids(),'A transaction was not observable');assert.equal(pidsA.length,1);
+    const aPid=pidsA[0];
+    const b=track(copy([id],tokens[2],operationId));
+    // RED on either old FOR UPDATE: B cannot reach its actual PUT while A holds
+    // both original rows through GET. Neither operation has been released.
+    await bounded(onPut,'B could not reach its real PUT while A held GET (shared-reader regression)');
+    assert.ok(heldGet&&!heldGet.writableEnded && heldPut&&!heldPut.writableEnded);
+    const pids=await bounded(copyingPids(),'A/B transactions were not observable');assert.equal(pids.length,2);assert.ok(pids.includes(aPid));
+    const bPid=pids.find(pid=>pid!==aPid)!;
+    const third=await bounded(track(catalog(tokenC)),'C catalogue read blocked behind independent A/B copies');
+    assert.equal(third.length,1);assert.equal(third[0].id,id);assert.deepEqual(gets,[originalAsset.storageKey,originalAsset.storageKey]);
+    // Simulate a successful object write whose response fails; C alone must be
+    // compensated, while A/B remain held and use their own actor-scoped key.
+    const failed=await bounded(track(copy([id],tokenC,operationId)),'C failure/compensation blocked behind A/B');
+    assert.equal(failed.status,502);assert.equal((await failed.json()).code,'SHARED_COPY_FAILED');
+    assert.ok(failedCKey);assert.deepEqual(deletes,[failedCKey]);assert.equal(objectBytes.has(failedCKey),false);
+    assert.equal((await db.select().from(mediaAssets).where(eq(mediaAssets.userId,actorC))).length,0);
+    assert.equal((await db.select().from(libraryItems).where(eq(libraryItems.userId,actorC))).length,0);
+    assert.equal((await db.select().from(sharedLibraryCopyReceipts)).length,0,'held A/B and rolled back C have no committed receipt');
+    const c=await assertCopied(await bounded(track(copy([id],tokenC,operationId)),'C same-operation retry failed while A/B still held'),actorC);
+    assert.ok(heldGet&&!heldGet.writableEnded && heldPut&&!heldPut.writableEnded);
+    const first=startWriter(firstWriter);
+    const firstPid=await awaitFirstWriter([aPid,bPid],'first writer did not wait directly on the actual held source/media readers');
+    const second=startWriter(firstWriter==='source'?'media':'source');
+    const secondPid=await awaitWriterChain(firstPid,[aPid,bPid],'second writer did not wait through the first writer on the owner lifecycle lock');
+    assert.ok(heldGet&&!heldGet.writableEnded && heldPut&&!heldPut.writableEnded);
+    releaseGet();const savedA=await assertCopied(await bounded(a,'A did not finish after GET release'),owners[1]);
+    // A committed. Require the same first writer to be blocked directly by B,
+    // and the same second writer to remain transitively blocked. Neither may
+    // settle merely because one holder of the shared lock has left.
+    assert.ok(heldPut&&!heldPut.writableEnded);
+    await awaitWriterChain(firstPid,[bPid],'same writers did not remain blocked through the independent B reader',secondPid);
+    assert.ok(heldPut&&!heldPut.writableEnded);
+    releasePut();const savedB=await assertCopied(await bounded(b,'B did not finish after PUT release'),owners[2]);
+    await bounded(Promise.all([first,second]),'source unshare and attached-media rejection did not finish after both reader releases');
+    assert.equal(finishedWriters.size,2);
+    const saved=[savedA,savedB,c];
+    assert.equal(new Set(saved.map(x=>x.itemId)).size,3);assert.equal(new Set(saved.map(x=>x.key)).size,3);
+    const receipts=await db.select().from(sharedLibraryCopyReceipts);assert.equal(receipts.length,3);
+    for(const [index,actor] of [owners[1],owners[2],actorC].entries()){
+      const receipt=receipts.find(r=>r.userId===actor);assert.ok(receipt);assert.equal(receipt.operationId,operationId);assert.deepEqual(receipt.items,saved[index].result.items);
+    }
+    assert.deepEqual(await db.select().from(libraryItems).where(eq(libraryItems.id,originalSource.id)),[originalSource]);
+    assert.deepEqual(await db.select().from(mediaAssets).where(eq(mediaAssets.id,originalAsset.id)),[originalAsset]);
+    assert.deepEqual(await db.select().from(libraryItemMedia).where(eq(libraryItemMedia.libraryItemId,originalSource.id)),originalLinks);
+    assert.deepEqual(await db.select().from(mediaUploadIntents).where(or(eq(mediaUploadIntents.userId,owners[0]),eq(mediaUploadIntents.storageKey,originalAsset.storageKey))),[],'rejected attached-media deletion must not enroll cleanup');
+    assert.deepEqual(objectBytes.get(originalAsset.storageKey),originalBytes);assert.deepEqual(deletes,[failedCKey]);assert.equal(gets.length,4);assert.equal(puts.length,4);
+    const counts=[gets.length,puts.length,deletes.length];
+    for(const [index,token] of [tokens[1],tokens[2],tokenC].entries()){
+      const replay=await bounded(track(copy([id],token,operationId)),'receipt replay did not terminate after unshare');assert.equal(replay.status,201);assert.deepEqual(await replay.json(),saved[index].result);
+    }
+    assert.deepEqual(await catalog(tokenC),[]);assert.equal((await copy([id],tokenC)).status,404);
+    assert.deepEqual([gets.length,puts.length,deletes.length],counts,'replays/new unshared selection must not touch storage');
+    for(const table of [posts,postTargets,publications])assert.equal((await db.select().from(table)).length,0,'this is a library copy, not a publication');
+  }finally{
+    // A RED or unexpected assertion must release BOTH barriers before draining
+    // all started operations, so later serial fixture cleanup cannot race them.
+    storageStep=undefined;releaseGet();releasePut();await Promise.allSettled(pending);
+  }
 });
