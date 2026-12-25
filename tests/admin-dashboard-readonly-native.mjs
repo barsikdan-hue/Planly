@@ -60,6 +60,7 @@ try {
   const future = new Date(now.getTime()+86400000);
   const far = new Date(now.getTime()+86400000*20);
   const pastDue = new Date(now.getTime()-60000);
+  const overdue = new Date(now.getTime()-20*60000);
   const before = new Date(now.getTime()-3600000);
   const receiptTime = new Date(Math.max(month.getTime(), now.getTime()-60000));
   const failedTime = new Date(now.getTime()-1000);
@@ -68,6 +69,7 @@ try {
   for (const [id,email,role,active,initialized,created] of [
     ['owner','owner@example.test','ADMIN','ACTIVE',true,month],
     ['other-admin','admin-alt@example.test','ADMIN','ACTIVE',true,month],
+    ['case-variant-admin','Owner@example.test','ADMIN','ACTIVE',true,month],
     ['a','user-a@example.test','USER','ACTIVE',true,month],
     ['b','user-b@example.test','USER','BLOCKED',true,month],
     ['c','user-c@example.test','USER','ACTIVE',true,beforeMonth],
@@ -79,6 +81,7 @@ try {
   }
   for (const [id,user,version,expires] of [
     ['owner-token','owner',0,future],['other-token','other-admin',0,future],
+    ['case-variant-token','case-variant-admin',0,future],
     ['user-token','a',0,future],['blocked-token','b',0,future],['stale-token','owner',1,future],['expired-token','owner',0,before],
     ['legacy-token','legacy-owner',0,future],
   ]) await q('insert into sessions(id,user_id,token_hash,session_version,expires_at) values($1,$2,$3,$4,$5)',
@@ -109,31 +112,35 @@ try {
     ['b','LIVE',future],['owner','LIVE',future],
   ]) await q('insert into billing_entitlements(user_id,mode,paid_through) values($1,$2,$3)',[user,mode,through]);
 
-  async function target(user, post, provider) {
+  async function target(user, post, provider, options={}) {
     const account=user+'-'+provider, id=post+'-'+provider;
     await q(`insert into social_accounts(id,user_id,provider,display_name) values($1,$2,$3,'SYNTHETIC') on conflict do nothing`,[account,user,provider]);
-    await q(`insert into posts(id,user_id,base_text,status) values($1,$2,'SYNTHETIC PRIVATE POST','READY') on conflict do nothing`,[post,user]);
-    await q('insert into post_targets(id,post_id,social_account_id) values($1,$2,$3)',[id,post,account]);
+    await q(`insert into posts(id,user_id,base_text,status) values($1,$2,'SYNTHETIC PRIVATE POST',$3) on conflict do nothing`,[post,user,options.postStatus??'READY']);
+    await q('insert into post_targets(id,post_id,social_account_id,scheduled_at,active) values($1,$2,$3,$4,$5)',[id,post,account,options.scheduled??pastDue,options.active??true]);
     return {user,post,provider,id};
   }
   async function publication(t,status,opt={}) {
     const id=randomUUID();
     await q(`insert into publications(id,user_id,post_id,post_target_id,provider,status,scheduled_at,published_at,provider_remote_id,
-      last_attempt_at,provider_error_code,provider_error_message,idempotency_key)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SYNTHETIC PRIVATE ERROR',$12)`,
-      [id,t.user,t.post,t.id,t.provider,status,opt.scheduled??pastDue,opt.published??null,opt.remote??null,opt.last??null,opt.error??null,'fixture:'+id]);
+      last_attempt_at,provider_error_code,provider_error_message,idempotency_key,next_retry_at)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SYNTHETIC PRIVATE ERROR',$12,$13)`,
+      [id,t.user,t.post,t.id,t.provider,status,opt.scheduled??pastDue,opt.published??null,opt.remote??null,opt.last??null,opt.error??null,'fixture:'+id,opt.retry??null]);
   }
-  const p1 = await target('a','multi','TELEGRAM');
+  const p1 = await target('a','multi','TELEGRAM',{active:false});
   await publication(p1,'PUBLISHED',{published:receiptTime,remote:'synthetic-remote-1'});
   // Duplicate historical row for same destination must not inflate counts.
   await publication(p1,'PUBLISHED',{published:receiptTime,remote:'synthetic-remote-1'});
   await publication(await target('a','multi','VK'),'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
-  const replacement=await target('a','replacement','MAX');
+  const replacement=await target('a','replacement','MAX',{scheduled:future});
   await publication(replacement,'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
   await publication(replacement,'SCHEDULED',{scheduled:future});
-  await publication(await target('b','ambiguous','TELEGRAM'),'FAILED',{last:failedTime,error:'AMBIGUOUS_DELIVERY'});
+  await publication(await target('b','ambiguous','TELEGRAM',{active:false}),'FAILED',{last:failedTime,error:'AMBIGUOUS_DELIVERY'});
   await publication(await target('c','due','TELEGRAM'),'SCHEDULED');
-  await publication(await target('c','due','VK'),'QUEUED');
+  await publication(await target('c','due','VK',{scheduled:overdue}),'QUEUED',{scheduled:overdue});
+  await publication(await target('c','future-retry','MAX',{scheduled:overdue}),'QUEUED',{scheduled:overdue,retry:future});
+  await publication(await target('b','discarded','MAX',{active:false}),'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
+  await publication(await target('c','archived','TELEGRAM',{postStatus:'ARCHIVED'}),'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
+  await publication(await target('c','rescheduled','VK',{scheduled:future}),'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
   await publication(await target('a','hold','MAX'),'REQUIRES_RECONNECT');
   await publication(await target('a','hold','VK'),'BILLING_HOLD');
   await publication(await target('b','sending','VK'),'PUBLISHING');
@@ -142,6 +149,15 @@ try {
   await publication(await target('owner','owner-post','TELEGRAM'),'PUBLISHED',{published:receiptTime,remote:'synthetic-owner'});
   await publication(await target('owner','owner-post','VK'),'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
   await publication(await target('a','cancelled','TELEGRAM'),'CANCELLED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
+  // Deliberately inconsistent fixture relationships: these are anomalies,
+  // not proof of failed or successful delivery, and must not disappear as
+  // healthy. IDs are real synthetic FK targets, not nonexistent records.
+  const wrongProvider=await target('a','wrong-provider','TELEGRAM');
+  await publication({...wrongProvider,provider:'VK'},'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
+  const wrongPost=await target('a','wrong-post','MAX');
+  await publication({...wrongPost,post:wrongProvider.post},'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
+  const wrongOwner=await target('a','wrong-owner','VK');
+  await publication({...wrongOwner,user:'c'},'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
 
   process.env.LENTARO_ACCOUNT_ENROLLMENT_ENABLED='true';
   process.env.LENTARO_BILLING_ENFORCEMENT_ENABLED='true';
@@ -166,6 +182,7 @@ try {
     await request(undefined,401); await request('wrong-token',401);
     await request('stale-token',401); await request('expired-token',401);
     await request('blocked-token',401); await request('user-token',403); await request('other-token',403);
+    await request('case-variant-token',403);
     await request('legacy-token',403);
     await request('owner-token',403,'?userId=a');
     await request('owner-token',403,'?mode=LIVE');
@@ -179,23 +196,25 @@ try {
     assert.equal(test.billing.paidSharePercent,null); assert.equal(test.billing.refunds,null); assert.equal(test.billing.providerReconciled,false);
     record('current registered USER/non-owner and MSK boundary, TEST duplicate renewal dedup, paid blocked counted, pending and future excluded');
     assert.equal(test.publications.currentFailedTargets,2); assert.equal(test.publications.ambiguousTargets,2);
+    assert.equal(test.publications.scopeAnomalyTargets,3);
     assert.equal(test.publications.undatedCurrentFailedTargets,1); assert.equal(test.publications.reconnectTargets,1);
     assert.equal(test.publications.billingHoldTargets,1); assert.equal(test.publications.publishingTargets,1);
-    assert.equal(test.publications.overduePendingTargets,null); assert.equal(test.publications.duePendingWhileBlocked,2);
+    assert.equal(test.publications.dueNowPendingTargets,null); assert.equal(test.publications.overduePendingTargets,null); assert.equal(test.publications.duePendingWhileBlocked,2);
     assert.equal(test.publications.history.length,7);
     assert.equal(test.publications.history.find(d=>d.dayMoscow===recordDate)?.recordedSuccessfulTargets,1);
     assert.equal(test.publications.history.find(d=>d.dayMoscow===failDate)?.currentFailedTargetsByLastAttempt,1);
     assert.equal(test.publications.history.reduce((sum,d)=>sum+d.currentFailedTargetsByLastAttempt,0),1);
     assert.equal(test.publications.history.reduce((sum,d)=>sum+d.recordedSuccessfulTargets,0),1);
     assert.ok(test.publications.history.every(d=>d.historicalFailedTargets===null));
-    record('actual SQL per destination dedup, multi-network partial result, stale failed replacement excluded, unknown/hold/reconnect/publishing/blocked separate, history unavailable');
+    record('actual SQL target dedup, inactive history/ambiguity retained, inactive/archived/rescheduled failures excluded, scope anomalies separate, future retry not overdue');
     process.env.LENTARO_BILLING_MODE='LIVE';
     process.env.LENTARO_PUBLICATION_MODE='live';
     const live=await request('owner-token',200);
     assert.equal(live.billing.mode,'LIVE'); assert.equal(live.billing.recordedActivePaidUsers,1);
     assert.equal(live.billing.confirmedReceiptCount,1); assert.equal(live.billing.grossConfirmedKopeks,'100000');
     assert.equal(live.billing.paidSharePercent,null);
-    assert.equal(live.publications.overduePendingTargets,2); assert.equal(live.publications.duePendingWhileBlocked,null);
+    assert.equal(live.publications.dueNowPendingTargets,1); assert.equal(live.publications.overduePendingTargets,1); assert.equal(live.publications.duePendingWhileBlocked,null);
+    assert.equal(live.publications.overdueThresholdMinutes,15);
     assert.equal(live.analytics.conversion,null); assert.equal(live.analytics.retention,null);
     record('TEST and LIVE ledger isolation; unclassified user/publication scope unchanged');
     process.env.LENTARO_BILLING_MODE='invalid';

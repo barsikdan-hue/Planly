@@ -45,34 +45,49 @@ function aggregateSql(ownerEmail: string, mode: BillingMode | null) {
       CROSS JOIN clock
       WHERE b.starts_at <= clock.ts AND clock.ts < b.ends_at AND clock.ts < e.paid_through
     ),
+    publication_scope AS MATERIALIZED (
+      SELECT p.user_id, p.post_target_id, p.status, p.provider_error_code, p.published_at,
+        p.provider_remote_id, p.last_attempt_at,
+        (t.id IS NOT NULL AND po.id IS NOT NULL AND a.id IS NOT NULL) AS scope_consistent,
+        (t.id IS NOT NULL AND po.id IS NOT NULL AND a.id IS NOT NULL
+          AND t.active IS TRUE AND po.status='READY' AND t.scheduled_at IS NOT NULL
+          AND p.scheduled_at=t.scheduled_at) AS current_eligible,
+        CASE WHEN p.scheduled_at IS NOT NULL THEN GREATEST(p.scheduled_at, p.next_retry_at) END AS due_at
+      FROM publications p
+      JOIN registered u ON u.id=p.user_id
+      LEFT JOIN post_targets t ON t.id=p.post_target_id AND t.post_id=p.post_id
+      LEFT JOIN posts po ON po.id=p.post_id AND po.user_id=p.user_id
+      LEFT JOIN social_accounts a ON a.id=t.social_account_id AND a.user_id=p.user_id AND a.provider=p.provider
+    ),
     per_target AS MATERIALIZED (
-      SELECT p.post_target_id,
+      SELECT p.user_id, p.post_target_id,
+        bool_or(NOT p.scope_consistent) AS scope_mismatch,
         bool_or(p.status='FAILED' AND p.provider_error_code='AMBIGUOUS_DELIVERY') AS ambiguous,
         bool_or(p.status='PUBLISHED' AND (p.published_at IS NULL OR p.published_at > clock.ts
           OR p.provider_remote_id IS NULL OR trim(p.provider_remote_id)='')) AS incomplete_receipt,
-        min(p.published_at) FILTER (WHERE p.status='PUBLISHED' AND p.published_at <= clock.ts
+        min(p.published_at) FILTER (WHERE p.scope_consistent AND p.status='PUBLISHED' AND p.published_at <= clock.ts
           AND p.provider_remote_id IS NOT NULL AND trim(p.provider_remote_id)<>'') AS receipt_at,
-        bool_or(p.status='REQUIRES_RECONNECT') AS reconnect,
-        bool_or(p.status='BILLING_HOLD') AS billing_hold,
+        bool_or(p.current_eligible AND p.status='REQUIRES_RECONNECT') AS reconnect,
+        bool_or(p.current_eligible AND p.status='BILLING_HOLD') AS billing_hold,
         bool_or(p.status='PUBLISHING') AS publishing,
-        bool_or(p.status IN ('SCHEDULED','QUEUED')) AS pending,
-        bool_or(p.status IN ('SCHEDULED','QUEUED') AND p.scheduled_at < clock.ts) AS due_pending,
-        bool_or(p.status='FAILED' AND p.provider_error_code IS DISTINCT FROM 'AMBIGUOUS_DELIVERY') AS failed,
-        max(p.last_attempt_at) FILTER (WHERE p.status='FAILED'
+        bool_or(p.current_eligible AND p.status IN ('SCHEDULED','QUEUED')) AS pending,
+        bool_or(p.current_eligible AND p.status IN ('SCHEDULED','QUEUED') AND p.due_at <= clock.ts AND clock.ts - p.due_at < interval '15 minutes') AS due_now,
+        bool_or(p.current_eligible AND p.status IN ('SCHEDULED','QUEUED') AND clock.ts - p.due_at >= interval '15 minutes') AS overdue,
+        bool_or(p.current_eligible AND p.status='FAILED' AND p.provider_error_code IS DISTINCT FROM 'AMBIGUOUS_DELIVERY') AS failed,
+        max(p.last_attempt_at) FILTER (WHERE p.current_eligible AND p.status='FAILED'
           AND p.provider_error_code IS DISTINCT FROM 'AMBIGUOUS_DELIVERY' AND p.last_attempt_at <= clock.ts) AS failure_at
-      FROM publications p
-      JOIN registered u ON u.id=p.user_id
+      FROM publication_scope p
       CROSS JOIN clock
-      GROUP BY p.post_target_id
+      GROUP BY p.user_id, p.post_target_id
     ),
     classified AS (
-      SELECT receipt_at, failure_at,
+      SELECT receipt_at, failure_at, scope_mismatch,
         CASE WHEN ambiguous OR incomplete_receipt THEN 'ambiguous'
           WHEN receipt_at IS NOT NULL THEN 'published'
           WHEN reconnect THEN 'reconnect'
           WHEN billing_hold THEN 'billing_hold'
           WHEN publishing THEN 'publishing'
-          WHEN pending THEN CASE WHEN due_pending THEN 'due_pending' ELSE 'pending' END
+          WHEN pending THEN CASE WHEN overdue THEN 'overdue' WHEN due_now THEN 'due_now' ELSE 'pending' END
           WHEN failed THEN 'failed'
           ELSE 'other' END AS state
       FROM per_target
@@ -100,7 +115,9 @@ function aggregateSql(ownerEmail: string, mode: BillingMode | null) {
       (SELECT count(*)::text FROM classified WHERE state='reconnect') AS reconnect,
       (SELECT count(*)::text FROM classified WHERE state='billing_hold') AS billing_hold,
       (SELECT count(*)::text FROM classified WHERE state='publishing') AS publishing,
-      (SELECT count(*)::text FROM classified WHERE state='due_pending') AS due_pending,
+      (SELECT count(*)::text FROM classified WHERE state='due_now') AS due_now,
+      (SELECT count(*)::text FROM classified WHERE state='overdue') AS overdue,
+      (SELECT count(*)::text FROM classified WHERE scope_mismatch) AS scope_anomalies,
       (SELECT count(*)::text FROM classified WHERE state='failed' AND failure_at IS NULL) AS undated_failed,
       (SELECT json_agg(json_build_object('day', day::text, 'recorded_success', recorded_success, 'current_failed', current_failed) ORDER BY day) FROM daily) AS days
     FROM clock
@@ -147,7 +164,9 @@ export function shapeDashboard(row: Record<string, unknown>, mode: BillingMode |
   const receiptCount = count(row.receipt_count);
   const gross = integral(row.gross_kopeks);
   if (createdThisMonth > registered || paidCount > registered || (receiptCount === 0) !== (gross === '0')) throw new Error('DASHBOARD_AGGREGATE_INVALID');
-  const due = count(row.due_pending);
+  const dueNow = count(row.due_now);
+  const overdue = count(row.overdue);
+  if (!Number.isSafeInteger(dueNow + overdue)) throw new Error('DASHBOARD_AGGREGATE_INVALID');
 
   return {
     asOf: date.toISOString(),
@@ -184,11 +203,17 @@ export function shapeDashboard(row: Record<string, unknown>, mode: BillingMode |
       dispatchBlocked: blocked,
       currentFailedTargets: count(row.current_failed),
       ambiguousTargets: count(row.ambiguous),
+      // An inconsistent persisted owner/post/target/provider relationship is
+      // a separate scope anomaly, not a confirmed failure/success. It can
+      // overlap an unresolved ambiguity or valid historical outcome.
+      scopeAnomalyTargets: count(row.scope_anomalies),
       reconnectTargets: count(row.reconnect),
       billingHoldTargets: count(row.billing_hold),
       publishingTargets: count(row.publishing),
-      overduePendingTargets: blocked ? null : due,
-      duePendingWhileBlocked: blocked ? due : null,
+      dueNowPendingTargets: blocked ? null : dueNow,
+      overduePendingTargets: blocked ? null : overdue,
+      duePendingWhileBlocked: blocked ? dueNow + overdue : null,
+      overdueThresholdMinutes: 15,
       undatedCurrentFailedTargets: count(row.undated_failed),
       historyBasis: 'CURRENT_TARGET_SNAPSHOT_EARLIEST_RECORDED_RECEIPT_AND_LATEST_CURRENT_FAILURE_ATTEMPT' as const,
       history,
@@ -217,7 +242,7 @@ export async function readAdminDashboard(request: Request) {
     await tx.execute(sql`set local statement_timeout = '3000ms'`);
     const [actor] = await tx.select({
       role: users.role,
-      exactOwner: sql<boolean>`lower(trim(${users.email})) = ${ownerEmail}`,
+      exactOwner: sql<boolean>`${users.email} = ${ownerEmail}`,
     }).from(sessions).innerJoin(users, eq(sessions.userId, users.id))
       .where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, sql<Date>`transaction_timestamp()`),
         eq(sessions.sessionVersion, users.sessionVersion), eq(users.authInitialized, true),

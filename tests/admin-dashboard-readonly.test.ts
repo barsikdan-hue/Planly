@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { dashboardBillingMode, shapeDashboard } from '../lib/server/admin-dashboard-readonly.ts';
 
@@ -6,7 +7,7 @@ const row = {
   as_of: '2026-12-31T21:00:00.000Z', month: '2027-01-01',
   registered_total: '4', new_accounts: '1', paid_count: '1', receipt_count: '2', gross_kopeks: '200000',
   current_failed: '2', ambiguous: '1', reconnect: '1', billing_hold: '1', publishing: '1',
-  due_pending: '2', undated_failed: '1',
+  due_now: '1', overdue: '2', undated_failed: '1', scope_anomalies: '1',
   days: Array.from({length: 7}, (_, index) => ({
     day: index < 6 ? '2026-12-' + String(index + 26) : '2027-01-01', recorded_success: index === 6 ? '2' : '0',
     current_failed: index === 6 ? '1' : '0',
@@ -37,6 +38,8 @@ test('dashboard labels database-only users/publications, mode-specific gross, no
   assert.equal(result.publications.scope, 'CURRENT_DATABASE_UNCLASSIFIED');
   assert.equal(result.publications.currentFailedTargets, 2);
   assert.equal(result.publications.ambiguousTargets, 1);
+  assert.equal(result.publications.scopeAnomalyTargets, 1);
+  assert.equal(result.publications.dueNowPendingTargets, 1);
   assert.equal(result.publications.overduePendingTargets, 2);
   assert.equal(result.publications.history[6].recordedSuccessfulTargets, 2);
   assert.equal(result.publications.history[6].currentFailedTargetsByLastAttempt, 1);
@@ -51,8 +54,34 @@ test('blocked publication guard is not an outage; undefined billing never become
   assert.equal(result.billing.recordedActivePaidUsers, null);
   assert.equal(result.billing.grossConfirmedKopeks, null);
   assert.equal(result.publications.dispatchBlocked, true);
+  assert.equal(result.publications.dueNowPendingTargets, null);
   assert.equal(result.publications.overduePendingTargets, null);
-  assert.equal(result.publications.duePendingWhileBlocked, 2);
+  assert.equal(result.publications.duePendingWhileBlocked, 3);
+});
+
+// Lightweight structural guard only: native SQL with adversarial fixtures is
+// checked separately by the explicit PG integration runner.
+test('SQL scopes current targets without dropping historical receipts or unresolved ambiguity', () => {
+  const source = readFileSync(new URL('../lib/server/admin-dashboard-readonly.ts', import.meta.url), 'utf8');
+  assert.match(source, /LEFT JOIN post_targets t ON t\.id=p\.post_target_id AND t\.post_id=p\.post_id/);
+  assert.match(source, /LEFT JOIN posts po ON po\.id=p\.post_id AND po\.user_id=p\.user_id/);
+  assert.match(source, /LEFT JOIN social_accounts a ON a\.id=t\.social_account_id AND a\.user_id=p\.user_id AND a\.provider=p\.provider/);
+  assert.match(source, /t\.active IS TRUE AND po\.status='READY' AND t\.scheduled_at IS NOT NULL\s+AND p\.scheduled_at=t\.scheduled_at\) AS current_eligible/);
+  assert.match(source, /bool_or\(p\.current_eligible AND p\.status='FAILED' AND p\.provider_error_code IS DISTINCT FROM 'AMBIGUOUS_DELIVERY'\) AS failed/);
+  assert.match(source, /max\(p\.last_attempt_at\) FILTER \(WHERE p\.current_eligible AND p\.status='FAILED'/);
+  assert.match(source, /bool_or\(p\.status='FAILED' AND p\.provider_error_code='AMBIGUOUS_DELIVERY'\) AS ambiguous/);
+  assert.match(source, /min\(p\.published_at\) FILTER \(WHERE p\.scope_consistent AND p\.status='PUBLISHED'/);
+  assert.match(source, /bool_or\(NOT p\.scope_consistent\) AS scope_mismatch/);
+  assert.match(source, /FROM classified WHERE scope_mismatch\) AS scope_anomalies/);
+});
+
+test('SQL retry clock and 15-minute threshold agree with the existing queue probe, owner authority is exact', () => {
+  const source = readFileSync(new URL('../lib/server/admin-dashboard-readonly.ts', import.meta.url), 'utf8');
+  assert.match(source, /GREATEST\(p\.scheduled_at, p\.next_retry_at\)/);
+  assert.match(source, /p\.due_at <= clock\.ts AND clock\.ts - p\.due_at < interval '15 minutes'/);
+  assert.match(source, /clock\.ts - p\.due_at >= interval '15 minutes'/);
+  assert.match(source, /exactOwner: sql<boolean>`\$\{users\.email\} = \$\{ownerEmail\}`/);
+  assert.match(source, /auth_initialized AND lower\(trim\(email\)\) <> \$\{ownerEmail\}/);
 });
 
 test('invalid count, date or missing day fails closed; kopecks stay exact strings beyond JS precision', () => {
