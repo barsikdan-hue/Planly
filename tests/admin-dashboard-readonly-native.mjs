@@ -130,11 +130,17 @@ try {
   await publication(p1,'PUBLISHED',{published:receiptTime,remote:'synthetic-remote-1'});
   // Duplicate historical row for same destination must not inflate counts.
   await publication(p1,'PUBLISHED',{published:receiptTime,remote:'synthetic-remote-1'});
+  // Mixed unresolved history must not be hidden by a valid receipt, nor
+  // should a valid recorded receipt disappear from the historical chart.
+  await publication(p1,'PUBLISHING',{last:failedTime});
   await publication(await target('a','multi','VK'),'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
   const replacement=await target('a','replacement','MAX',{scheduled:future});
   await publication(replacement,'FAILED',{last:failedTime,error:'SYNTHETIC_REJECTED'});
   await publication(replacement,'SCHEDULED',{scheduled:future});
-  await publication(await target('b','ambiguous','TELEGRAM',{active:false}),'FAILED',{last:failedTime,error:'AMBIGUOUS_DELIVERY'});
+  const ambiguous=await target('b','ambiguous','TELEGRAM',{active:false});
+  await publication(ambiguous,'FAILED',{last:failedTime,error:'AMBIGUOUS_DELIVERY'});
+  await publication(ambiguous,'PUBLISHED',{published:receiptTime,remote:'synthetic-remote-2'});
+  await publication(ambiguous,'PUBLISHING',{last:failedTime});
   await publication(await target('c','due','TELEGRAM'),'SCHEDULED');
   await publication(await target('c','due','VK',{scheduled:overdue}),'QUEUED',{scheduled:overdue});
   await publication(await target('c','future-retry','MAX',{scheduled:overdue}),'QUEUED',{scheduled:overdue,retry:future});
@@ -199,14 +205,17 @@ try {
     assert.equal(test.publications.scopeAnomalyTargets,3);
     assert.equal(test.publications.undatedCurrentFailedTargets,1); assert.equal(test.publications.reconnectTargets,1);
     assert.equal(test.publications.billingHoldTargets,1); assert.equal(test.publications.publishingTargets,1);
+    assert.equal(test.publications.unresolvedPublishingTargets,3);
+    assert.equal(test.publications.recordedReceiptTargets,2);
+    assert.equal(test.publications.diagnosticsNonAdditive,true);
     assert.equal(test.publications.dueNowPendingTargets,null); assert.equal(test.publications.overduePendingTargets,null); assert.equal(test.publications.duePendingWhileBlocked,2);
     assert.equal(test.publications.history.length,7);
-    assert.equal(test.publications.history.find(d=>d.dayMoscow===recordDate)?.recordedSuccessfulTargets,1);
+    assert.equal(test.publications.history.find(d=>d.dayMoscow===recordDate)?.recordedSuccessfulTargets,2);
     assert.equal(test.publications.history.find(d=>d.dayMoscow===failDate)?.currentFailedTargetsByLastAttempt,1);
     assert.equal(test.publications.history.reduce((sum,d)=>sum+d.currentFailedTargetsByLastAttempt,0),1);
-    assert.equal(test.publications.history.reduce((sum,d)=>sum+d.recordedSuccessfulTargets,0),1);
+    assert.equal(test.publications.history.reduce((sum,d)=>sum+d.recordedSuccessfulTargets,0),2);
     assert.ok(test.publications.history.every(d=>d.historicalFailedTargets===null));
-    record('actual SQL target dedup, inactive history/ambiguity retained, inactive/archived/rescheduled failures excluded, scope anomalies separate, future retry not overdue');
+    record('actual SQL target dedup, mixed receipt/ambiguity/publishing-independent diagnostics and history, inactive/archived/rescheduled failures excluded, scope anomalies separate, future retry not overdue');
     process.env.LENTARO_BILLING_MODE='LIVE';
     process.env.LENTARO_PUBLICATION_MODE='live';
     const live=await request('owner-token',200);

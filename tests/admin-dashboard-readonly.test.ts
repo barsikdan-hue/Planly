@@ -7,6 +7,7 @@ const row = {
   as_of: '2026-12-31T21:00:00.000Z', month: '2027-01-01',
   registered_total: '4', new_accounts: '1', paid_count: '1', receipt_count: '2', gross_kopeks: '200000',
   current_failed: '2', ambiguous: '1', reconnect: '1', billing_hold: '1', publishing: '1',
+  unresolved_publishing: '3', recorded_receipts: '4',
   due_now: '1', overdue: '2', undated_failed: '1', scope_anomalies: '1',
   days: Array.from({length: 7}, (_, index) => ({
     day: index < 6 ? '2026-12-' + String(index + 26) : '2027-01-01', recorded_success: index === 6 ? '2' : '0',
@@ -38,6 +39,12 @@ test('dashboard labels database-only users/publications, mode-specific gross, no
   assert.equal(result.publications.scope, 'CURRENT_DATABASE_UNCLASSIFIED');
   assert.equal(result.publications.currentFailedTargets, 2);
   assert.equal(result.publications.ambiguousTargets, 1);
+  // Diagnostics and valid recorded receipts may overlap a target; the
+  // exclusive ordinary state must not erase the independent diagnostics.
+  assert.equal(result.publications.publishingTargets, 1);
+  assert.equal(result.publications.unresolvedPublishingTargets, 3);
+  assert.equal(result.publications.recordedReceiptTargets, 4);
+  assert.equal(result.publications.diagnosticsNonAdditive, true);
   assert.equal(result.publications.scopeAnomalyTargets, 1);
   assert.equal(result.publications.dueNowPendingTargets, 1);
   assert.equal(result.publications.overduePendingTargets, 2);
@@ -82,6 +89,16 @@ test('SQL retry clock and 15-minute threshold agree with the existing queue prob
   assert.match(source, /clock\.ts - p\.due_at >= interval '15 minutes'/);
   assert.match(source, /exactOwner: sql<boolean>`\$\{users\.email\} = \$\{ownerEmail\}`/);
   assert.match(source, /auth_initialized AND lower\(trim\(email\)\) <> \$\{ownerEmail\}/);
+});
+
+test('SQL keeps raw unresolved publishing and valid receipts independent of exclusive actionable classification', () => {
+  const source = readFileSync(new URL('../lib/server/admin-dashboard-readonly.ts', import.meta.url), 'utf8');
+  assert.match(source, /SELECT receipt_at, failure_at, scope_mismatch, publishing AS unresolved_publishing,/);
+  assert.match(source, /FROM classified WHERE unresolved_publishing\) AS unresolved_publishing/);
+  assert.match(source, /FROM classified WHERE receipt_at IS NOT NULL\) AS recorded_receipts/);
+  assert.match(source, /count\(\*\) FILTER \(WHERE c\.receipt_at IS NOT NULL AND \(c\.receipt_at AT TIME ZONE 'Europe\/Moscow'\)::date = days\.day\)::text AS recorded_success/);
+  assert.match(source, /days LEFT JOIN classified c ON\s+\(c\.receipt_at IS NOT NULL AND \(c\.receipt_at AT TIME ZONE 'Europe\/Moscow'\)::date = days\.day\)/);
+  assert.match(source, /CASE WHEN ambiguous OR incomplete_receipt THEN 'ambiguous'/);
 });
 
 test('invalid count, date or missing day fails closed; kopecks stay exact strings beyond JS precision', () => {

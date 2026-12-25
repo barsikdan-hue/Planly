@@ -81,7 +81,7 @@ function aggregateSql(ownerEmail: string, mode: BillingMode | null) {
       GROUP BY p.user_id, p.post_target_id
     ),
     classified AS (
-      SELECT receipt_at, failure_at, scope_mismatch,
+      SELECT receipt_at, failure_at, scope_mismatch, publishing AS unresolved_publishing,
         CASE WHEN ambiguous OR incomplete_receipt THEN 'ambiguous'
           WHEN receipt_at IS NOT NULL THEN 'published'
           WHEN reconnect THEN 'reconnect'
@@ -97,10 +97,10 @@ function aggregateSql(ownerEmail: string, mode: BillingMode | null) {
     ),
     daily AS (
       SELECT days.day,
-        count(*) FILTER (WHERE c.state='published' AND (c.receipt_at AT TIME ZONE 'Europe/Moscow')::date = days.day)::text AS recorded_success,
+        count(*) FILTER (WHERE c.receipt_at IS NOT NULL AND (c.receipt_at AT TIME ZONE 'Europe/Moscow')::date = days.day)::text AS recorded_success,
         count(*) FILTER (WHERE c.state='failed' AND (c.failure_at AT TIME ZONE 'Europe/Moscow')::date = days.day)::text AS current_failed
       FROM days LEFT JOIN classified c ON
-        (c.state='published' AND (c.receipt_at AT TIME ZONE 'Europe/Moscow')::date = days.day)
+        (c.receipt_at IS NOT NULL AND (c.receipt_at AT TIME ZONE 'Europe/Moscow')::date = days.day)
         OR (c.state='failed' AND (c.failure_at AT TIME ZONE 'Europe/Moscow')::date = days.day)
       GROUP BY days.day
     )
@@ -115,6 +115,8 @@ function aggregateSql(ownerEmail: string, mode: BillingMode | null) {
       (SELECT count(*)::text FROM classified WHERE state='reconnect') AS reconnect,
       (SELECT count(*)::text FROM classified WHERE state='billing_hold') AS billing_hold,
       (SELECT count(*)::text FROM classified WHERE state='publishing') AS publishing,
+      (SELECT count(*)::text FROM classified WHERE unresolved_publishing) AS unresolved_publishing,
+      (SELECT count(*)::text FROM classified WHERE receipt_at IS NOT NULL) AS recorded_receipts,
       (SELECT count(*)::text FROM classified WHERE state='due_now') AS due_now,
       (SELECT count(*)::text FROM classified WHERE state='overdue') AS overdue,
       (SELECT count(*)::text FROM classified WHERE scope_mismatch) AS scope_anomalies,
@@ -210,12 +212,18 @@ export function shapeDashboard(row: Record<string, unknown>, mode: BillingMode |
       reconnectTargets: count(row.reconnect),
       billingHoldTargets: count(row.billing_hold),
       publishingTargets: count(row.publishing),
+      // Independent, non-additive facts: the same target may have a valid
+      // recorded receipt and unresolved publishing / ambiguity history.
+      // Do not infer safety from the receipt, or erase it from history.
+      unresolvedPublishingTargets: count(row.unresolved_publishing),
+      recordedReceiptTargets: count(row.recorded_receipts),
+      diagnosticsNonAdditive: true as const,
       dueNowPendingTargets: blocked ? null : dueNow,
       overduePendingTargets: blocked ? null : overdue,
       duePendingWhileBlocked: blocked ? dueNow + overdue : null,
       overdueThresholdMinutes: 15,
       undatedCurrentFailedTargets: count(row.undated_failed),
-      historyBasis: 'CURRENT_TARGET_SNAPSHOT_EARLIEST_RECORDED_RECEIPT_AND_LATEST_CURRENT_FAILURE_ATTEMPT' as const,
+      historyBasis: 'CURRENT_TARGET_SNAPSHOT_INDEPENDENT_EARLIEST_VALID_RECEIPT_AND_LATEST_CURRENT_FAILURE_ATTEMPT' as const,
       history,
       externallyVerified: false,
     },
