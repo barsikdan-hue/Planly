@@ -12,7 +12,7 @@ import { PostEditConflictError } from '../lib/server/post-editability.ts';
 import { apiError } from '../lib/server/http.ts';
 import { deleteMediaAsset, MediaNotFoundError, MediaStageHeldError } from '../lib/server/media.ts';
 import type { AuthTransaction } from '../lib/server/auth/admin.ts';
-import { encodeVkVideoStage, hydrateVkVideoStage, lockVkVideoStageGraph,
+import { encodeVkVideoStage, hydrateVkVideoStage, lockFreshVkVideoStageGraph, lockVkVideoStageGraph,
   persistVkVideoStageProjection } from '../lib/server/vk-video/stage-repository.ts';
 import type { VkVideoStage, VkVideoStageCommand } from '../lib/server/vk-video/stage-machine.ts';
 import { type FixtureRef, fixtureInitialProjection, fixtureTransitionProjection, insertFixtureStage,
@@ -43,7 +43,7 @@ async function seed(groupId=123):Promise<Seed>{
     email:id+'@example.test',attempt:1,groupId};
   owned.push(g);
   await bounded(async tx=>{
-    const when=new Date(Date.now()+60_000);
+    const when=new Date(Date.now()-60_000);
     await tx.insert(users).values({id:g.userId,email:g.email,displayName:'Synthetic fixture',role:'USER',accessState:'ACTIVE',authInitialized:true});
     await tx.insert(socialAccounts).values({id:g.accountId,userId:g.userId,provider:'VK',providerAccountId:String(-g.groupId),
       displayName:'Synthetic fixture VK',enabled:true,connectionStatus:'CONNECTED',bindingRevision:7,connectionGeneration:4});
@@ -53,7 +53,7 @@ async function seed(groupId=123):Promise<Seed>{
       mimeType:'video/mp4',byteSize:9_000_000,checksum:'a'.repeat(64),width:360,height:640,durationMs:1000});
     await tx.insert(postMedia).values({postId:g.postId,mediaId:g.mediaId,position:0});
     await tx.insert(publications).values({id:g.publicationId,userId:g.userId,postId:g.postId,postTargetId:g.targetId,provider:'VK',
-      status:'PUBLISHING',scheduledAt:when,attemptCount:1,socialBindingRevision:7,
+      status:'SCHEDULED',scheduledAt:when,attemptCount:0,socialBindingRevision:7,
       socialBindingDestinationId:String(-g.groupId),idempotencyKey:'synthetic-'+id});
   });
   return g;
@@ -99,15 +99,21 @@ async function rowsFor(g:Seed){
 test('A3 storage-only native fixture: one winner, exact immutable facts, stale/changed graph containment and restrictive lifecycle', {timeout:60_000},async t=>{
   let externalFetch=0;t.mock.method(globalThis,'fetch',async()=>{externalFetch++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
   try{
-    const g=await seed(), initialGraph=await rowsFor(g);
+    const g=await seed(), openGraph=await rowsFor(g);
     // Two independently acquired transactions on one row; no nested pool or
     // real provider work. Only acknowledged DB commits become known storage.
     const starts=await Promise.all([0,1].map(()=>fixtureCommit(()=>bounded(tx=>insertFixtureStage(tx,ref(g))))));
     assert.deepEqual(starts.map(x=>x.kind).sort(),['COMMITTED_STORAGE_ONLY','HOLD']);
-    assert.ok(starts.some(x=>x.kind==='HOLD'&&x.code==='ALREADY_EXISTS'));
+    assert.ok(starts.some(x=>x.kind==='HOLD'&&x.code==='GRAPH_CHANGED'));
+    const initialGraph=await rowsFor(g);
+    assert.equal(initialGraph.pub[0].status,'PUBLISHING');assert.equal(initialGraph.pub[0].attemptCount,1);
+    assert.ok(initialGraph.pub[0].lastAttemptAt);
+    assert.deepEqual({...initialGraph,pub:openGraph.pub},openGraph);
+    assert.deepEqual({...initialGraph.pub[0],status:openGraph.pub[0].status,attemptCount:0,lastAttemptAt:null,updatedAt:openGraph.pub[0].updatedAt},openGraph.pub[0]);
     assert.ok(starts.every(x=>!Object.hasOwn(x,'effectAfterCommit')));
     const original=await stage(g);
     assert.equal(original.phase,'PRECHECK');assert.equal(original.revision,0);
+    assert.equal(initialGraph.pub[0].lastAttemptAt?.getTime(),original.createdAtMs);
     assert.equal(original.scope.groupId,g.groupId);assert.match(original.scope.contentFingerprint,/^[0-9a-f]{64}$/);
     assert.doesNotMatch(JSON.stringify(original),/Synthetic content fixture|fixture.mp4|storageKey|providerUrl|token/);
     const moves=await Promise.all([0,1].map(()=>fixtureCommit(()=>bounded(tx=>advanceFixtureStage(tx,ref(g),original,beginAllocation())))));
@@ -179,6 +185,9 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
     const foreignDelete=await deletePost(deletionControl.userId,g.postId).then(()=>null,error=>error);
     assert.ok(foreignDelete instanceof Error && foreignDelete.message==='Post not found');
     assert.equal(apiError(foreignDelete).status,404);
+    // Preserve prior no-stage PUBLISHING deletion coverage independently of
+    // the fresh-open seed used by the stage admission tests.
+    await bounded(tx=>tx.update(publications).set({status:'PUBLISHING',attemptCount:1}).where(eq(publications.id,deletionControl.publicationId)));
     await deletePost(deletionControl.userId,deletionControl.postId);
     const deletionGraph=await rowsFor(deletionControl);
     assert.equal(deletionGraph.pub.length,0);assert.equal(deletionGraph.post.length,0);assert.equal(deletionGraph.target.length,0);
@@ -228,18 +237,20 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
 
     // Prior rollback vs deliberately lost known-commit acknowledgement. Test
     // helper produces no effect on either. Reread can describe storage only.
-    const r=await seed();
+    const r=await seed(),rollbackBefore=await rowsFor(r);
     await assert.rejects(bounded(async tx=>{
       const out=await insertFixtureStage(tx,ref(r));assert.equal(out.kind,'STAGED');throw Error('SYNTHETIC_ROLLBACK');
     }),/SYNTHETIC_ROLLBACK/);
-    assert.equal(await rawStage(r),undefined);
+    assert.equal(await rawStage(r),undefined);assert.deepEqual(await rowsFor(r),rollbackBefore);
     const unknown=await fixtureCommit(async()=>{
       const out=await bounded(tx=>insertFixtureStage(tx,ref(r)));assert.equal(out.kind,'STAGED');
       throw Error('SYNTHETIC_COMMIT_ACK_LOST');
     });
     assert.deepEqual(unknown,{kind:'HOLD',code:'COMMIT_NOT_CONFIRMED'});
     assert.equal((await stage(r)).phase,'PRECHECK');
-    assert.deepEqual(await bounded(tx=>insertFixtureStage(tx,ref(r))),{kind:'HOLD',code:'ALREADY_EXISTS'});
+    assert.equal((await rowsFor(r)).pub[0].attemptCount,1);assert.equal((await rowsFor(r)).pub[0].status,'PUBLISHING');
+    assert.deepEqual(await bounded(tx=>insertFixtureStage(tx,ref(r))),{kind:'HOLD',code:'GRAPH_CHANGED'});
+    assert.equal((await rowsFor(r)).pub[0].attemptCount,1);
     // SQL coarse shape permits otherwise safe scalar revision; A2 codec
     // must reject an unreachable row before any projection.
     await bounded(tx=>tx.update(vkVideoPublicationStages).set({revision:9}).where(eq(vkVideoPublicationStages.publicationId,r.publicationId)));
@@ -251,7 +262,7 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
     // enum, identity, clock and overflow fail SQL checks, no partial insert.
     const max=await seed(Number.MAX_SAFE_INTEGER);
     const candidate=await bounded(async tx=>{
-      const locked=await lockVkVideoStageGraph(tx,ref(max));assert.equal(locked.kind,'LOCKED');
+      const locked=await lockFreshVkVideoStageGraph(tx,ref(max));assert.equal(locked.kind,'LOCKED');
       if(locked.kind!=='LOCKED')throw Error('fixture lock');
       const row=encodeVkVideoStage(fixtureInitialProjection(locked.snapshot).next);assert.ok(row);return row;
     });
@@ -274,7 +285,7 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
       await tx.delete(postMedia).where(eq(postMedia.postId,other.postId));
       await tx.insert(postMedia).values({postId:other.postId,mediaId:foreign.mediaId,position:0});
     });
-    assert.deepEqual(await bounded(tx=>lockVkVideoStageGraph(tx,ref(other))),{kind:'HOLD',code:'GRAPH_CHANGED'});
+    assert.deepEqual(await bounded(tx=>lockFreshVkVideoStageGraph(tx,ref(other))),{kind:'HOLD',code:'GRAPH_CHANGED'});
     assert.equal(await rawStage(other),undefined);
 
     // A4a detached-original guard: inject graph staleness only inside this

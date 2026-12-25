@@ -3,7 +3,7 @@
 // No code here runs at import time or creates/activates real authorization.
 import { createVkVideoStage, advanceVkVideoStage, vkVideoStageFence,
   type VkVideoStage, type VkVideoScope, type VkVideoStageCommand } from '../../lib/server/vk-video/stage-machine.ts';
-import { lockVkVideoStageGraph, persistVkVideoStageProjection,
+import { lockFreshVkVideoStageGraph, lockVkVideoStageGraph, persistVkVideoStageProjection,
   type LockedVkVideoStage, type VkVideoStageProjection, type StoreStageResult } from '../../lib/server/vk-video/stage-repository.ts';
 import type { AuthTransaction } from '../../lib/server/auth/admin.ts';
 
@@ -28,8 +28,10 @@ export function fixtureTransitionProjection(snapshot:LockedVkVideoStage,previous
   const decision=advanceVkVideoStage(previous,vkVideoStageFence(previous),snapshot.nowMs,authorizedCommand);
   return decision.kind==='APPLY'?{previous,next:decision.next}:null;
 }
+// Fresh open claim and PRECHECK commit together; fixture does not adopt a
+// generic PUBLISHING row or grant any provider permission.
 export async function insertFixtureStage(tx:AuthTransaction,ref:FixtureRef):Promise<StoreStageResult> {
-  const locked=await lockVkVideoStageGraph(tx,ref);
+  const locked=await lockFreshVkVideoStageGraph(tx,ref);
   if(locked.kind==='HOLD')return locked;
   if(locked.snapshot.current!==null)return {kind:'HOLD',code:'ALREADY_EXISTS'};
   return persistVkVideoStageProjection(tx,locked.snapshot,fixtureInitialProjection(locked.snapshot));

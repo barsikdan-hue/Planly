@@ -148,16 +148,17 @@ test('native ADMIN cannot move a valid MAX sibling while a retained VK video sta
   let external=0;t.mock.method(globalThis,'fetch',async()=>{external++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
   const vkAccount='admin-posts-vk-held-account',vkTarget='admin-posts-vk-held-target',vkPublication='admin-posts-vk-held-publication',vkMedia='admin-posts-vk-held-media';
   const ref={publicationId:vkPublication,userId:ids.agent,postId,targetId:vkTarget,accountId:vkAccount,attempt:1};
+  const vkDue=new Date(Date.now()-60_000); // VK fresh claim due; MAX schedule remains future.
   try{
     await db.transaction(async tx=>{
       await tx.insert(socialAccounts).values({id:vkAccount,userId:ids.agent,provider:'VK',displayName:'Synthetic VK',
         providerAccountId:'-123',enabled:true,connectionStatus:'CONNECTED',bindingRevision:7,connectionGeneration:4});
-      await tx.insert(postTargets).values({id:vkTarget,postId,socialAccountId:vkAccount,active:true,scheduledAt:new Date(originalTime)});
+      await tx.insert(postTargets).values({id:vkTarget,postId,socialAccountId:vkAccount,active:true,scheduledAt:vkDue});
       await tx.insert(mediaAssets).values({id:vkMedia,userId:ids.agent,storageKey:'synthetic-held-video-key',originalName:'fixture.mp4',
         mimeType:'video/mp4',byteSize:9_000_000,checksum:'a'.repeat(64),width:360,height:640,durationMs:1000});
       await tx.insert(postMedia).values({postId,mediaId:vkMedia,position:0});
       await tx.insert(publications).values({id:vkPublication,userId:ids.agent,postId,postTargetId:vkTarget,provider:'VK',
-        status:'PUBLISHING',scheduledAt:new Date(originalTime),attemptCount:1,socialBindingRevision:7,
+        status:'SCHEDULED',scheduledAt:vkDue,attemptCount:0,socialBindingRevision:7,
         socialBindingDestinationId:'-123',idempotencyKey:'publication:'+vkPublication});
       const staged=await insertFixtureStage(tx,ref);
       assert.equal(staged.kind,'STAGED');

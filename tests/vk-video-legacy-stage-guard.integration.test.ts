@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { asc, eq, sql } from 'drizzle-orm';
 import { getDb, getPool, closeDb } from '../db/index.ts';
 import { users, posts, postTargets, publications, socialAccounts, mediaAssets, postMedia, vkVideoPublicationStages } from '../db/schema.ts';
-import { processPublication } from '../lib/server/scheduler/processor.ts';
+import { processPublication, claimLegacyVkPublicationInTx } from '../lib/server/scheduler/processor.ts';
 import { processPublicationJob } from '../lib/server/scheduler/worker.ts';
 import { prepareTemporaryPublicationRetry } from '../lib/server/scheduler/retry.ts';
 import { runDuePublications } from '../lib/server/scheduler/tick.ts';
@@ -14,8 +14,9 @@ import { reconcilePostPublications } from '../lib/server/publications.ts';
 import { PostEditConflictError } from '../lib/server/post-editability.ts';
 import type { ConnectorResolver } from '../lib/server/connectors/types.ts';
 import type { AuthTransaction } from '../lib/server/auth/admin.ts';
-import { hydrateVkVideoStage } from '../lib/server/vk-video/stage-repository.ts';
-import { type FixtureRef, insertFixtureStage, advanceFixtureStage } from './helpers/vk-video-stage-fixture.ts';
+import { hydrateVkVideoStage, lockFreshVkVideoStageGraph, lockVkVideoStageGraph, persistVkVideoStageProjection,
+  VkVideoStageStorageUnavailable } from '../lib/server/vk-video/stage-repository.ts';
+import { type FixtureRef, fixtureInitialProjection, insertFixtureStage, advanceFixtureStage } from './helpers/vk-video-stage-fixture.ts';
 
 // Prepared native RED/GREEN only. First import enforces B10 disposable DB.
 // All effects are in-process fixture spies. No media bytes, real provider,
@@ -46,7 +47,7 @@ async function seed(attach=true):Promise<Seed>{
       await tx.insert(postMedia).values({postId:g.postId,mediaId:g.mediaId,position:0});
     }
     await tx.insert(publications).values({id:g.publicationId,userId:g.userId,postId:g.postId,postTargetId:g.targetId,provider:'VK',
-      status:attach?'PUBLISHING':'SCHEDULED',scheduledAt:g.due,attemptCount:attach?1:0,socialBindingRevision:7,
+      status:'SCHEDULED',scheduledAt:g.due,attemptCount:0,socialBindingRevision:7,
       socialBindingDestinationId:'-123',idempotencyKey:'synthetic-'+g.publicationId});
   });
   return g;
@@ -54,10 +55,14 @@ async function seed(attach=true):Promise<Seed>{
 function ref(g:Seed):FixtureRef {
   return {publicationId:g.publicationId,userId:g.userId,postId:g.postId,targetId:g.targetId,accountId:g.accountId,attempt:g.attempt};
 }
-async function insertSibling(g:Seed){
-  await bounded(tx=>tx.insert(publications).values({id:g.siblingId,userId:g.userId,postId:g.postId,postTargetId:g.targetId,
-    provider:'VK',status:'FAILED',attemptCount:1,normalizedErrorType:'TEMPORARY',scheduledAt:g.due,
-    socialBindingRevision:7,socialBindingDestinationId:'-123',idempotencyKey:'synthetic-'+g.siblingId}));
+async function insertSiblingInTx(tx:AuthTransaction,g:Seed,queued=false){
+  await tx.insert(publications).values({id:g.siblingId,userId:g.userId,postId:g.postId,postTargetId:g.targetId,
+    provider:'VK',status:queued?'QUEUED':'FAILED',attemptCount:1,normalizedErrorType:queued?null:'TEMPORARY',scheduledAt:g.due,
+    socialBindingRevision:7,socialBindingDestinationId:'-123',idempotencyKey:'synthetic-'+g.siblingId});
+}
+async function insertSibling(g:Seed){await bounded(tx=>insertSiblingInTx(tx,g));}
+function legacyIdentity(g:Seed,id=g.publicationId){
+  return {id,userId:g.userId,postId:g.postId,postTargetId:g.targetId,provider:'VK' as const};
 }
 async function detach(g:Seed){await bounded(tx=>tx.delete(postMedia).where(eq(postMedia.postId,g.postId)));}
 async function patch(id:string,values:Partial<typeof publications.$inferInsert>){
@@ -172,16 +177,19 @@ test('G1 durable same/sibling stage defeats retry, keep/replacement, direct clai
   }finally{try{await clean(g);}finally{if(other)await clean(other);}}
 });
 
-for(const contenderKind of ['observer','sibling'] as const) test(
+for(const contenderKind of ['processor','sibling'] as const) test(
   'G1 native stage commit wins before waiting legacy '+contenderKind+'; fresh stage read holds', {timeout:25_000},async t=>{
   let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_FETCH');});
   const g=await seed(),f=fixtureResolver(),entered=deferred<number>(),release=deferred<void>();
   let writer:Promise<unknown>|undefined,contender:Promise<unknown>|undefined;
   try{
-    await insertSibling(g);await patch(g.siblingId,{status:'QUEUED',normalizedErrorType:null});
-    const original=await history(g);
+    let original:typeof publications.$inferSelect[]|undefined;
     writer=bounded(async tx=>{
       assert.equal((await insertFixtureStage(tx,ref(g))).kind,'STAGED');
+      // Deliberately interpose synthetic stale sibling AFTER valid fresh claim.
+      // Production fresh admission forbids that sibling at initial claim.
+      await insertSiblingInTx(tx,g,true);
+      original=await tx.select().from(publications).where(eq(publications.postId,g.postId)).orderBy(asc(publications.id));
       // Atomically remove only fixture attachment so even RED's later media
       // preparation has no bytes to access. Never remove the evidence row.
       await tx.delete(postMedia).where(eq(postMedia.postId,g.postId));
@@ -192,7 +200,10 @@ for(const contenderKind of ['observer','sibling'] as const) test(
     const pid=await Promise.race([entered.promise,writer.then(()=>{throw Error('stage writer exited before gate');})]);
     assert.deepEqual(await db.select({id:vkVideoPublicationStages.publicationId}).from(vkVideoPublicationStages)
       .where(eq(vkVideoPublicationStages.publicationId,g.publicationId)),[]);
-    contender=processPublication(contenderKind==='observer'?g.publicationId:g.siblingId,f.resolve);
+    // The sibling was just inserted inside the uncommitted fixture transaction;
+    // use the actual shared locked CAS, not an impossible pre-commit route read.
+    contender=contenderKind==='processor'?processPublication(g.publicationId,f.resolve):
+      bounded(tx=>claimLegacyVkPublicationInTx(tx,legacyIdentity(g,g.siblingId),new Date(),new Date()));
     void contender.catch(()=>{});
     let waiting=false;const deadline=Date.now()+3_000;
     while(Date.now()<deadline){
@@ -204,12 +215,146 @@ for(const contenderKind of ['observer','sibling'] as const) test(
     assert.equal(waiting,true,'prove actual DB lock wait, not a timed guess');
     release.resolve(undefined);await writer;
     const stored=await stage(g);
-    assert.deepEqual(await contender,{status:contenderKind==='observer'?'PUBLISHING':'QUEUED',skipped:true});
-    assert.deepEqual(await history(g),original);assert.deepEqual(await stage(g),stored);
+    if(contenderKind==='processor')assert.deepEqual(await contender,{status:'PUBLISHING',skipped:true});
+    else assert.equal(await contender,null);
+    assert.ok(original);assert.deepEqual(await history(g),original);assert.deepEqual(await stage(g),stored);
     assert.equal(f.calls(),0);assert.equal(fetches,0);
   }finally{
     release.resolve(undefined);
     await Promise.allSettled([writer,contender].filter((value):value is Promise<unknown>=>value!==undefined));
     await clean(g);
   }
+});
+
+for(const winner of ['stage','legacy'] as const)test(
+  'A4b1 native atomic fresh claim vs actual shared legacy CAS: '+winner+' wins', {timeout:25_000},async t=>{
+  let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_FETCH');});
+  const g=await seed(),entered=deferred<number>(),release=deferred<void>();
+  let writer:Promise<unknown>|undefined,contender:Promise<unknown>|undefined;
+  const legacy=(tx:AuthTransaction)=>claimLegacyVkPublicationInTx(tx,legacyIdentity(g),new Date(),new Date());
+  try{
+    writer=bounded(async tx=>{
+      if(winner==='stage')assert.equal((await insertFixtureStage(tx,ref(g))).kind,'STAGED');
+      else{
+        const result=await legacy(tx);
+        assert.deepEqual(result,[{id:g.publicationId,attemptCount:1}]);
+      }
+      const pid=await tx.execute<{pid:number}>(sql.raw('select pg_backend_pid() AS pid'));
+      entered.resolve(pid.rows[0].pid);await release.promise;
+    });
+    void writer.catch(()=>{});
+    const pid=await Promise.race([entered.promise,writer.then(()=>{throw Error('winner exited before gate');})]);
+    // A competing independent read sees neither half of the atomic stage
+    // claim until commit; legacy winner has not committed its claim either.
+    const before=await history(g);assert.equal(before.length,1);assert.equal(before[0].status,'SCHEDULED');assert.equal(before[0].attemptCount,0);
+    assert.deepEqual(await db.select().from(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId)),[]);
+    contender=bounded(async tx=>winner==='stage'?legacy(tx):insertFixtureStage(tx,ref(g)));
+    void contender.catch(()=>{});
+    let waiting=false;const deadline=Date.now()+3_000;
+    while(Date.now()<deadline){
+      const result=await getPool().query<{waiting:boolean}>(
+        "select exists(select 1 from pg_stat_activity where wait_event_type='Lock' and $1=any(pg_blocking_pids(pid))) as waiting",[pid]);
+      if(result.rows[0].waiting){waiting=true;break;}
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(waiting,true,'prove actual DB lock wait, not a timed guess');
+    release.resolve(undefined);await writer;
+    const rejected=await contender;
+    const after=await history(g);assert.equal(after.length,1);assert.equal(after[0].status,'PUBLISHING');assert.equal(after[0].attemptCount,1);
+    if(winner==='stage'){
+      assert.equal(rejected,null);
+      const stored=await stage(g);assert.equal(stored.phase,'PRECHECK');assert.equal(stored.claimedAttempt,1);
+      assert.equal(after[0].lastAttemptAt?.getTime(),stored.createdAtMs);
+    }else{
+      assert.deepEqual(rejected,{kind:'HOLD',code:'GRAPH_CHANGED'});
+      assert.deepEqual(await db.select().from(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId)),[]);
+      // A generic winning claim has exact PUBLISHING/attempt identity but no
+      // stage provenance. The continuation lock cannot manufacture PRECHECK.
+      assert.deepEqual(await bounded(tx=>lockVkVideoStageGraph(tx,ref(g))),{kind:'HOLD',code:'INITIAL_CLAIM_REQUIRED'});
+      assert.deepEqual(await history(g),after);
+    }
+    assert.equal(fetches,0);
+  }finally{
+    release.resolve(undefined);
+    await Promise.allSettled([writer,contender].filter((value):value is Promise<unknown>=>value!==undefined));
+    await clean(g);
+  }
+});
+
+
+test('A4b1 native rejects unsupported open history and stale same-transaction candidate before any claim', {timeout:45_000},async t=>{
+  let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_FETCH');});
+  const g=await seed();
+  const baseline=await history(g);
+  try{
+    const cases:((tx:AuthTransaction)=>Promise<unknown>)[]=[
+      async tx=>{
+        const later=new Date(Date.now()+60_000);
+        await tx.update(publications).set({scheduledAt:later}).where(eq(publications.id,g.publicationId));
+        await tx.update(postTargets).set({scheduledAt:later}).where(eq(postTargets.id,g.targetId));
+      },
+      tx=>tx.update(publications).set({attemptCount:1}).where(eq(publications.id,g.publicationId)),
+      tx=>tx.update(publications).set({providerErrorCode:'SYNTHETIC_ERROR'}).where(eq(publications.id,g.publicationId)),
+      tx=>tx.update(publications).set({nextRetryAt:new Date()}).where(eq(publications.id,g.publicationId)),
+      tx=>tx.update(publications).set({providerRemoteId:'synthetic-existing-receipt'}).where(eq(publications.id,g.publicationId)),
+      tx=>tx.update(socialAccounts).set({bindingRevision:8}).where(eq(socialAccounts.id,g.accountId)),
+      tx=>tx.update(postTargets).set({active:false}).where(eq(postTargets.id,g.targetId)),
+      tx=>tx.delete(postMedia).where(eq(postMedia.postId,g.postId)),
+      tx=>insertSiblingInTx(tx,g),
+    ];
+    for(const mutate of cases){
+      await assert.rejects(bounded(async tx=>{
+        await mutate(tx);
+        const before=await tx.select().from(publications).where(eq(publications.postId,g.postId)).orderBy(asc(publications.id));
+        assert.deepEqual(await insertFixtureStage(tx,ref(g)),{kind:'HOLD',code:'GRAPH_CHANGED'});
+        assert.deepEqual(await tx.select().from(publications).where(eq(publications.postId,g.postId)).orderBy(asc(publications.id)),before);
+        assert.deepEqual(await tx.select().from(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId)),[]);
+        throw Error('SYNTHETIC_UNSUPPORTED_ROLLBACK');
+      }),/SYNTHETIC_UNSUPPORTED_ROLLBACK/);
+      assert.deepEqual(await history(g),baseline);
+    }
+    await assert.rejects(bounded(async tx=>{
+      const locked=await lockFreshVkVideoStageGraph(tx,ref(g));assert.equal(locked.kind,'LOCKED');if(locked.kind!=='LOCKED')throw Error('fixture lock');
+      const projection=fixtureInitialProjection(locked.snapshot);
+      assert.deepEqual(await persistVkVideoStageProjection(tx,{...locked.snapshot},projection),{kind:'HOLD',code:'STORAGE_CONTEXT'});
+      await tx.update(posts).set({baseText:'synthetic change after candidate'}).where(eq(posts.id,g.postId));
+      assert.deepEqual(await persistVkVideoStageProjection(tx,locked.snapshot,projection),{kind:'HOLD',code:'STALE_FENCE'});
+      assert.deepEqual(await tx.select().from(publications).where(eq(publications.id,g.publicationId)),baseline);
+      assert.deepEqual(await tx.select().from(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId)),[]);
+      throw Error('SYNTHETIC_STALE_ROLLBACK');
+    }),/SYNTHETIC_STALE_ROLLBACK/);
+    assert.deepEqual(await history(g),baseline);
+    const expiredContext=await bounded(tx=>lockFreshVkVideoStageGraph(tx,ref(g)));
+    assert.equal(expiredContext.kind,'LOCKED');if(expiredContext.kind!=='LOCKED')throw Error('fixture lock');
+    assert.deepEqual(await bounded(tx=>persistVkVideoStageProjection(tx,expiredContext.snapshot,
+      fixtureInitialProjection(expiredContext.snapshot))),{kind:'HOLD',code:'STORAGE_CONTEXT'});
+    assert.deepEqual(await bounded(tx=>insertFixtureStage(tx,{...ref(g),userId:randomUUID()})),{kind:'HOLD',code:'GRAPH_CHANGED'});
+    assert.deepEqual(await bounded(tx=>insertFixtureStage(tx,{...ref(g),attempt:2})),{kind:'HOLD',code:'GRAPH_CHANGED'});
+    assert.deepEqual(await history(g),baseline);
+    assert.equal(fetches,0);
+  }finally{await clean(g);}
+});
+
+test('A4b1 native insert failure after the real open-row CAS rolls back the whole claim', {timeout:25_000},async()=>{
+  const g=await seed(),baseline=await history(g);
+  let attemptedInsert=false;
+  try{
+    await assert.rejects(bounded(async tx=>{
+      // Fault only after the actual Postgres update. No trigger/schema mutation.
+      const broken=new Proxy(tx,{get(target,key){
+        if(key==='insert')return (table:unknown)=>{
+          if(table===vkVideoPublicationStages){attemptedInsert=true;throw Error('SYNTHETIC_INSERT_FAILURE');}
+          return Reflect.get(target,'insert').call(target,table);
+        };
+        const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
+      }});
+      return insertFixtureStage(broken,ref(g));
+    }),VkVideoStageStorageUnavailable);
+    assert.equal(attemptedInsert,true);
+    assert.deepEqual(await history(g),baseline);
+    assert.deepEqual(await db.select().from(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId)),[]);
+    assert.equal((await bounded(tx=>insertFixtureStage(tx,ref(g)))).kind,'STAGED');
+    assert.equal((await history(g))[0].attemptCount,1);
+    assert.equal((await stage(g)).phase,'PRECHECK');
+  }finally{await clean(g);}
 });

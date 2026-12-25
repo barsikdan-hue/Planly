@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, lte, sql } from 'drizzle-orm';
 import { mediaAssets, postMedia, posts, postTargets, publications, socialAccounts, users, vkVideoPublicationStages } from '../../../db/schema.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
 import { advanceVkVideoStage, type VkVideoScope, type VkVideoStage } from './stage-machine.ts';
@@ -7,21 +7,23 @@ import { advanceVkVideoStage, type VkVideoScope, type VkVideoStage } from './sta
 // Isolated storage plane only. No product callers or authorization/transport
 // imports. A locked metadata snapshot does NOT grant permission to start any
 // network effect, read provider data, or produce a VkVideoAuthorization.
-// Actual A4 authentication, claim+initial row/final promotion atomicity, late
-// receipt quarantine, replacement-target fencing and transport all remain HOLD.
+// Fresh atomic initial claim is a disconnected storage primitive; actual
+// A4 authentication, final promotion, late receipt quarantine and transport
+// all remain HOLD. No real admission issuer or caller is installed.
 // A successful statement result below is not a transaction commit receipt.
 
 type Row = typeof vkVideoPublicationStages.$inferSelect;
 type GraphRef = Readonly<Pick<VkVideoScope,'publicationId'|'userId'|'postId'|'targetId'|'accountId'|'attempt'>>;
 export type LockedVkVideoStage = Readonly<{ scope:VkVideoScope; nowMs:number; current:VkVideoStage|null }>;
-type HoldCode='GRAPH_CHANGED'|'INVALID_STAGE'|'STALE_FENCE'|'ALREADY_EXISTS'|'INVALID_PROJECTION'|'STORAGE_CONTEXT';
+type HoldCode='GRAPH_CHANGED'|'INVALID_STAGE'|'STALE_FENCE'|'ALREADY_EXISTS'|'INVALID_PROJECTION'|'STORAGE_CONTEXT'|'INITIAL_CLAIM_REQUIRED';
 type Hold=Readonly<{ kind:'HOLD'; code:HoldCode }>;
 export type LockStageResult=Hold|Readonly<{ kind:'LOCKED'; snapshot:LockedVkVideoStage }>;
 export type StoreStageResult=Hold|Readonly<{ kind:'STAGED'; phase:VkVideoStage['phase']; revision:number }>;
 // This is not a dispatch capability. It just prevents a caller manufacturing
 // a "locked" graph or reusing a snapshot in a different SQL transaction.
 // No callback/effect/authorization is accepted or stored.
-const lockedSnapshots=new WeakMap<LockedVkVideoStage,{ tx:AuthTransaction; row:Row|null; used:boolean }>();
+type FreshOpen=Readonly<{status:'SCHEDULED'|'QUEUED'; scheduledEpoch:string}>;
+const lockedSnapshots=new WeakMap<LockedVkVideoStage,{ tx:AuthTransaction; row:Row|null; fresh:FreshOpen|null; used:boolean }>();
 export class VkVideoStageStorageUnavailable extends Error {
   constructor(){super('VK_VIDEO_STAGE_STORAGE_UNAVAILABLE');}
 }
@@ -116,8 +118,25 @@ function clockMs(text:unknown):number|null{
   return safeInt(value)&&String(value)===text?value:null;
 }
 
+// Virgin claim: not a retry or adoption of an existing PUBLISHING attempt.
+// The same exact predicates are checked again by the atomic claim CAS.
+function virginPublication(){
+  return sql<boolean>`(${publications.lastAttemptAt} IS NULL AND ${publications.nextRetryAt} IS NULL
+    AND ${publications.normalizedErrorType} IS NULL AND ${publications.providerErrorCode} IS NULL
+    AND ${publications.providerErrorMessage} IS NULL AND ${publications.providerRemoteId} IS NULL
+    AND ${publications.providerUrl} IS NULL AND ${publications.analyticsDestinationId} IS NULL
+    AND ${publications.publishedAt} IS NULL)`;
+}
 export async function lockVkVideoStageGraph(tx:AuthTransaction,ref:GraphRef):Promise<LockStageResult> {
-  if(!validRef(ref))return hold('GRAPH_CHANGED');
+  return lockStageGraph(tx,ref,false);
+}
+// Storage-only candidate, not an admission/dispatch issuer. The fixture
+// supplies the proposed PRECHECK from its test-only A2 authority separately.
+export async function lockFreshVkVideoStageGraph(tx:AuthTransaction,ref:GraphRef):Promise<LockStageResult> {
+  return lockStageGraph(tx,ref,true);
+}
+async function lockStageGraph(tx:AuthTransaction,ref:GraphRef,fresh:boolean,verifyOnly=false):Promise<LockStageResult> {
+  if(!validRef(ref)||(fresh&&ref.attempt!==1))return hold('GRAPH_CHANGED');
   ref=Object.freeze({...ref});
   try {
     // All refs are independently supplied exact internal fixture identities,
@@ -127,79 +146,101 @@ export async function lockVkVideoStageGraph(tx:AuthTransaction,ref:GraphRef):Pro
     if(!initial||initial.userId!==ref.userId||initial.postId!==ref.postId||initial.targetId!==ref.targetId)return hold('GRAPH_CHANGED');
     // Fixed lock order: owner -> post -> same-owner publication/history ID
     // order -> selected target -> account -> attachments/media -> stage last.
-    const [owner]=await tx.select({id:users.id,initialized:users.authInitialized,state:users.accessState})
-      .from(users).where(eq(users.id,ref.userId)).for('update');
+    const ownerQuery=tx.select({id:users.id,initialized:users.authInitialized,state:users.accessState})
+      .from(users).where(eq(users.id,ref.userId));
+    const [owner]=await (verifyOnly?ownerQuery:ownerQuery.for('update'));
     if(!owner?.initialized||owner.state!=='ACTIVE')return hold('GRAPH_CHANGED');
-    const [post]=await tx.select({id:posts.id,userId:posts.userId,status:posts.status,baseText:posts.baseText,
+    const postQuery=tx.select({id:posts.id,userId:posts.userId,status:posts.status,baseText:posts.baseText,
       version:sql<string>`extract(epoch from ${posts.updatedAt})::text`})
-      .from(posts).where(and(eq(posts.id,ref.postId),eq(posts.userId,ref.userId))).for('update');
+      .from(posts).where(and(eq(posts.id,ref.postId),eq(posts.userId,ref.userId)));
+    const [post]=await (verifyOnly?postQuery:postQuery.for('update'));
     if(!post||post.status!=='READY')return hold('GRAPH_CHANGED');
-    const history=await tx.select({id:publications.id,userId:publications.userId,postId:publications.postId,
+    const historyQuery=tx.select({id:publications.id,userId:publications.userId,postId:publications.postId,
       targetId:publications.postTargetId,provider:publications.provider,status:publications.status,
       attempt:publications.attemptCount,bindingRevision:publications.socialBindingRevision,
       destination:publications.socialBindingDestinationId,
       scheduledEpoch:sql<string|null>`extract(epoch from ${publications.scheduledAt})::text`,
       unconfirmed:sql<boolean>`${publications.providerRemoteId} IS NULL AND ${publications.providerUrl} IS NULL
         AND ${publications.analyticsDestinationId} IS NULL AND ${publications.publishedAt} IS NULL`,
+      virgin:virginPublication(),
     }).from(publications).where(and(eq(publications.postId,ref.postId),eq(publications.userId,ref.userId)))
-      .orderBy(asc(publications.id)).for('update');
+      .orderBy(asc(publications.id));
+    const history=await (verifyOnly?historyQuery:historyQuery.for('update'));
     const pub=history.find(row=>row.id===ref.publicationId);
-    if(!pub||pub.targetId!==ref.targetId||pub.provider!=='VK'||pub.status!=='PUBLISHING'||pub.attempt!==ref.attempt||
-       pub.unconfirmed!==true||pub.bindingRevision===null||pub.destination===null||pub.scheduledEpoch===null)return hold('GRAPH_CHANGED');
-    const [target]=await tx.select({id:postTargets.id,postId:postTargets.postId,accountId:postTargets.socialAccountId,
+    if(!pub||pub.targetId!==ref.targetId||pub.provider!=='VK'||pub.unconfirmed!==true||
+       pub.bindingRevision===null||pub.destination===null||pub.scheduledEpoch===null)return hold('GRAPH_CHANGED');
+    const freshStatus=pub.status==='SCHEDULED'||pub.status==='QUEUED'?pub.status:null;
+    if(fresh ? (!freshStatus||pub.attempt!==0||pub.virgin!==true) :
+        (pub.status!=='PUBLISHING'||pub.attempt!==ref.attempt))return hold('GRAPH_CHANGED');
+    const targetQuery=tx.select({id:postTargets.id,postId:postTargets.postId,accountId:postTargets.socialAccountId,
       active:postTargets.active,textOverride:postTargets.textOverride,cancelled:postTargets.approvalCancelledAt,
       scheduledEpoch:sql<string|null>`extract(epoch from ${postTargets.scheduledAt})::text`,
       version:sql<string>`extract(epoch from ${postTargets.updatedAt})::text`})
-      .from(postTargets).where(and(eq(postTargets.id,ref.targetId),eq(postTargets.postId,ref.postId))).for('update');
+      .from(postTargets).where(and(eq(postTargets.id,ref.targetId),eq(postTargets.postId,ref.postId)));
+    const [target]=await (verifyOnly?targetQuery:targetQuery.for('update'));
     if(!target||target.accountId!==ref.accountId||!target.active||target.cancelled!==null||
        target.scheduledEpoch===null||target.scheduledEpoch!==pub.scheduledEpoch)return hold('GRAPH_CHANGED');
     // Reject malformed cross-post/owner history without obtaining another
     // owner's lifecycle lock. In a valid graph the selected target is locked.
     const targetHistory=await tx.select({id:publications.id}).from(publications).where(eq(publications.postTargetId,ref.targetId));
-    if(targetHistory.some(row=>!history.some(owned=>owned.id===row.id)))return hold('GRAPH_CHANGED');
-    const [account]=await tx.select({id:socialAccounts.id,userId:socialAccounts.userId,provider:socialAccounts.provider,
+    if(targetHistory.some(row=>!history.some(owned=>owned.id===row.id))||
+       (fresh&&(targetHistory.length!==1||targetHistory[0].id!==ref.publicationId)))return hold('GRAPH_CHANGED');
+    const accountQuery=tx.select({id:socialAccounts.id,userId:socialAccounts.userId,provider:socialAccounts.provider,
       destination:socialAccounts.providerAccountId,enabled:socialAccounts.enabled,status:socialAccounts.connectionStatus,
       bindingRevision:socialAccounts.bindingRevision,connectionGeneration:socialAccounts.connectionGeneration})
-      .from(socialAccounts).where(and(eq(socialAccounts.id,ref.accountId),eq(socialAccounts.userId,ref.userId))).for('update');
+      .from(socialAccounts).where(and(eq(socialAccounts.id,ref.accountId),eq(socialAccounts.userId,ref.userId)));
+    const [account]=await (verifyOnly?accountQuery:accountQuery.for('update'));
     const groupId=account?safeGroup(account.destination):null;
     if(!account||groupId===null||account.provider!=='VK'||!account.enabled||account.status!=='CONNECTED'||
        account.destination!==pub.destination||account.bindingRevision!==pub.bindingRevision||
        !safeInt(account.bindingRevision)||!safeInt(account.connectionGeneration))return hold('GRAPH_CHANGED');
     // Read every attachment before owner filtering; opaque foreign media is
     // never silently dropped. No provider, storage key, file or bytes read.
-    const attachments=await tx.select({mediaId:postMedia.mediaId,position:postMedia.position})
-      .from(postMedia).where(eq(postMedia.postId,ref.postId)).orderBy(asc(postMedia.position)).for('update');
+    const attachmentQuery=tx.select({mediaId:postMedia.mediaId,position:postMedia.position})
+      .from(postMedia).where(eq(postMedia.postId,ref.postId)).orderBy(asc(postMedia.position));
+    const attachments=await (verifyOnly?attachmentQuery:attachmentQuery.for('update'));
     if(attachments.length!==1||attachments[0].position!==0)return hold('GRAPH_CHANGED');
-    const [media]=await tx.select({id:mediaAssets.id,userId:mediaAssets.userId,mime:mediaAssets.mimeType,
+    const mediaQuery=tx.select({id:mediaAssets.id,userId:mediaAssets.userId,mime:mediaAssets.mimeType,
       bytes:mediaAssets.byteSize,checksum:mediaAssets.checksum})
-      .from(mediaAssets).where(and(eq(mediaAssets.id,attachments[0].mediaId),eq(mediaAssets.userId,ref.userId))).for('update');
+      .from(mediaAssets).where(and(eq(mediaAssets.id,attachments[0].mediaId),eq(mediaAssets.userId,ref.userId)));
+    const [media]=await (verifyOnly?mediaQuery:mediaQuery.for('update'));
     if(!media||media.mime!=='video/mp4'||!opaqueId.test(media.id)||!hex64.test(media.checksum)||
        !safeInt(media.bytes,1)||media.bytes>20*1024*1024)return hold('GRAPH_CHANGED');
     const effectiveText=target.textOverride??post.baseText;
+    if(fresh&&effectiveText.length>4000)return hold('GRAPH_CHANGED');
     // Unambiguous versioned ordered tuple; only digest is stored/returned.
     // PostgreSQL native epoch text avoids loss of sub-ms schedule identity.
     const contentFingerprint=createHash('sha256').update(JSON.stringify([
       'lentaro-vk-video-scope-v1',ref.publicationId,ref.userId,ref.postId,ref.targetId,ref.accountId,
       post.status,post.version,target.active,target.version,effectiveText,target.scheduledEpoch,pub.scheduledEpoch,
-      pub.attempt,media.id,media.checksum,media.bytes,media.mime,attachments[0].position,
+      ref.attempt,media.id,media.checksum,media.bytes,media.mime,attachments[0].position,
       account.destination,account.bindingRevision,account.connectionGeneration,
     ])).digest('hex');
     const scope:VkVideoScope=Object.freeze({...ref,groupId,bindingRevision:account.bindingRevision,
       connectionGeneration:account.connectionGeneration,mediaId:media.id,mediaSha256:media.checksum,
       mediaBytes:media.bytes,contentFingerprint});
     // One staged row per original publication lifetime; no query on other
-    // owners' rows, no replacement publication-admission logic in A3.
-    const [row]=await tx.select().from(vkVideoPublicationStages)
-      .where(eq(vkVideoPublicationStages.publicationId,ref.publicationId)).for('update');
+    // owners' stage rows. An existing row cannot become a fresh claim.
+    const stageQuery=tx.select().from(vkVideoPublicationStages)
+      .where(eq(vkVideoPublicationStages.publicationId,ref.publicationId));
+    const [row]=await (verifyOnly?stageQuery:stageQuery.for('update'));
     const current=row?hydrateVkVideoStage(row):null;
     if(row&&!current)return hold('INVALID_STAGE');
+    if(fresh&&current)return hold('ALREADY_EXISTS');
+    if(!fresh&&!current)return hold('INITIAL_CLAIM_REQUIRED');
     if(current&&!sameScope(current.scope,scope))return hold('GRAPH_CHANGED');
     const [clock]=await tx.select({ms:sql<string>`floor(extract(epoch from clock_timestamp()) * 1000)::bigint::text`})
       .from(users).where(eq(users.id,ref.userId)).limit(1);
     const nowMs=clockMs(clock?.ms);
     if(nowMs===null||(current&&nowMs<current.updatedAtMs))return hold('GRAPH_CHANGED');
+    if(fresh){
+      const [due]=await tx.select({id:publications.id}).from(publications)
+        .where(and(eq(publications.id,ref.publicationId),lte(publications.scheduledAt,new Date(nowMs)))).limit(1);
+      if(!due)return hold('GRAPH_CHANGED');
+    }
     const snapshot:LockedVkVideoStage=Object.freeze({scope,nowMs,current});
-    lockedSnapshots.set(snapshot,{tx,row:row?Object.freeze({...row}):null,used:false});
+    if(!verifyOnly)lockedSnapshots.set(snapshot,{tx,row:row?Object.freeze({...row}):null,
+      fresh:fresh&&freshStatus?Object.freeze({status:freshStatus,scheduledEpoch:pub.scheduledEpoch}):null,used:false});
     return {kind:'LOCKED',snapshot};
   } catch {
     // Throw, not success or a caught-aborted-transaction continuation. The
@@ -256,10 +297,35 @@ export async function persistVkVideoStageProjection(tx:AuthTransaction,snapshot:
   try {
     if(projection.previous===null){
       if(ctx.row!==null||snapshot.current!==null)return hold('ALREADY_EXISTS');
+      if(!ctx.fresh)return hold('INITIAL_CLAIM_REQUIRED');
       if(next.phase!=='PRECHECK'||next.revision!==0||next.createdAtMs!==snapshot.nowMs)return hold('INVALID_PROJECTION');
-      const inserted=await tx.insert(vkVideoPublicationStages).values(encoded)
-        .onConflictDoNothing({target:vkVideoPublicationStages.publicationId}).returning({id:vkVideoPublicationStages.publicationId});
-      if(inserted.length===0)return hold('ALREADY_EXISTS');
+      // Same transaction can still mutate its own locked rows. Re-read the
+      // exact proposed graph without new locks or a reusable context; do not
+      // claim stale scope even if a fixture/caller edited it after snapshot.
+      const rechecked=await lockStageGraph(tx,{
+        publicationId:next.scope.publicationId,userId:next.scope.userId,postId:next.scope.postId,
+        targetId:next.scope.targetId,accountId:next.scope.accountId,attempt:next.scope.attempt,
+      },true,true);
+      if(rechecked.kind!=='LOCKED'||!sameScope(rechecked.snapshot.scope,snapshot.scope)||
+         rechecked.snapshot.nowMs<snapshot.nowMs||rechecked.snapshot.nowMs>=next.deadlineAtMs)return hold('STALE_FENCE');
+      // Both writes in the supplied, already locked transaction. No arbitrary
+      // PUBLISHING adoption. Any error after the open-row CAS must propagate
+      // (not a returned HOLD) so the claim cannot commit without PRECHECK.
+      const clock=new Date(snapshot.nowMs);
+      const claimed=await tx.update(publications).set({status:'PUBLISHING',attemptCount:1,
+        lastAttemptAt:clock,updatedAt:clock}).where(and(
+        eq(publications.id,encoded.publicationId),eq(publications.userId,encoded.userId),
+        eq(publications.postId,encoded.postId),eq(publications.postTargetId,encoded.targetId),
+        eq(publications.provider,'VK'),eq(publications.status,ctx.fresh.status),eq(publications.attemptCount,0),
+        eq(publications.socialBindingRevision,encoded.bindingRevision),
+        eq(publications.socialBindingDestinationId,String(-encoded.groupId)),
+        sql`extract(epoch from ${publications.scheduledAt})::text = ${ctx.fresh.scheduledEpoch}`,
+        lte(publications.scheduledAt,clock),virginPublication()
+      )).returning({id:publications.id,attempt:publications.attemptCount});
+      if(claimed.length===0)return hold('STALE_FENCE');
+      if(claimed.length!==1||claimed[0].id!==encoded.publicationId||claimed[0].attempt!==encoded.claimedAttempt)
+        throw new VkVideoStageStorageUnavailable();
+      const inserted=await tx.insert(vkVideoPublicationStages).values(encoded).returning({id:vkVideoPublicationStages.publicationId});
       if(inserted.length!==1||inserted[0].id!==encoded.publicationId)throw new VkVideoStageStorageUnavailable();
       return {kind:'STAGED',phase:encoded.phase,revision:encoded.revision};
     }

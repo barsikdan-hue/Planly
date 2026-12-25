@@ -104,6 +104,29 @@ async function preclaimWrite<T>(
   });
 }
 
+// Exact existing legacy claim CAS extracted so the two-order native fixture
+// can contend on the production lock/write boundary without calling a connector.
+function writeLegacyClaim(db:PublicationDb,publicationId:string,now:Date,dueBy?:Date) {
+  return db.update(publications).set({
+    status: 'PUBLISHING',
+    attemptCount: sql`${publications.attemptCount} + 1`,
+    lastAttemptAt: now,
+    normalizedErrorType: null,
+    providerErrorCode: null,
+    providerErrorMessage: null,
+    updatedAt: now,
+  }).where(and(
+    eq(publications.id, publicationId),
+    inArray(publications.status, ['SCHEDULED', 'QUEUED']),
+    dueConditions(dueBy),
+  )).returning({ id: publications.id, attemptCount: publications.attemptCount });
+}
+type LegacyClaimIdentity=Pick<typeof publications.$inferSelect,'id'|'userId'|'postId'|'postTargetId'|'provider'>;
+export async function claimLegacyVkPublicationInTx(tx:AuthTransaction,identity:LegacyClaimIdentity,now:Date,dueBy?:Date) {
+  if(!await lockLegacyVkStageFree(tx,identity))return null;
+  return writeLegacyClaim(tx,identity.id,now,dueBy);
+}
+
 async function readScopedMedia(row: Awaited<ReturnType<typeof readPublication>>, db: PublicationDb = getDb()) {
   const { publication, post, target, account } = row;
   if (publication.userId !== post.userId || publication.userId !== account.userId ||
@@ -305,19 +328,9 @@ export async function processPublication(
   }
 
   const now = new Date();
-  const claim = await preclaimWrite(initial, async db => db.update(publications).set({
-    status: 'PUBLISHING',
-    attemptCount: sql`${publications.attemptCount} + 1`,
-    lastAttemptAt: now,
-    normalizedErrorType: null,
-    providerErrorCode: null,
-    providerErrorMessage: null,
-    updatedAt: now,
-  }).where(and(
-    eq(publications.id, publicationId),
-    inArray(publications.status, ['SCHEDULED', 'QUEUED']),
-    dueConditions(dueBy),
-  )).returning({ id: publications.id, attemptCount: publications.attemptCount }));
+  const claim = needsVkStageFence(initial)
+    ? await getDb().transaction(tx=>claimLegacyVkPublicationInTx(tx,initial.publication,now,dueBy))
+    : await writeLegacyClaim(getDb(),publicationId,now,dueBy);
   if (claim === null) return { status: (await readPublication(publicationId)).publication.status, skipped: true };
   const [claimed] = claim;
   if (!claimed) {
