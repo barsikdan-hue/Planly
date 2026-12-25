@@ -67,6 +67,8 @@ try {
   const legal = {
     terms: { version: docs.terms.version, hash: docs.terms.hash, accepted: true },
     policy: { version: docs.policy.version, hash: docs.policy.hash, read: true },
+    pdConsent: { version: docs.pdConsent.version, hash: docs.pdConsent.hash, accepted: false },
+    marketingConsent: { version: docs.marketingConsent.version, hash: docs.marketingConsent.hash, accepted: false },
   };
   const adminCookie = await login(process.env.OWNER_EMAIL);
   const ownerSessions = await db.select().from(sessions).where(eq(sessions.userId, owner.id));

@@ -1,4 +1,5 @@
 import { evidence, legalDocuments } from './legal.ts';
+import { enrollmentDisplayNameSchema } from '../../contracts/account.ts';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { PayloadLimitError, readBoundedJson } from '../analytics/body.ts';
@@ -11,7 +12,7 @@ const email = z.string().trim().email().max(320).transform(value => value.toLowe
 const password = z.string().min(12).max(128);
 const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const schemas = {
-  register: z.object({ email, password, legal: evidence }).strict(),
+  register: z.object({ email, password, legal: evidence, displayName: enrollmentDisplayNameSchema }).strict(),
   resend: z.object({ email, password }).strict(),
   requestReset: z.object({ email }).strict(),
   verify: z.object({ token }).strict(),
@@ -47,7 +48,7 @@ export function createAccountHandler(action: keyof typeof schemas) {
       const providedPassword = 'password' in input && typeof input.password === 'string' ? input.password : undefined;
       if ('email' in input) {
         const config = readAccountMailConfig();
-        if (action === 'register' && providedPassword) await registerAccount(input.email, providedPassword, config, 'legal' in input ? input.legal : undefined);
+        if (action === 'register' && providedPassword) await registerAccount(input.email, providedPassword, config, 'legal' in input ? input.legal : undefined, 'displayName' in input ? input.displayName : undefined);
         else if (action === 'resend') await requestAccountMail(input.email, 'VERIFY_EMAIL', config, providedPassword);
         else await requestAccountMail(input.email, 'RESET_PASSWORD', config);
         return reply({ accepted: true }, 202);

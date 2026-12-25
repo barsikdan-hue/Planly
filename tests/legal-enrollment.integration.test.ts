@@ -25,13 +25,24 @@ test('registration and invite require current TEST evidence before writing', asy
   assert.equal((await activate(post({token,password}))).status,422);
   const {GET}=await import('../app/api/legal/route.ts');
   const docs=await (await GET()).json();
-  for(const d of [docs.terms,docs.policy])assert.equal(createHash('sha256').update(d.text).digest('hex'),d.hash);
+  for(const d of [docs.terms,docs.policy,docs.pdConsent,docs.marketingConsent])assert.equal(createHash('sha256').update(d.text).digest('hex'),d.hash);
   const legal={terms:{version:docs.terms.version,hash:docs.terms.hash,accepted:true},
-    policy:{version:docs.policy.version,hash:docs.policy.hash,read:true}};
+    policy:{version:docs.policy.version,hash:docs.policy.hash,read:true},
+    pdConsent:{version:docs.pdConsent.version,hash:docs.pdConsent.hash,accepted:false},
+    marketingConsent:{version:docs.marketingConsent.version,hash:docs.marketingConsent.hash,accepted:false}};
+  const {pdConsent,marketingConsent,...legacy}=legal;
   for(const invalid of [{...legal,terms:{...legal.terms,version:'old'}},{...legal,policy:{...legal.policy,hash:docs.terms.hash}},
-    {...legal,terms:{...legal.terms,accepted:false}},{...legal,subject:randomUUID()}]){
+    {...legal,terms:{...legal.terms,accepted:false}},{...legal,subject:randomUUID()},
+    legacy,{...legacy,pdConsent},{...legacy,marketingConsent},{...legal,pdConsent:{...pdConsent,version:'old'}},
+    {...legal,marketingConsent:{...marketingConsent,hash:pdConsent.hash}},{...legal,marketingConsent:{...marketingConsent,accepted:'true'}},
+    {...legal,pdConsent:{...pdConsent,at:'2030-01-01T00:00:00Z'}}]){
     assert.equal((await register(post({email,password,legal:invalid}))).status,422);
     assert.equal((await activate(post({token,password,legal:invalid}))).status,422);
+  }
+  assert.equal((await db.query('select id from users where email=$1',[email])).rowCount,0);
+  for(const extra of [{phone:'synthetic-not-a-phone'},{displayName:'  '},{displayName:'x'.repeat(41)}]){
+    assert.equal((await register(post({email,password,legal,...extra}))).status,422);
+    assert.equal((await activate(post({token,password,legal,...extra}))).status,422);
   }
   assert.equal((await db.query('select id from users where email=$1',[email])).rowCount,0);
   // Force a failure after the user insertion. The receipt and token must roll back too.
@@ -51,18 +62,33 @@ test('registration and invite require current TEST evidence before writing', asy
     await db.query('drop trigger if exists legal_failure on account_mail_outbox');
     await db.query('drop function legal_fail()');
   }
-  const responses=await Promise.all([1,2].map(()=>register(post({email,password,legal}))));
+  const responses=await Promise.all([1,2].map(()=>register(post({email,password,legal,displayName:'Synthetic optional name'}))));
   assert.deepEqual(responses.map(r=>r.status),[202,202]);
-  const read=async(address:string)=>(await db.query('select u.id,u.legal_receipt from users u join account_mail_outbox m on u.id=m.user_id where u.email=$1',[address])).rows;
+  const read=async(address:string)=>(await db.query('select u.id,u.display_name,u.legal_receipt from users u join account_mail_outbox m on u.id=m.user_id where u.email=$1',[address])).rows;
   const rows=await read(email);
   assert.equal(rows.length,1);
   assert.equal(rows[0].legal_receipt.terms.hash,legal.terms.hash);
   assert.equal(rows[0].legal_receipt.policy.hash,legal.policy.hash);
+  assert.equal(rows[0].display_name,'Synthetic optional name');
+  const recorded=rows[0].legal_receipt;
+  assert.deepEqual(recorded.pdConsent,{...pdConsent,at:recorded.at,scope:'TEST_NON_OPERATIVE'});
+  assert.deepEqual(recorded.marketingConsent,{...marketingConsent,at:recorded.at,scope:'TEST_NON_OPERATIVE'});
+  // Duplicate registration cannot change an existing user's choice or name.
+  const positive={...legal,pdConsent:{...pdConsent,accepted:true},marketingConsent:{...marketingConsent,accepted:true}};
+  assert.equal((await register(post({email,password,legal:positive,displayName:'Different name'}))).status,202);
+  assert.deepEqual(await read(email),rows);
   await db.query("insert into user_invitations(id,email,token_hash,created_by,expires_at) values ($1,$2,$3,$4,now()+interval '1 hour')",
     [randomUUID(),'i'+email,createHash('sha256').update(token).digest('hex'),rows[0].id]);
   assert.equal((await activate(post({token,password}))).status,422);
-  assert.equal((await activate(post({token,password,legal}))).status,202);
-  assert.equal((await read('i'+email))[0].legal_receipt.source,'invitation');
+  assert.equal((await activate(post({token,password,legal:positive,displayName:'Synthetic invite name'}))).status,202);
+  const invited=await read('i'+email);
+  assert.equal(invited.length,1);
+  assert.equal(invited[0].display_name,'Synthetic invite name');
+  assert.equal(invited[0].legal_receipt.source,'invitation');
+  assert.deepEqual(invited[0].legal_receipt.pdConsent,{...positive.pdConsent,at:invited[0].legal_receipt.at,scope:'TEST_NON_OPERATIVE'});
+  assert.deepEqual(invited[0].legal_receipt.marketingConsent,{...positive.marketingConsent,at:invited[0].legal_receipt.at,scope:'TEST_NON_OPERATIVE'});
+  assert.equal((await activate(post({token,password,legal}))).status,410);
+  assert.deepEqual(await read('i'+email),invited);
   const oldId=randomUUID();
   await db.query("insert into users(id,email,display_name,role,access_state,auth_initialized) values ($1,$2,'test','USER','ACTIVE',true)",[oldId,'old'+email]);
   try {

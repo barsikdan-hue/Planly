@@ -9,6 +9,7 @@ export default function InvitePage() {
   const resetLegal = legal.reset;
   const [token, setToken] = useState('');
   const [email, setEmail] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [checking, setChecking] = useState(true);
@@ -29,7 +30,7 @@ export default function InvitePage() {
       inspection?.abort();
       const controller = new AbortController(); inspection = controller;
       resetLegal();
-      setToken(value); setEmail(''); setPassword(''); setConfirmation(''); setError(''); setVerificationPending(false); setChecking(true);
+      setToken(value); setEmail(''); setDisplayName(''); setPassword(''); setConfirmation(''); setError(''); setVerificationPending(false); setChecking(true);
       if (!value) { setError('Приглашение недействительно. Попроси администратора новую ссылку.'); setChecking(false); return; }
       void fetch('/api/auth/invitations/inspect', { method: 'POST', cache: 'no-store', signal: controller.signal,
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: value }) })
@@ -48,20 +49,20 @@ export default function InvitePage() {
   }, [resetLegal]);
   async function activate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (activating.current || !email) return;
+    if (activating.current || !email || legal.blocked) return;
     if (password !== confirmation) { setError('Пароли не совпадают.'); return; }
     activating.current = true; setBusy(true); setError('');
     try {
       const response = await fetch('/api/auth/invitations/accept', { method: 'POST', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password, legal: legal.proof }) });
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password, legal: legal.proof, ...(displayName.trim() ? { displayName: displayName.trim() } : {}) }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { setError(body.error ?? 'Не удалось активировать аккаунт.'); return; }
       if (body.verificationRequired === true) {
-        setToken(''); setPassword(''); setConfirmation(''); setEmail('');
+        setToken(''); setPassword(''); setConfirmation(''); setEmail(''); setDisplayName('');
         setVerificationPending(true);
         return;
       }
-      setToken(''); setPassword(''); setConfirmation(''); window.location.assign('/');
+      setToken(''); setPassword(''); setConfirmation(''); setDisplayName(''); window.location.assign('/');
     } catch { setError('Сервер недоступен. Повтори попытку.'); }
     finally { activating.current = false; setBusy(false); }
   }
@@ -71,11 +72,13 @@ export default function InvitePage() {
       ? <p role="status">Приглашение принято. Подтверди адрес по ссылке из письма, затем войди в Lentaro.</p>
       : <p>{checking ? 'Проверяем приглашение…' : email ? `Личный кабинет для ${email}` : 'Доступ предоставляется администратором.'}</p>}
     {email && <form onSubmit={activate}>
-      {legal.fields}
+      <label htmlFor="invite-name">Имя (необязательно)</label>
+      <input id="invite-name" autoComplete="given-name" maxLength={40} value={displayName} onChange={event => setDisplayName(event.target.value)} disabled={busy}/>
       <label htmlFor="invite-password">Пароль</label>
       <small id="invite-password-rule">От 12 до 128 символов</small>
       <input id="invite-password" aria-describedby="invite-password-rule" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={password} onChange={event => setPassword(event.target.value)} disabled={busy}/>
       <label htmlFor="invite-confirmation">Подтверждение пароля</label><input id="invite-confirmation" aria-describedby="invite-password-rule" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy}/>
+      {legal.fields}
       <button type="submit" disabled={busy || legal.blocked}>{busy ? 'Активируем…' : 'Активировать аккаунт'}</button>
     </form>}
     {error && <p role="alert" className="login-error">{error}</p>}<p><a href="/login">Войти в Lentaro</a></p>

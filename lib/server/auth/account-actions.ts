@@ -3,7 +3,7 @@ import { and, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '../../../db/index.ts';
 import { accountActionTokens, accountEmailVerifications, accountMailOutbox, sessions, userInvitations, users } from '../../../db/schema.ts';
-import type { AccountPurpose } from '../../contracts/account.ts';
+import { enrollmentDisplayNameSchema, type AccountPurpose } from '../../contracts/account.ts';
 import { getOwnerAuthEnv, getOwnerEmail } from '../env.ts';
 import type { AuthTransaction } from './admin.ts';
 import { readAccountVerification } from './account-verification.ts';
@@ -53,8 +53,9 @@ export async function queueAccountAction(tx: AuthTransaction, user: { id: string
   });
 }
 
-export async function registerAccount(emailValue: string, passwordValue: string, config: MailConfig, legal: unknown) {
+export async function registerAccount(emailValue: string, passwordValue: string, config: MailConfig, legal: unknown, displayNameValue?: string) {
   const email = emailInput.parse(emailValue);
+  const displayName = enrollmentDisplayNameSchema.parse(displayNameValue);
   const passwordHash = await hashOwnerPassword(passwordInput.parse(passwordValue));
   if (email === getOwnerEmail()) return accepted;
   return getDb().transaction(async tx => {
@@ -67,7 +68,7 @@ export async function registerAccount(emailValue: string, passwordValue: string,
       .where(and(eq(userInvitations.email, email), eq(userInvitations.status, 'PENDING'))).limit(1);
     if (pending) return accepted;
     const id = randomUUID();
-    await tx.insert(users).values({ id, email, legalReceipt: enrollmentReceipt(legal, 'registration'), displayName: email.split('@')[0].slice(0, 40), role: 'USER',
+    await tx.insert(users).values({ id, email, legalReceipt: enrollmentReceipt(legal, 'registration'), displayName: displayName ?? email.split('@')[0].slice(0, 40), role: 'USER',
       accessState: 'ACTIVE', authInitialized: true, passwordHash });
     await queueAccountAction(tx, { id, email }, 'VERIFY_EMAIL', config);
     return accepted;

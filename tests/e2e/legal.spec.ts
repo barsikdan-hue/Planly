@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { getPool, closeDb } from '../../db/index.ts';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
-test('registration requires both TEST documents before creating an account', async ({page}) => {
+test('registration requires TEST terms and policy but records independent optional consents', async ({page}) => {
   await requireDisposableFixture();
   const db = new URL(process.env.DATABASE_URL!);
   expect(db.hostname).toBe('127.0.0.1');
@@ -36,16 +36,30 @@ test('registration requires both TEST documents before creating an account', asy
       await expect(submit).toBeDisabled();
       await page.getByText(/Условия · test-terms/).click();
       await expect(page.getByText(/Учебные условия/)).toBeVisible();
+      const pd=page.getByLabel('Согласен на учебную обработку синтетических данных аккаунта по отдельному TEST-согласию');
+      const marketing=page.getByLabel('Согласен получать учебные информационные и рекламные сообщения на указанный TEST-email');
+      await page.locator('input[type=email]').fill('another-'+email);
+      await expect(pd).not.toBeChecked();await expect(marketing).not.toBeChecked();
+      await pd.check();await marketing.check();
+      // Changing the proposed address must not carry the previous identity's choice.
+      await page.locator('input[type=email]').fill(email);
+      await expect(pd).not.toBeChecked();await expect(marketing).not.toBeChecked();
+      await page.getByLabel('Имя (необязательно)', { exact:true }).fill('Synthetic optional name');
+      await page.locator('input[type=password]').fill('synthetic-password');
       await page.getByLabel('Принимаю условия').check();
       await expect(submit).toBeDisabled();
       await page.getByLabel('С политикой ознакомился').check();
-      await page.locator('input[type=email]').fill(email);
-      await page.locator('input[type=password]').fill('synthetic-password');
+      await expect(pd).not.toBeChecked();await expect(marketing).not.toBeChecked();
+      await expect(submit).toBeEnabled();
       const reply=page.waitForResponse(r=>r.url()===base+'/api/auth/register');
       await submit.click();
       expect((await reply).status()).toBe(202);
-      const result=await getPool().query('select legal_receipt from users where email=$1',[email]);
+      const result=await getPool().query('select legal_receipt, display_name from users where email=$1',[email]);
       expect(result.rows[0].legal_receipt.source).toBe('registration');
+      expect(result.rows[0].display_name).toBe('Synthetic optional name');
+      expect(result.rows[0].legal_receipt.pdConsent.accepted).toBe(false);
+      expect(result.rows[0].legal_receipt.marketingConsent.accepted).toBe(false);
+      expect(result.rows[0].legal_receipt.marketingConsent.scope).toBe('TEST_NON_OPERATIVE');
       return;
     }
     throw Error('Compiled fixture unavailable');

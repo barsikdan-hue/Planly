@@ -115,6 +115,9 @@ test('ADMIN manually shares a single-use invite and USER activates an isolated w
     await page.getByLabel('Принимаю условия').check();
     await expect(activate).toBeDisabled();
     await page.getByLabel('С политикой ознакомился').check();
+    await expect(page.getByLabel('Согласен на учебную обработку синтетических данных аккаунта по отдельному TEST-согласию')).not.toBeChecked();
+    await expect(page.getByLabel('Согласен получать учебные информационные и рекламные сообщения на указанный TEST-email')).not.toBeChecked();
+    await expect(activate).toBeEnabled();
     await page.getByRole('button', { name: 'Активировать аккаунт', exact: true }).click();
     await expect(page).toHaveURL(`${base}/`);
     const ownWorkspace = () => page.evaluate(async () => {
@@ -176,11 +179,17 @@ test('replacement invitation pasted into the mounted acceptance page replaces in
     await page.getByLabel('Пароль', { exact: true }).fill(password);
     await page.getByLabel('Принимаю условия').check();
     await page.getByLabel('С политикой ознакомился').check();
+    await page.getByLabel('Согласен на учебную обработку синтетических данных аккаунта по отдельному TEST-согласию').check();
+    await page.getByLabel('Согласен получать учебные информационные и рекламные сообщения на указанный TEST-email').check();
+    await page.getByLabel('Имя (необязательно)', { exact:true }).fill('Synthetic old name');
     const replacement = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/invitations/inspect');
     await page.evaluate(link => window.location.assign(link), `${base}/invite#token=${token}`);
     expect((await replacement).status()).toBe(200);
     await expect(page.getByLabel('Принимаю условия')).not.toBeChecked();
     await expect(page.getByLabel('С политикой ознакомился')).not.toBeChecked();
+    await expect(page.getByLabel('Согласен на учебную обработку синтетических данных аккаунта по отдельному TEST-согласию')).not.toBeChecked();
+    await expect(page.getByLabel('Согласен получать учебные информационные и рекламные сообщения на указанный TEST-email')).not.toBeChecked();
+    await expect(page.getByLabel('Имя (необязательно)', { exact:true })).toHaveValue('');
     await page.getByLabel('Пароль', { exact: true }).fill(password);
     await page.getByLabel('Принимаю условия').check();
     await page.getByLabel('С политикой ознакомился').check();

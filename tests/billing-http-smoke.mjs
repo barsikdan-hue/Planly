@@ -52,10 +52,12 @@ try {
   });
   const documents = await request('/api/legal');
   assert.equal(documents.status, 200, 'isolated TEST documents');
-  const { terms, policy } = await documents.json();
+  const { terms, policy, pdConsent, marketingConsent } = await documents.json();
   const legal = {
     terms: { version: terms.version, hash: terms.hash, accepted: true },
     policy: { version: policy.version, hash: policy.hash, read: true },
+    pdConsent: { version: pdConsent.version, hash: pdConsent.hash, accepted: false },
+    marketingConsent: { version: marketingConsent.version, hash: marketingConsent.hash, accepted: false },
   };
   const signup = await auth('register', { ...credentials, legal });
   assert.equal(signup.status, 202, 'registration');

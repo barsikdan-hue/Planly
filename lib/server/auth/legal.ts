@@ -19,23 +19,37 @@ export function legalDocuments() {
   return {
     terms: document('test-terms-1', 'TEST. Учебные условия. Только синтетические материалы. Публикации и покупки не выполняются.'),
     policy: document('test-policy-1', 'TEST. Для учебного аккаунта сохраняются тестовый адрес, хеш пароля и отметки о документах. Не вводите реальные данные.'),
+    pdConsent: document('test-pd-consent-1', 'TEST. Отдельная добровольная учебная отметка согласия на обработку синтетических данных аккаунта только для проверки фиксации выбора. Не вводите реальные данные. Отказ не мешает создать учебный аккаунт. Отметка не является согласием на обработку реальных данных.'),
+    marketingConsent: document('test-marketing-consent-1', 'TEST. Добровольная учебная отметка выбора информационных и рекламных сообщений на указанный TEST-email. Только фиксация выбора: реальные рассылки не выполняются. Отказ не влияет на доступ к учебному аккаунту. Отметка не является разрешением на реальные рассылки.'),
   };
 }
 
-export type EnrollmentReceipt = ReturnType<typeof enrollmentReceipt>;
+// Existing rows may contain only the original TEST terms/policy receipt. No retroactive consent.
+type LegacyEnrollmentReceipt = Pick<ReturnType<typeof enrollmentReceipt>, 'terms' | 'policy' | 'source' | 'basis' | 'at'>;
+export type EnrollmentReceipt = LegacyEnrollmentReceipt | ReturnType<typeof enrollmentReceipt>;
 export class LegalUnavailable extends Error {}
 
 const edition = z.object({ version: z.string().max(64), hash: z.string().regex(/^[a-f0-9]{64}$/) });
 export const evidence = z.strictObject({
   terms: edition.extend({ accepted: z.literal(true) }).strict(),
   policy: edition.extend({ read: z.literal(true) }).strict(),
+  // Require an explicit boolean for each independent optional TEST choice; false is valid.
+  pdConsent: edition.extend({ accepted: z.boolean() }).strict(),
+  marketingConsent: edition.extend({ accepted: z.boolean() }).strict(),
 }).refine(value => {
   const current = legalDocuments();
-  return current && (['terms','policy'] as const).every(k =>
+  return current && (['terms','policy','pdConsent','marketingConsent'] as const).every(k =>
     value[k].version === current[k].version && value[k].hash === current[k].hash);
 });
 
 export function enrollmentReceipt(input: unknown, source: 'registration' | 'invitation') {
   if (!legalDocuments()) throw new LegalUnavailable();
-  return { ...evidence.parse(input), source, basis: 'TEST_CONTRACT', at: new Date().toISOString() };
+  const proof = evidence.parse(input);
+  const at = new Date().toISOString();
+  return {
+    terms: proof.terms, policy: proof.policy, source, basis: 'TEST_CONTRACT' as const, at,
+    consentVersion: 'TEST_SEPARATE_CHOICES_V1' as const,
+    pdConsent: { ...proof.pdConsent, at, scope: 'TEST_NON_OPERATIVE' as const },
+    marketingConsent: { ...proof.marketingConsent, at, scope: 'TEST_NON_OPERATIVE' as const },
+  };
 }
