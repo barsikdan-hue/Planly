@@ -1,3 +1,4 @@
+import { publicationBlocked, requirePublicationEnabled, UncommittedPublicationDisabledError } from './publication-interlock.ts';
 import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { ForbiddenError } from './auth/access.ts';
@@ -13,6 +14,9 @@ import {
   type SavePostInput,
 } from '../contracts/planner.ts';
 import { reconcilePostPublicationsInTx, type PublicationQueueChange } from './publications.ts';
+import { adminRescheduleSnapshot } from './admin-reschedule.ts';
+import { auditedRescheduleInTx, type AdminRescheduleAuditCapability } from './auth/admin-audit.ts';
+import { capturePublicationBinding } from './social-connections/publication-authorization.ts';
 import { applyPublicationQueueChanges } from './scheduler/reconcile.ts';
 import { validatePostRelations } from './post-relations.ts';
 import { insertPostRelations } from './post-relations-insert.ts';
@@ -24,12 +28,13 @@ import { LibrarySourceConflictError } from './library-conversion-error.ts';
 import { LibrarySourceStaleError, lockOwnerSchedule, occupiedSlotMinutes, PlannerSlotConflictError, requirePlannerAccounts, SwipeApprovalValidationError } from './planner-slots.ts';
 import { slotMinuteKey } from '../planner-slots.ts';
 import { cancellationPreview } from './publication-approval-history.ts';
+import { groupRows, readBatches } from './read-batches.ts';
 import { captureSwipeSource, readSwipeReceipt, recordSwipeDecision, DecisionResultDeletedError, type SwipeTransaction } from './swipe-feedback.ts';
 
 const providerOrder = { telegram: 0, max: 1, vk: 2 } as const;
 
 type PostPersistenceOptions = {
-  rescheduleOnly?: { provider: SavePostInput['targets'][number]['provider']; scheduledAt: string };
+  rescheduleOnly?: { provider: SavePostInput['targets'][number]['provider']; scheduledAt: string; rescheduleRevision: string; audit: AdminRescheduleAuditCapability };
   mirrorQueue?: (changes: PublicationQueueChange[]) => Promise<void>;
   creationKey?: string;
   sourceLibraryItemId?: string;
@@ -73,6 +78,20 @@ async function readOwnedPost(userId: string, postId: string, db: ReturnType<type
   const publicationRows = await db.select().from(publications)
     .where(or(eq(publications.postId, postId), inArray(publications.postTargetId, targetRows.map(row=>row.target.id))))
     .orderBy(desc(publications.createdAt), desc(publications.id));
+  return projectOwnedPost(userId, post, targetRows, mediaRows, publicationRows);
+}
+
+type PlannerPostResult = Omit<PostDto, 'targets'> & { targets: (PostDto['targets'][number] & { rescheduleRevision?: string })[] };
+
+function projectOwnedPost(
+  userId: string,
+  post: typeof posts.$inferSelect,
+  targetRows: { target: typeof postTargets.$inferSelect; account: typeof socialAccounts.$inferSelect }[],
+  mediaRows: { mediaId: string }[],
+  publicationRows: (typeof publications.$inferSelect)[],
+  includeAdminReschedule = false,
+): PlannerPostResult {
+  const postId = post.id;
   const latestByTarget = new Map<string, typeof publications.$inferSelect>();
   for (const row of publicationRows) {
     // Keep inconsistent rows in the safety classifier, but never project their private diagnostics.
@@ -94,6 +113,10 @@ async function readOwnedPost(userId: string, postId: string, db: ReturnType<type
     scheduledAt: target.scheduledAt?.toISOString() ?? null,
     approvalCancelledAt: target.approvalCancelledAt?.toISOString() ?? null,
     cancelApproval: cancellationPreview(post,target,account,publicationRows),
+    ...(includeAdminReschedule ? (() => {
+      const expected = adminRescheduleSnapshot(post, target, account, publicationRows);
+      return expected && latestByTarget.get(target.id)?.id === expected.publication.id ? { rescheduleRevision: expected.revision } : {};
+    })() : {}),
   })).sort((a, b) => providerOrder[a.provider] - providerOrder[b.provider]);
 
   return {
@@ -109,12 +132,51 @@ async function readOwnedPost(userId: string, postId: string, db: ReturnType<type
   };
 }
 
-export async function listPlannerPosts(userId: string): Promise<PostDto[]> {
+export async function listPlannerPosts(userId: string, options: { includeAdminReschedule?: boolean } = {}): Promise<PlannerPostResult[]> {
   const db = getDb();
   const rows = await db.select({ id: posts.id }).from(posts)
     .where(eq(posts.userId, userId))
     .orderBy(asc(posts.createdAt));
-  return Promise.all(rows.map(row => readOwnedPost(userId, row.id)));
+  const result: PlannerPostResult[] = [];
+  for (const batch of readBatches(rows)) {
+    const ids = batch.map(row => row.id);
+    // Keep the original second owner check; a vanished row still fails the list.
+    const owned = await db.select().from(posts)
+      .where(and(inArray(posts.id, ids), eq(posts.userId, userId)));
+    const byId = new Map(owned.map(post => [post.id, post]));
+    if (byId.size !== ids.length) throw new Error('Post not found');
+
+    const targets = await db.select({ target: postTargets, account: socialAccounts })
+      .from(postTargets)
+      .innerJoin(socialAccounts, eq(postTargets.socialAccountId, socialAccounts.id))
+      .where(and(inArray(postTargets.postId, ids), eq(postTargets.active, true), eq(socialAccounts.userId, userId)));
+    const media = await db.select({ postId: postMedia.postId, mediaId: postMedia.mediaId, position: postMedia.position })
+      .from(postMedia)
+      .innerJoin(mediaAssets, eq(postMedia.mediaId, mediaAssets.id))
+      .where(and(inArray(postMedia.postId, ids), eq(mediaAssets.userId, userId)))
+      .orderBy(asc(postMedia.position));
+    const history = await db.select().from(publications)
+      .where(or(inArray(publications.postId, ids), inArray(publications.postTargetId, targets.map(row => row.target.id))))
+      .orderBy(desc(publications.createdAt), desc(publications.id));
+
+    const targetsByPost = groupRows(targets, row => row.target.postId);
+    const mediaByPost = groupRows(media, row => row.postId);
+    const postByTarget = new Map(targets.map(({ target }) => [target.id, target.postId]));
+    const historyByPost = new Map(ids.map(id => [id, [] as typeof history]));
+    for (const row of history) {
+      // Preserve the exact old OR predicate for EACH post, including malformed
+      // cross-owner/cross-post history. Never expose its private diagnostics;
+      // the shared projection still applies the existing strict identity checks.
+      historyByPost.get(row.postId)?.push(row);
+      const targetPost = postByTarget.get(row.postTargetId);
+      if (targetPost !== undefined && targetPost !== row.postId) historyByPost.get(targetPost)?.push(row);
+    }
+    for (const id of ids) {
+      result.push(projectOwnedPost(userId, byId.get(id)!, targetsByPost.get(id) ?? [],
+        mediaByPost.get(id) ?? [], historyByPost.get(id)!, options.includeAdminReschedule));
+    }
+  }
+  return result;
 }
 
 export class CreationDestinationDenied extends ForbiddenError {}
@@ -126,6 +188,7 @@ export async function createPost(
 ): Promise<PostDto> {
   const input = savePostInputSchema.parse(rawInput);
   const { sourceLibraryItemId, sourceLibraryUpdatedAt, requireFreeSlot, swipeReview } = createPostSourceSchema.parse(options);
+  const wantsPublication = input.status === 'READY' && input.targets.some(target => target.scheduledAt !== null);
   const postId = randomUUID();
   const creationKey = options.creationKey === undefined ? null : creationKeySchema.parse(options.creationKey);
   if (swipeReview && !creationKey) throw new SwipeApprovalValidationError([{code:'custom',path:['creationKey'],message:'Swipe approval requires an immutable operation key'}]);
@@ -144,7 +207,7 @@ export async function createPost(
     };
     if(swipeReview && creationKey) {
       const receipt=await readSwipeReceipt(tx,userId,creationKey,inputHash!,'LIKE');
-      if(receipt) return replay(receipt.resultPostId!);
+      if(receipt) { if(wantsPublication) requirePublicationEnabled(); return replay(receipt.resultPostId!); }
     }
     const readExisting = async () => {
       const [existing] = await tx.select({ id: posts.id, inputHash: posts.creationInputHash }).from(posts)
@@ -154,8 +217,12 @@ export async function createPost(
     };
     if (creationKey) {
       const existing = await readExisting();
-      if (existing) return swipeReview ? replay(existing.id) : { postId: existing.id, changes: [] as PublicationQueueChange[], created: false };
+      if (existing) {
+        if(wantsPublication) requirePublicationEnabled(); // Prior commit: never tell the client this was a fresh rollback.
+        return swipeReview ? replay(existing.id) : { postId: existing.id, changes: [] as PublicationQueueChange[], created: false };
+      }
     }
+    if (wantsPublication && publicationBlocked()) throw new UncommittedPublicationDisabledError();
     if (sourceLibraryItemId) {
       const [source] = await tx.select().from(libraryItems)
         .where(and(eq(libraryItems.id, sourceLibraryItemId), eq(libraryItems.userId, userId))).limit(1).for('update');
@@ -234,7 +301,7 @@ export async function updatePost(
   rawInput: SavePostInput,
   options: PostPersistenceOptions = {},
 ): Promise<PostDto> {
-  let input = savePostInputSchema.parse(rawInput);
+  const input = savePostInputSchema.parse(rawInput);
   const db = getDb();
 
   const result = await db.transaction(async tx => {
@@ -257,17 +324,64 @@ export async function updatePost(
         provider: fromDbProvider(provider), textOverride: target.textOverride,
         scheduledAt: target.scheduledAt?.toISOString() ?? null,
       })), mediaIds: existingMedia.map(row => row.mediaId) };
-    if (!isOnlyPostCancellation(current, input)) await requireManualWrite(tx, userId);
     if (options.rescheduleOnly) {
-      if (history.some(row => row.status === 'BILLING_HOLD')) {
-        throw new PostEditConflictError('Открой пост в редакторе и проверь публикацию перед переносом.');
+      // ADMIN schedule changes are not a general Post edit. Never reconcile
+      // neighbours, replace media or create a missing/failed publication.
+      await requireManualWrite(tx, userId);
+      requirePublicationEnabled();
+      const { provider, scheduledAt, rescheduleRevision, audit } = options.rescheduleOnly;
+      const conflict = () => new PostEditConflictError('Расписание или состояние публикации изменилось. Обнови список и подтверди перенос заново.');
+      const date = new Date(scheduledAt);
+      if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) {
+        throw new PostEditConflictError('Для переноса выбери будущее время (МСК).');
       }
-      const { provider, scheduledAt } = options.rescheduleOnly;
-      if (current.status !== 'READY' || !current.targets.some(target => target.provider === provider && target.scheduledAt)) throw new Error('Scheduled target not found');
-      input = savePostInputSchema.parse({ ...current, targets: current.targets.map(target => target.provider === provider ? { ...target, scheduledAt } : target) });
+      const selected = existingTargets.filter(({ target, provider: dbProvider }) => target.active && dbProvider === toDbProvider(provider));
+      if (selected.length !== 1) throw conflict();
+      const [target] = await tx.select().from(postTargets).where(and(eq(postTargets.id, selected[0].target.id),
+        eq(postTargets.postId, postId), eq(postTargets.socialAccountId, selected[0].target.socialAccountId), eq(postTargets.active, true))).for('update');
+      if (!target) throw conflict();
+      const [account] = await tx.select().from(socialAccounts).where(and(eq(socialAccounts.id, target.socialAccountId),
+        eq(socialAccounts.userId, userId), eq(socialAccounts.provider, toDbProvider(provider)))).for('update');
+      if (!account) throw conflict();
+      // Own history was already locked above. A malformed foreign row
+      // referencing this exact target must not be interpreted as permission.
+      const related = await tx.select().from(publications).where(eq(publications.postTargetId, target.id));
+      if (related.some(row => !history.some(locked => locked.id === row.id))) throw conflict();
+      const expected = adminRescheduleSnapshot(owned, target, account, history);
+      if (!expected || expected.revision !== rescheduleRevision) throw conflict();
+      const publication = expected.publication;
+      const binding = await capturePublicationBinding(tx, userId, account.id, account.provider);
+      if (binding.socialBindingRevision !== publication.socialBindingRevision ||
+          binding.socialBindingDestinationId !== publication.socialBindingDestinationId) throw conflict();
+      const chosenInput = savePostInputSchema.parse({ ...current, targets: [{ provider, textOverride: target.textOverride, scheduledAt }] });
+      const accounts = await validatePostRelations(tx, userId, chosenInput);
+      if (accounts.get(account.provider) !== account.id) throw conflict();
+      await requireBillingWrite(tx, userId);
+      return auditedRescheduleInTx(tx, audit, userId, target.id, async () => {
+        const now = new Date();
+        if (date <= now) throw new PostEditConflictError('Для переноса выбери будущее время (МСК).');
+        requirePublicationEnabled();
+        if (date.getTime() === target.scheduledAt?.getTime()) return { changed: false, changes: [] as PublicationQueueChange[] };
+        const [updatedTarget] = await tx.update(postTargets).set({ scheduledAt: date, updatedAt: now })
+          .where(and(eq(postTargets.id, target.id), eq(postTargets.postId, postId),
+            eq(postTargets.socialAccountId, account.id), eq(postTargets.active, true))).returning({ id: postTargets.id });
+        if (!updatedTarget) throw conflict();
+        const [updatedPublication] = await tx.update(publications).set({
+          status: 'SCHEDULED', scheduledAt: date, updatedAt: now,
+        }).where(and(eq(publications.id, publication.id), eq(publications.userId, userId),
+          eq(publications.postId, postId), eq(publications.postTargetId, target.id),
+          eq(publications.status, publication.status))).returning({ id: publications.id });
+        if (!updatedPublication) throw conflict();
+        return { changed: true, changes: [
+          { publicationId: publication.id, action: 'remove' },
+          { publicationId: publication.id, action: 'enqueue', runAt: date },
+        ] as PublicationQueueChange[] };
+      });
     }
+    if (!isOnlyPostCancellation(current, input)) await requireManualWrite(tx, userId);
+    if (input.status === 'READY' && input.targets.some(target => target.scheduledAt !== null)) requirePublicationEnabled();
     const reviewedHolds: string[] = [];
-    if (input.status === 'READY' && !options.rescheduleOnly) {
+    if (input.status === 'READY') {
       for (const held of history.filter(row => row.status === 'BILLING_HOLD')) {
         const target = input.targets.find(candidate => candidate.provider === fromDbProvider(held.provider));
         if (!target?.scheduledAt) continue;

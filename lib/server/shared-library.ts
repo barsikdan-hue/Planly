@@ -57,7 +57,9 @@ export async function recheckSharedLibraryActor(tx:AuthTransaction,request:Reque
 type Source = typeof libraryItems.$inferSelect;
 type Asset = typeof mediaAssets.$inferSelect;
 async function lockSources(tx: AuthTransaction, ids: string[]): Promise<Source[]> {
-  return ids.length ? tx.select().from(libraryItems).where(inArray(libraryItems.id,ids)).orderBy(asc(libraryItems.id)).for('update') : [];
+  // Original source rows are read-only here, including when a caller copies them.
+  // FOR SHARE admits other readers but still conflicts with source edit/unshare/delete.
+  return ids.length ? tx.select().from(libraryItems).where(inArray(libraryItems.id,ids)).orderBy(asc(libraryItems.id)).for('share') : [];
 }
 async function loadMedia(tx: AuthTransaction, sources: Source[]): Promise<Map<string,Asset[]>> {
   const bySource = new Map(sources.map(s=>[s.id,[] as Asset[]]));
@@ -65,7 +67,7 @@ async function loadMedia(tx: AuthTransaction, sources: Source[]): Promise<Map<st
   const links=await tx.select().from(libraryItemMedia).where(inArray(libraryItemMedia.libraryItemId,sources.map(s=>s.id))).orderBy(asc(libraryItemMedia.libraryItemId),asc(libraryItemMedia.position));
   if(links.length>sources.length*20)corrupt();
   const mediaIds=[...new Set(links.map(l=>l.mediaId))].sort();
-  const assets=mediaIds.length?await tx.select().from(mediaAssets).where(inArray(mediaAssets.id,mediaIds)).orderBy(asc(mediaAssets.id)).for('update'):[];
+  const assets=mediaIds.length?await tx.select().from(mediaAssets).where(inArray(mediaAssets.id,mediaIds)).orderBy(asc(mediaAssets.id)).for('share'):[];
   const byId=new Map(assets.map(a=>[a.id,a])), sourceById=new Map(sources.map(s=>[s.id,s]));
   for(const link of links){
     const source=sourceById.get(link.libraryItemId)!,asset=byId.get(link.mediaId),ordered=bySource.get(source.id)!;

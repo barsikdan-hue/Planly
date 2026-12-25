@@ -1,0 +1,1 @@
+ALTER TABLE "login_rate_limits" ADD COLUMN "reservation_id" uuid;
