@@ -81,7 +81,7 @@ test('ADMIN sees only registered USER identity and access DTO without private co
   assert.equal(body.pendingDeletionCount, 0);
   assert.deepEqual(new Set(body.users.map((user: { id: string }) => user.id)), new Set([ids[2], ids[3]]));
   for (const user of body.users) {
-    assert.deepEqual(Object.keys(user).sort(), ['accessExpiresAt', 'accessState', 'createdAt', 'displayName', 'email', 'id']);
+    assert.deepEqual(Object.keys(user).sort(), ['accessExpiresAt', 'accessState', 'createdAt', 'displayName', 'effectiveAccess', 'email', 'id']);
     assert.equal(user.accessExpiresAt, null);
     assert.equal(user.accessState, 'ACTIVE'); assert.ok(Number.isFinite(Date.parse(user.createdAt)));
   }

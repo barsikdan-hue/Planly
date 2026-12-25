@@ -107,18 +107,18 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     expect((await api('/admin/users', newA)).status).toBe(307);
     // The server exposes only access-management fields to this administrator.
     const list = await page.evaluate(async () => (await (await fetch('/api/admin/users')).json()).users as Record<string, unknown>[]);
-    expect(list.every(row => Object.keys(row).sort().join(',') === 'accessExpiresAt,accessState,createdAt,displayName,email,id')).toBe(true);
+    expect(list.every(row => Object.keys(row).sort().join(',') === 'accessExpiresAt,accessState,createdAt,displayName,effectiveAccess,email,id')).toBe(true);
     // Exercise the new access/reset/deletion UI against the compiled real server.
     await aRow.getByLabel(`Срок доступа ${ids[1]}@example.test (МСК)`, { exact: true }).fill('2030-01-02T10:00');
     const deadlineResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/admin/users/${ids[1]}` && response.request().method() === 'POST');
     await aRow.getByRole('button', { name: 'Сохранить срок', exact: true }).click();
     expect((await deadlineResponse).status()).toBe(200);
-    await expect(aRow).toContainText('Доступ до');
+    await expect(aRow).toContainText('Ручной срок доступа: до');
     expect((await (await api('/api/access', newA)).json()).expiresAt).toBe('2030-01-02T07:00:00.000Z');
     const unlimitedResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/admin/users/${ids[1]}` && response.request().method() === 'POST');
-    await aRow.getByRole('button', { name: 'Бессрочный доступ', exact: true }).click();
+    await aRow.getByRole('button', { name: 'Снять ограничение по дате', exact: true }).click();
     expect((await unlimitedResponse).status()).toBe(200);
-    await expect(aRow.getByRole('status')).toContainText('Срок доступа обновлён');
+    await expect(aRow.getByRole('status')).toContainText('Ручной срок доступа обновлён');
     expect((await (await api('/api/access', newA)).json()).expiresAt).toBe(null);
     await bRow.getByRole('button', { name: 'Сбросить пароль', exact: true }).click();
     const resetLink = bRow.getByLabel('Одноразовая ссылка сброса', { exact: true });

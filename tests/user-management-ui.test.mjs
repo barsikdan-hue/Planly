@@ -66,3 +66,30 @@ test('admin narrows the list locally by name, email and status and can recover a
   assert.match(text(app.tree),/colleague@example/);
   assert.equal(reads,1);
 });
+
+test('admin sees account, manual and paid rights as independent facts and no delivery promise', async()=>{
+  globalThis.window={location:{assign(){}}};
+  globalThis.fetch=async()=>Response.json({users:[{...colleague,billing:{mode:'TEST',emailVerified:false,pending:1,confirmed:0,paidThrough:null},effectiveAccess:{canPublish:false,reason:'EMAIL_UNVERIFIED'}}]});
+  app=createHarness(()=>UserManagement());await app.settle();
+  const rendered=text(app.tree);
+  assert.match(rendered,/Активен/);
+  assert.match(rendered,/Оплаченных периодов нет/);
+  assert.match(rendered,/Право на публикации по условиям аккаунта: нет/);
+  assert.match(rendered,/Почта не подтверждена/);
+  assert.match(rendered,/не подтверждает доступность соцсети/);
+});
+
+test('block then restore keep the current server billing row and pending filter',async()=>{
+  const writes=[];const known={...colleague,billing:{mode:'TEST',emailVerified:true,pending:1,confirmed:2,paidThrough:'2099-01-01T00:00:00Z'},effectiveAccess:{canPublish:true,reason:'ALLOWED'}};
+  globalThis.window={location:{assign(){}}};globalThis.fetch=async(_url,init)=>{
+    if(init?.method!=='POST')return Response.json({users:[known]});
+    const {action}=JSON.parse(init.body);writes.push(action);
+    return Response.json({user:{...known,accessState:action==='block'?'BLOCKED':'ACTIVE',billing:{...known.billing,paidThrough:action==='block'?known.billing.paidThrough:'2099-02-01T00:00:00Z'},effectiveAccess:action==='block'?{canPublish:false,reason:'ACCOUNT_BLOCKED'}:known.effectiveAccess}});
+  };
+  app=createHarness(()=>UserManagement());await app.settle();
+  find(app.tree,node=>node.type==='select').props.onChange({target:{value:'pending'}});await app.settle();
+  button('Заблокировать').props.onClick();await app.settle();await button('Подтвердить').props.onClick();await app.settle();
+  assert.match(text(app.tree),/Найдено 1 из 1/);assert.match(text(app.tree),/Оплаченный период до/);assert.match(text(app.tree),/Право на публикации по условиям аккаунта: нет/);
+  button('Восстановить доступ').props.onClick();await app.settle();await button('Подтвердить').props.onClick();await app.settle();
+  assert.match(text(app.tree),/Найдено 1 из 1/);assert.match(text(app.tree),/Оплаченный период до/);assert.match(text(app.tree),/Право на публикации по условиям аккаунта: есть/);assert.deepEqual(writes,['block','restore']);
+});

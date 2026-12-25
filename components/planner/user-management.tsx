@@ -5,7 +5,9 @@ import {useEffect, useRef, useState} from 'react';
 import Link from 'next/link.js';
 import { ManagedUserLifecycle } from './managed-user-lifecycle';
 
-type Colleague = {id:string; email:string; displayName:string; accessState:'ACTIVE'|'BLOCKED'; accessExpiresAt?:string|null; createdAt:string; billing?: { mode: 'TEST'|'LIVE'; emailVerified: boolean; paidThrough: string|null; pending: number; confirmed: number }};
+type EffectiveAccess = { canPublish: boolean; reason: 'ACCOUNT_BLOCKED'|'MANUAL_ACCESS_EXPIRED'|'BILLING_UNAVAILABLE'|'EMAIL_UNVERIFIED'|'SUBSCRIPTION_REQUIRED'|'ALLOWED' };
+const effectiveReasons: Record<EffectiveAccess['reason'], string> = { ACCOUNT_BLOCKED: 'Аккаунт заблокирован', MANUAL_ACCESS_EXPIRED: 'Ручной срок истёк', BILLING_UNAVAILABLE: 'Сведения об оплате недоступны', EMAIL_UNVERIFIED: 'Почта не подтверждена', SUBSCRIPTION_REQUIRED: 'Нет действующего оплаченного периода', ALLOWED: 'Условия доступа выполнены' };
+type Colleague = {id:string; email:string; displayName:string; accessState:'ACTIVE'|'BLOCKED'; accessExpiresAt?:string|null; createdAt:string; effectiveAccess?:EffectiveAccess; billing?: { mode: 'TEST'|'LIVE'; emailVerified: boolean; paidThrough: string|null; pending: number; confirmed: number }};
 type Selection = {user:Colleague; action:'block'|'restore'};
 
 export function UsersEntry() {
@@ -89,7 +91,7 @@ export function UserManagement() {
       <h1>Пользователи</h1>
       {colleagues.length>0&&<Link href="/admin/invitations">+ Пригласить агента</Link>}
     </div>
-    <p>Открой карточку агента, чтобы посмотреть календарь и публикации.</p>
+    <p>Открой карточку агента, чтобы посмотреть календарь и публикации. Право по условиям аккаунта не подтверждает доступность соцсети или успешную отправку.</p>
     {colleagues.length>0&&<>
       <div className="agents-tools">
         <label>Поиск агента<input type="search" autoComplete="off" placeholder="Имя или почта" value={query} onChange={event=>setQuery(event.target.value)}/></label>
@@ -112,12 +114,13 @@ export function UserManagement() {
       <td><strong><Link href={`/admin/users/${encodeURIComponent(user.id)}`}>{user.displayName || user.email}</Link></strong><span>{user.email}</span></td>
       <td><span className={user.accessState==='ACTIVE'?'user-active':'user-blocked'}>{user.accessState==='ACTIVE'?'Активен':'Заблокирован'}</span>{user.billing && <div className="user-billing">
         <span>{user.billing.mode === 'TEST' ? 'Подписка · тест' : 'Подписка'}</span>
-        {!user.billing.emailVerified && <span>Почта не подтверждена</span>}
+        <span>{user.billing.emailVerified ? 'Почта подтверждена' : 'Почта не подтверждена'}</span>
         {user.billing.paidThrough ? <span>Оплаченный период до {billingDate.format(new Date(user.billing.paidThrough))} МСК</span> : <span>Оплаченных периодов нет</span>}
         <span>Подтверждено: {user.billing.confirmed} · Ожидают оплаты: {user.billing.pending}</span>
-      </div>}</td>
+      </div>}
+      {user.effectiveAccess ? <div className="user-billing"><span>Право на публикации по условиям аккаунта: {user.effectiveAccess.canPublish ? 'есть' : 'нет'}</span><span>{effectiveReasons[user.effectiveAccess.reason] ?? 'Причина не определена'}</span></div> : <div className="user-billing">Право на публикации по условиям аккаунта: не проверено</div>}</td>
       <td><time dateTime={user.createdAt}>{new Date(user.createdAt).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'})}</time></td>
-      <td><button className={user.accessState==="ACTIVE"?"agent-block":"agent-restore"} type="button" disabled={busy} onClick={()=>choose(user)}>{user.accessState==='ACTIVE'?'Заблокировать':'Восстановить доступ'}</button><ManagedUserLifecycle user={user} onChanged={updated=>setColleagues(current=>current.map(row=>row.id===updated.id?{...row,...updated}:row))} onDeleted={()=>{setColleagues(current=>current.filter(row=>row.id!==user.id));setNotice('Аккаунт удалён. Фоновая очистка файлов и очереди ещё не подтверждена.');}} /></td>
+      <td><button className={user.accessState==="ACTIVE"?"agent-block":"agent-restore"} type="button" disabled={busy} onClick={()=>choose(user)}>{user.accessState==='ACTIVE'?'Заблокировать':'Восстановить доступ'}</button><ManagedUserLifecycle user={user} onChanged={updated=>setColleagues(current=>current.map(row=>row.id===updated.id?{...row,billing:undefined,effectiveAccess:undefined,...updated}:row))} onDeleted={()=>{setColleagues(current=>current.filter(row=>row.id!==user.id));setNotice('Аккаунт удалён. Фоновая очистка файлов и очереди ещё не подтверждена.');}} /></td>
     </tr>)}</tbody></table>}
     {selection&&<dialog ref={dialog} role="alertdialog" aria-labelledby="user-action-title" aria-describedby="user-action-description" onCancel={event=>{event.preventDefault();if(!mutation.current)setSelection(null);}}>
       <h2 id="user-action-title">{selection.action==='block'?'Заблокировать пользователя?':'Восстановить доступ?'}</h2>
