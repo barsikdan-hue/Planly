@@ -8,6 +8,15 @@ import { adminAuditEvents } from '../db/schema.ts';
 const json = path=>JSON.parse(readFileSync(new URL('../'+path,import.meta.url),'utf8'));
 const text = path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 
+function assertAuditMigrationJournal(journal){
+  assert.ok(Array.isArray(journal));
+  assert.deepEqual(journal.map(entry=>entry.idx),journal.map((_,idx)=>idx));
+  assert.equal(new Set(journal.map(entry=>entry.tag)).size,journal.length);
+  const audit=journal.filter(entry=>entry.idx===27);
+  assert.equal(audit.length,1);
+  assert.equal(audit[0].tag,'0027_admin_audit_events');
+}
+
 test('0027 adds only audit table/enums, with no legacy data/schema changes or cascade',()=>{
   const prior=json('drizzle/meta/0026_snapshot.json'), next=json('drizzle/meta/0027_snapshot.json');
   assert.equal(next.prevId,prior.id);
@@ -30,8 +39,25 @@ test('0027 adds only audit table/enums, with no legacy data/schema changes or ca
   assert.match(migration,/FOR EACH STATEMENT EXECUTE FUNCTION "public"\."reject_admin_audit_mutation"\(\)/);
   assert.match(migration,/RAISE EXCEPTION 'ADMIN_AUDIT_APPEND_ONLY'/);
   const journal=json('drizzle/meta/_journal.json').entries;
-  assert.equal(journal.at(-1).idx,27);
-  assert.equal(journal.at(-1).tag,'0027_admin_audit_events');
+  assertAuditMigrationJournal(journal);
+});
+
+test('0027 keeps its unique ordered journal entry when later migrations are appended',()=>{
+  const journal=json('drizzle/meta/_journal.json').entries;
+  const future={...journal.at(-1),idx:journal.length,
+    tag:String(journal.length).padStart(4,'0')+'_future_fixture',when:journal.at(-1).when+1};
+  assertAuditMigrationJournal(journal);
+  assertAuditMigrationJournal([...journal,future]);
+  const audit=journal.find(entry=>entry.idx===27);
+  const reordered=[...journal];
+  [reordered[26],reordered[27]]=[reordered[27],reordered[26]];
+  for(const bad of [
+    journal.filter(entry=>entry.idx!==27),
+    journal.map(entry=>entry.idx===27?{...entry,tag:'0027_renamed_fixture'}:entry),
+    [...journal,{...audit}],
+    [...journal,{...future,tag:audit.tag}],
+    reordered,
+  ]) assert.throws(()=>assertAuditMigrationJournal(bad));
 });
 
 test('actual locked Drizzle compiles bounded parameterized keyset cursor and unique append without update',()=>{
