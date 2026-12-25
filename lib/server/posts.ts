@@ -14,6 +14,8 @@ import {
   type SavePostInput,
 } from '../contracts/planner.ts';
 import { reconcilePostPublicationsInTx, type PublicationQueueChange } from './publications.ts';
+import { adminRescheduleSnapshot } from './admin-reschedule.ts';
+import { capturePublicationBinding } from './social-connections/publication-authorization.ts';
 import { applyPublicationQueueChanges } from './scheduler/reconcile.ts';
 import { validatePostRelations } from './post-relations.ts';
 import { insertPostRelations } from './post-relations-insert.ts';
@@ -31,7 +33,7 @@ import { captureSwipeSource, readSwipeReceipt, recordSwipeDecision, DecisionResu
 const providerOrder = { telegram: 0, max: 1, vk: 2 } as const;
 
 type PostPersistenceOptions = {
-  rescheduleOnly?: { provider: SavePostInput['targets'][number]['provider']; scheduledAt: string };
+  rescheduleOnly?: { provider: SavePostInput['targets'][number]['provider']; scheduledAt: string; rescheduleRevision: string };
   mirrorQueue?: (changes: PublicationQueueChange[]) => Promise<void>;
   creationKey?: string;
   sourceLibraryItemId?: string;
@@ -78,13 +80,16 @@ async function readOwnedPost(userId: string, postId: string, db: ReturnType<type
   return projectOwnedPost(userId, post, targetRows, mediaRows, publicationRows);
 }
 
+type PlannerPostResult = Omit<PostDto, 'targets'> & { targets: (PostDto['targets'][number] & { rescheduleRevision?: string })[] };
+
 function projectOwnedPost(
   userId: string,
   post: typeof posts.$inferSelect,
   targetRows: { target: typeof postTargets.$inferSelect; account: typeof socialAccounts.$inferSelect }[],
   mediaRows: { mediaId: string }[],
   publicationRows: (typeof publications.$inferSelect)[],
-): PostDto {
+  includeAdminReschedule = false,
+): PlannerPostResult {
   const postId = post.id;
   const latestByTarget = new Map<string, typeof publications.$inferSelect>();
   for (const row of publicationRows) {
@@ -107,6 +112,10 @@ function projectOwnedPost(
     scheduledAt: target.scheduledAt?.toISOString() ?? null,
     approvalCancelledAt: target.approvalCancelledAt?.toISOString() ?? null,
     cancelApproval: cancellationPreview(post,target,account,publicationRows),
+    ...(includeAdminReschedule ? (() => {
+      const expected = adminRescheduleSnapshot(post, target, account, publicationRows);
+      return expected && latestByTarget.get(target.id)?.id === expected.publication.id ? { rescheduleRevision: expected.revision } : {};
+    })() : {}),
   })).sort((a, b) => providerOrder[a.provider] - providerOrder[b.provider]);
 
   return {
@@ -122,12 +131,12 @@ function projectOwnedPost(
   };
 }
 
-export async function listPlannerPosts(userId: string): Promise<PostDto[]> {
+export async function listPlannerPosts(userId: string, options: { includeAdminReschedule?: boolean } = {}): Promise<PlannerPostResult[]> {
   const db = getDb();
   const rows = await db.select({ id: posts.id }).from(posts)
     .where(eq(posts.userId, userId))
     .orderBy(asc(posts.createdAt));
-  const result: PostDto[] = [];
+  const result: PlannerPostResult[] = [];
   for (const batch of readBatches(rows)) {
     const ids = batch.map(row => row.id);
     // Keep the original second owner check; a vanished row still fails the list.
@@ -163,7 +172,7 @@ export async function listPlannerPosts(userId: string): Promise<PostDto[]> {
     }
     for (const id of ids) {
       result.push(projectOwnedPost(userId, byId.get(id)!, targetsByPost.get(id) ?? [],
-        mediaByPost.get(id) ?? [], historyByPost.get(id)!));
+        mediaByPost.get(id) ?? [], historyByPost.get(id)!, options.includeAdminReschedule));
     }
   }
   return result;
@@ -291,7 +300,7 @@ export async function updatePost(
   rawInput: SavePostInput,
   options: PostPersistenceOptions = {},
 ): Promise<PostDto> {
-  let input = savePostInputSchema.parse(rawInput);
+  const input = savePostInputSchema.parse(rawInput);
   const db = getDb();
 
   const result = await db.transaction(async tx => {
@@ -314,18 +323,63 @@ export async function updatePost(
         provider: fromDbProvider(provider), textOverride: target.textOverride,
         scheduledAt: target.scheduledAt?.toISOString() ?? null,
       })), mediaIds: existingMedia.map(row => row.mediaId) };
-    if (!isOnlyPostCancellation(current, input)) await requireManualWrite(tx, userId);
     if (options.rescheduleOnly) {
-      if (history.some(row => row.status === 'BILLING_HOLD')) {
-        throw new PostEditConflictError('Открой пост в редакторе и проверь публикацию перед переносом.');
+      // ADMIN schedule changes are not a general Post edit. Never reconcile
+      // neighbours, replace media or create a missing/failed publication.
+      await requireManualWrite(tx, userId);
+      requirePublicationEnabled();
+      const { provider, scheduledAt, rescheduleRevision } = options.rescheduleOnly;
+      const conflict = () => new PostEditConflictError('Расписание или состояние публикации изменилось. Обнови список и подтверди перенос заново.');
+      const date = new Date(scheduledAt);
+      if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) {
+        throw new PostEditConflictError('Для переноса выбери будущее время (МСК).');
       }
-      const { provider, scheduledAt } = options.rescheduleOnly;
-      if (current.status !== 'READY' || !current.targets.some(target => target.provider === provider && target.scheduledAt)) throw new Error('Scheduled target not found');
-      input = savePostInputSchema.parse({ ...current, targets: current.targets.map(target => target.provider === provider ? { ...target, scheduledAt } : target) });
+      const selected = existingTargets.filter(({ target, provider: dbProvider }) => target.active && dbProvider === toDbProvider(provider));
+      if (selected.length !== 1) throw conflict();
+      const [target] = await tx.select().from(postTargets).where(and(eq(postTargets.id, selected[0].target.id),
+        eq(postTargets.postId, postId), eq(postTargets.socialAccountId, selected[0].target.socialAccountId), eq(postTargets.active, true))).for('update');
+      if (!target) throw conflict();
+      const [account] = await tx.select().from(socialAccounts).where(and(eq(socialAccounts.id, target.socialAccountId),
+        eq(socialAccounts.userId, userId), eq(socialAccounts.provider, toDbProvider(provider)))).for('update');
+      if (!account) throw conflict();
+      // Own history was already locked above. A malformed foreign row
+      // referencing this exact target must not be interpreted as permission.
+      const related = await tx.select().from(publications).where(eq(publications.postTargetId, target.id));
+      if (related.some(row => !history.some(locked => locked.id === row.id))) throw conflict();
+      const expected = adminRescheduleSnapshot(owned, target, account, history);
+      if (!expected || expected.revision !== rescheduleRevision) throw conflict();
+      const publication = expected.publication;
+      const binding = await capturePublicationBinding(tx, userId, account.id, account.provider);
+      if (binding.socialBindingRevision !== publication.socialBindingRevision ||
+          binding.socialBindingDestinationId !== publication.socialBindingDestinationId) throw conflict();
+      const chosenInput = savePostInputSchema.parse({ ...current, targets: [{ provider, textOverride: target.textOverride, scheduledAt }] });
+      const accounts = await validatePostRelations(tx, userId, chosenInput);
+      if (accounts.get(account.provider) !== account.id) throw conflict();
+      await requireBillingWrite(tx, userId);
+      const now = new Date();
+      if (date <= now) throw new PostEditConflictError('Для переноса выбери будущее время (МСК).');
+      requirePublicationEnabled();
+      if (date.getTime() === target.scheduledAt?.getTime()) return { changed: false, changes: [] as PublicationQueueChange[] };
+      const [updatedTarget] = await tx.update(postTargets).set({ scheduledAt: date, updatedAt: now })
+        .where(and(eq(postTargets.id, target.id), eq(postTargets.postId, postId),
+          eq(postTargets.socialAccountId, account.id), eq(postTargets.active, true))).returning({ id: postTargets.id });
+      if (!updatedTarget) throw conflict();
+      const [updatedPublication] = await tx.update(publications).set({
+        status: 'SCHEDULED', scheduledAt: date, nextRetryAt: null, normalizedErrorType: null,
+        providerErrorCode: null, providerErrorMessage: null, updatedAt: now,
+      }).where(and(eq(publications.id, publication.id), eq(publications.userId, userId),
+        eq(publications.postId, postId), eq(publications.postTargetId, target.id),
+        eq(publications.status, publication.status))).returning({ id: publications.id });
+      if (!updatedPublication) throw conflict();
+      return { changed: true, changes: [
+        { publicationId: publication.id, action: 'remove' },
+        { publicationId: publication.id, action: 'enqueue', runAt: date },
+      ] as PublicationQueueChange[] };
     }
+    if (!isOnlyPostCancellation(current, input)) await requireManualWrite(tx, userId);
     if (input.status === 'READY' && input.targets.some(target => target.scheduledAt !== null)) requirePublicationEnabled();
     const reviewedHolds: string[] = [];
-    if (input.status === 'READY' && !options.rescheduleOnly) {
+    if (input.status === 'READY') {
       for (const held of history.filter(row => row.status === 'BILLING_HOLD')) {
         const target = input.targets.find(candidate => candidate.provider === fromDbProvider(held.provider));
         if (!target?.scheduledAt) continue;

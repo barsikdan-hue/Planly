@@ -2,13 +2,13 @@ import './helpers/require-disposable-fixture.ts';
 import test, { after, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { eq } from 'drizzle-orm';
-import { getDb, closeDb } from '../db/index.ts';
+import { getDb, getPool, closeDb } from '../db/index.ts';
 import { users, sessions, posts, postTargets, socialAccounts, socialBindings, publications, mediaAssets, postMedia } from '../db/schema.ts';
 import { socialConnectionConfig } from '../lib/server/social-connections/config.ts';
 import { hashOwnerPassword } from '../lib/server/auth/password.ts';
 import { createOwnerSession } from '../lib/server/auth/session.ts';
 import { applyPublicationQueueChanges } from '../lib/server/scheduler/reconcile.ts';
-import { closePublicationQueue } from '../lib/server/scheduler/queue.ts';
+import { closePublicationQueue, ensurePublicationJob, getPublicationQueue } from '../lib/server/scheduler/queue.ts';
 import { closeRedisConnection } from '../lib/server/scheduler/redis.ts';
 
 const isolated = new URL(process.env.DATABASE_URL!);
@@ -17,6 +17,11 @@ const db = getDb();
 const ids = { admin: 'admin-posts-admin', agent: 'admin-posts-agent', other: 'admin-posts-other' };
 const postId = 'admin-posts-post';
 const targetId = 'admin-posts-target';
+const publicationId = 'admin-posts-open';
+const originalTime = '2030-01-02T07:00:00.000Z';
+const nextTime = '2030-01-03T07:00:00.000Z';
+const adminPath = '/api/admin/users/' + ids.agent + '/posts';
+const context = { params: Promise.resolve({ id: ids.agent }) };
 let adminToken: string;
 
 function request(path: string, token: string, method = 'GET', body?: unknown) {
@@ -41,8 +46,25 @@ beforeEach(async () => {
   await db.insert(socialAccounts).values({ id: 'admin-posts-account', userId: ids.agent, provider: 'MAX', displayName: 'Agent MAX', providerAccountId: 'agent-max', enabled: true, connectionStatus: 'CONNECTED', bindingRevision: 1 });
   await db.insert(socialBindings).values({ accountId: 'admin-posts-account', userId: ids.agent, provider: 'MAX', destinationId: 'agent-max', humanId: '123', botId: '456', sessionVersion: 0, revision: 1, configRevision: socialConnectionConfig('MAX').revision, checkedAt: new Date() });
   await db.insert(posts).values({ id: postId, userId: ids.agent, baseText: 'Agent post', status: 'READY' });
-  await db.insert(postTargets).values({ id: targetId, postId, socialAccountId: 'admin-posts-account', scheduledAt: new Date('2030-01-02T07:00:00.000Z'), active: true });
+  await db.insert(postTargets).values({ id: targetId, postId, socialAccountId: 'admin-posts-account', scheduledAt: new Date(originalTime), active: true });
+  await db.insert(publications).values({ id: publicationId, userId: ids.agent, postId, postTargetId: targetId,
+    provider: 'MAX', status: 'SCHEDULED', scheduledAt: new Date(originalTime), socialBindingRevision: 1,
+    socialBindingDestinationId: 'agent-max', idempotencyKey: 'publication:'+publicationId });
 });
+
+async function currentRevision(provider = 'max'): Promise<string> {
+  const { GET } = await import('../app/api/admin/users/[id]/posts/route.ts');
+  const response = await GET(request(adminPath,adminToken),context);
+  assert.equal(response.status,200);
+  const body = await response.json();
+  const revision = body.posts.find((post: {id:string}) => post.id===postId)?.targets.find((target: {provider:string}) => target.provider===provider)?.rescheduleRevision;
+  assert.match(revision,/^[a-f0-9]{64}$/);
+  return revision;
+}
+async function transfer(revision: string | undefined, scheduledAt=nextTime, provider='max') {
+  const { PATCH } = await import('../app/api/admin/users/[id]/posts/route.ts');
+  return PATCH(request(adminPath,adminToken,'PATCH',{postId,provider,scheduledAt,...(revision===undefined?{}:{rescheduleRevision:revision})}),context);
+}
 
 afterEach(async () => {
   const rows = await db.select({ id: publications.id }).from(publications).where(eq(publications.userId, ids.agent));
@@ -67,37 +89,108 @@ test('ADMIN can list an agent schedule without credentials or private media', as
   assert.ok(!JSON.stringify(body).includes('Private draft'));
   assert.ok(!JSON.stringify(body).includes('private-media'));
   assert.equal(Object.hasOwn(body.posts[0], 'mediaIds'), false);
+  assert.match(body.posts[0].targets[0].rescheduleRevision,/^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(body).includes(targetId));
+  assert.ok(!JSON.stringify(body).includes(publicationId));
 });
 
-test('ADMIN reschedules only the selected agent target and rejects published posts', async () => {
-  const { PATCH } = await import('../app/api/admin/users/[id]/posts/route.ts');
-  const response = await PATCH(request(`/api/admin/users/${ids.agent}/posts`, adminToken, 'PATCH', { postId, provider: 'max', scheduledAt: '2030-01-03T07:00:00.000Z' }), { params: Promise.resolve({ id: ids.agent }) });
-  assert.equal(response.status, 200);
-  const updated = await response.json();
-  assert.equal(Object.hasOwn(updated, 'baseText'), false);
-  assert.equal(Object.hasOwn(updated, 'title'), false);
-  assert.equal((await db.select().from(posts).where(eq(posts.id, postId)))[0].baseText, 'Agent post');
-  assert.equal((await db.select().from(postTargets).where(eq(postTargets.id, targetId)))[0].scheduledAt?.toISOString(), '2030-01-03T07:00:00.000Z');
-  await db.update(posts).set({ status: 'READY' }).where(eq(posts.id, postId));
-  await db.insert(publications).values({ id: 'admin-posts-publication', userId: ids.agent, postId, postTargetId: targetId, provider: 'MAX', status: 'PUBLISHED', publishedAt: new Date(), providerRemoteId: 'remote', idempotencyKey: 'admin-posts-idempotency' });
-  const blocked = await PATCH(request(`/api/admin/users/${ids.agent}/posts`, adminToken, 'PATCH', { postId, provider: 'max', scheduledAt: '2030-01-04T07:00:00.000Z' }), { params: Promise.resolve({ id: ids.agent }) });
-  assert.equal(blocked.status, 409);
+test('ADMIN moves only the existing selected target; exhausted neighbour retry and job stay unchanged', async t => {
+  let external=0;t.mock.method(globalThis,'fetch',async()=>{external++;throw new Error('unexpected provider IO');});
+  process.env.TELEGRAM_BOT_TOKEN = '123456:synthetic_admin_posts_token_only_12345';
+  process.env.TELEGRAM_MINI_APP_URL = 'https://t.me/fixture_bot';
+  const neighborAccount='admin-posts-neighbor-account', neighborTarget='admin-posts-neighbor-target',neighborId='admin-posts-neighbor';
+  const retryAt=new Date('2030-01-04T07:00:00.000Z');
+  await db.insert(socialAccounts).values({id:neighborAccount,userId:ids.agent,provider:'TELEGRAM',displayName:'Synthetic TG',providerAccountId:'-100123',enabled:true,connectionStatus:'CONNECTED',bindingRevision:1});
+  await db.insert(socialBindings).values({accountId:neighborAccount,userId:ids.agent,provider:'TELEGRAM',destinationId:'-100123',humanId:'123',botId:'456',sessionVersion:0,revision:1,configRevision:socialConnectionConfig('TELEGRAM').revision,checkedAt:new Date()});
+  await db.insert(postTargets).values({id:neighborTarget,postId,socialAccountId:neighborAccount,scheduledAt:new Date(originalTime),active:true});
+  await db.insert(publications).values({id:neighborId,userId:ids.agent,postId,postTargetId:neighborTarget,provider:'TELEGRAM',status:'FAILED',scheduledAt:new Date(originalTime),
+    nextRetryAt:retryAt,attemptCount:5,lastAttemptAt:new Date('2029-01-01T00:00:00Z'),normalizedErrorType:'TEMPORARY',providerErrorCode:'SYNTHETIC_TEMP',providerErrorMessage:'Synthetic failure',
+    socialBindingRevision:1,socialBindingDestinationId:'-100123',idempotencyKey:'publication:'+neighborId});
+  await ensurePublicationJob(publicationId,new Date(originalTime));await ensurePublicationJob(neighborId,retryAt);
+  const beforePost=(await db.select().from(posts).where(eq(posts.id,postId)))[0];
+  const beforeNeighbor=(await db.select().from(publications).where(eq(publications.id,neighborId)))[0];
+  const beforeNeighborTarget=(await db.select().from(postTargets).where(eq(postTargets.id,neighborTarget)))[0];
+  const queueBefore=getPublicationQueue();const beforeJob=await queueBefore.getJob(neighborId);assert.ok(beforeJob);
+  const revision=await currentRevision();
+  const response=await transfer(revision);assert.equal(response.status,200);
+  const updated=await response.json();assert.equal(Object.hasOwn(updated,'baseText'),false);assert.equal(Object.hasOwn(updated,'title'),false);
+  assert.deepEqual((await db.select().from(posts).where(eq(posts.id,postId)))[0],beforePost);
+  assert.deepEqual((await db.select().from(publications).where(eq(publications.id,neighborId)))[0],beforeNeighbor);
+  assert.deepEqual((await db.select().from(postTargets).where(eq(postTargets.id,neighborTarget)))[0],beforeNeighborTarget);
+  assert.equal((await db.select().from(postTargets).where(eq(postTargets.id,targetId)))[0].scheduledAt?.toISOString(),nextTime);
+  const rows=await db.select().from(publications).where(eq(publications.postId,postId));
+  assert.equal(rows.length,2);
+  assert.equal(rows.find(row=>row.id===publicationId)?.scheduledAt?.toISOString(),nextTime);
+  const queueAfter=getPublicationQueue();const afterJob=await queueAfter.getJob(neighborId),movedJob=await queueAfter.getJob(publicationId);
+  assert.ok(afterJob&&movedJob);assert.equal(afterJob.timestamp,beforeJob.timestamp);assert.equal(afterJob.opts.delay,beforeJob.opts.delay);
+  assert.equal(movedJob.timestamp+Number(movedJob.opts.delay??0),Date.parse(nextTime));
+  assert.equal(external,0);
+  assert.notEqual(await currentRevision(),revision);
+  assert.equal((await transfer(revision,'2030-01-05T07:00:00Z')).status,409);
 });
 
-test('ADMIN cannot turn an agent private draft into a scheduled post', async () => {
-  await db.update(posts).set({ status: 'DRAFT' }).where(eq(posts.id, postId));
-  const { PATCH } = await import('../app/api/admin/users/[id]/posts/route.ts');
-  const response = await PATCH(request(`/api/admin/users/${ids.agent}/posts`, adminToken, 'PATCH', { postId, provider: 'max', scheduledAt: '2030-01-03T07:00:00.000Z' }), { params: Promise.resolve({ id: ids.agent }) });
-  assert.equal(response.status, 404);
-  assert.equal((await db.select().from(postTargets).where(eq(postTargets.id, targetId)))[0].scheduledAt?.toISOString(), '2030-01-02T07:00:00.000Z');
+test('native stale revision is rejected after waiting on the owner lock; no late overwrite', async () => {
+  const revision=await currentRevision(),client=await getPool().connect();
+  const {rows:[{pid}]}=await client.query<{pid:number}>('select pg_backend_pid() as pid');
+  let pending:Promise<Response>|undefined, committed=false;
+  try {
+    await client.query('BEGIN');
+    await client.query('select id from users where id=$1 for update',[ids.agent]);
+    pending=transfer(revision);void pending.catch(()=>{});
+    let blocked=false;const deadline=Date.now()+5000;
+    while(Date.now()<deadline){
+      const waiting=await getPool().query('select 1 from pg_stat_activity where $1=ANY(pg_blocking_pids(pid)) limit 1',[pid]);
+      if(waiting.rowCount){blocked=true;break;}await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.ok(blocked,'ADMIN update must wait at the owned lifecycle lock');
+    const changed='2030-01-06T07:00:00.000Z';
+    await client.query('update post_targets set scheduled_at=$1, updated_at=clock_timestamp() where id=$2',[changed,targetId]);
+    await client.query('update publications set scheduled_at=$1, updated_at=clock_timestamp() where id=$2',[changed,publicationId]);
+    await client.query('COMMIT');committed=true;
+    const rejected=await pending;assert.equal(rejected.status,409);
+    assert.equal((await db.select().from(postTargets).where(eq(postTargets.id,targetId)))[0].scheduledAt?.toISOString(),changed);
+    assert.equal((await db.select().from(publications).where(eq(publications.id,publicationId)))[0].scheduledAt?.toISOString(),changed);
+    assert.equal((await db.select().from(publications).where(eq(publications.postId,postId))).length,1);
+    assert.equal(await getPublicationQueue().getJob(publicationId),undefined);
+  } finally { if(!committed)await client.query('ROLLBACK'); client.release(); await pending?.catch(()=>{}); }
+});
+
+test('ADMIN rejects past/now, absent revision, duplicate/receipt/open-missing state without creating work',async()=>{
+  const revision=await currentRevision();
+  const before=await db.select().from(publications).where(eq(publications.postId,postId));
+  assert.equal((await transfer(revision,'2000-01-01T00:00:00.000Z')).status,409);
+  assert.equal((await transfer(revision,new Date().toISOString())).status,409);
+  assert.equal((await transfer(undefined)).status,422);
+  assert.deepEqual(await db.select().from(publications).where(eq(publications.postId,postId)),before);
+  await db.update(publications).set({providerRemoteId:'synthetic-receipt'}).where(eq(publications.id,publicationId));
+  assert.equal((await transfer(revision)).status,409);
+  await db.update(publications).set({providerRemoteId:null}).where(eq(publications.id,publicationId));
+  await db.insert(publications).values({id:'admin-posts-duplicate',userId:ids.agent,postId,postTargetId:targetId,provider:'MAX',status:'SCHEDULED',scheduledAt:new Date(originalTime),
+    socialBindingRevision:1,socialBindingDestinationId:'agent-max',idempotencyKey:'publication:admin-posts-duplicate'});
+  assert.equal((await transfer(revision)).status,409);
+  await db.delete(publications).where(eq(publications.postId,postId));
+  assert.equal((await transfer(revision)).status,409);
+  assert.deepEqual(await db.select().from(publications).where(eq(publications.postId,postId)),[]);
+  assert.equal((await db.select().from(postTargets).where(eq(postTargets.id,targetId)))[0].scheduledAt?.toISOString(),originalTime);
+});
+
+test('ADMIN rejects published posts and cannot turn a private draft into scheduled work',async()=>{
+  const revision=await currentRevision();
+  await db.update(publications).set({status:'PUBLISHED',publishedAt:new Date(),providerRemoteId:'synthetic-receipt'}).where(eq(publications.id,publicationId));
+  assert.equal((await transfer(revision)).status,409);
+  await db.delete(publications).where(eq(publications.id,publicationId));
+  await db.update(posts).set({status:'DRAFT'}).where(eq(posts.id,postId));
+  assert.equal((await transfer(revision)).status,404);
+  assert.equal((await db.select().from(postTargets).where(eq(postTargets.id,targetId)))[0].scheduledAt?.toISOString(),originalTime);
 });
 
 test('missing USER provider proof still denies ADMIN rescheduling atomically', async () => {
-  await db.delete(socialBindings);
-  const { PATCH } = await import('../app/api/admin/users/[id]/posts/route.ts');
-  const response = await PATCH(request(`/api/admin/users/${ids.agent}/posts`, adminToken, 'PATCH', { postId, provider: 'max', scheduledAt: '2030-01-03T07:00:00.000Z' }), { params: Promise.resolve({ id: ids.agent }) });
-  assert.equal(response.status, 403);
-  assert.equal((await db.select().from(postTargets).where(eq(postTargets.id, targetId)))[0].scheduledAt?.toISOString(), '2030-01-02T07:00:00.000Z');
+  const revision=await currentRevision();
+  const before=await db.select().from(publications).where(eq(publications.postId,postId));
+  await db.delete(socialBindings).where(eq(socialBindings.userId,ids.agent));
+  assert.equal((await transfer(revision)).status,403);
+  assert.deepEqual(await db.select().from(publications).where(eq(publications.postId,postId)),before);
+  assert.equal((await db.select().from(postTargets).where(eq(postTargets.id,targetId)))[0].scheduledAt?.toISOString(),originalTime);
 });
 
 test('USER cannot use the admin schedule endpoint for another user', async () => {
