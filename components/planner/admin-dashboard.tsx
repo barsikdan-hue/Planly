@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
+import { deriveAdminDashboardStatus, type AdminDashboardStatus } from '../../lib/contracts/admin-dashboard-status';
 
 const MOSCOW = 'Europe/Moscow';
 const numberFormat = new Intl.NumberFormat('ru-RU');
@@ -69,7 +70,8 @@ function parseDashboard(raw: unknown) {
   };
 }
 type DashboardData = ReturnType<typeof parseDashboard>;
-type LoadState = { kind: 'loading' | 'unauthorized' | 'forbidden' | 'error' } | { kind: 'ready'; data: DashboardData };
+type LoadState = { kind: 'loading' | 'unauthorized' | 'forbidden' | 'error' } | { kind: 'ready'; data: DashboardData; status: AdminDashboardStatus };
+const unavailableStatus = deriveAdminDashboardStatus(null, 0);
 
 async function readDashboard(signal: AbortSignal): Promise<LoadState> {
   try {
@@ -77,7 +79,11 @@ async function readDashboard(signal: AbortSignal): Promise<LoadState> {
     if (response.status === 401) return { kind: 'unauthorized' };
     if (response.status === 403) return { kind: 'forbidden' };
     if (response.status !== 200) return { kind: 'error' };
-    return { kind: 'ready', data: parseDashboard(await response.json()) };
+    const raw: unknown = await response.json();
+    const data = parseDashboard(raw);
+    // Derive only from this successful owner aggregate. Never store raw data
+    // or reuse a previous response as a current status after a failed request.
+    return { kind: 'ready', data, status: deriveAdminDashboardStatus(raw, Date.now()) };
   } catch { return { kind: 'error' }; }
 }
 
@@ -130,11 +136,19 @@ function WeeklyChart({ data }: { data: DashboardData }) {
     {data.undated > 0 && <p className="admin-dashboard-note">Текущих ошибок без даты попытки: {displayCount(data.undated)} (не входят в график).</p>}
   </section>;
 }
-function Diagnostics({ data }: { data: DashboardData }) {
+function Diagnostics({ data, status }: { data: DashboardData; status: AdminDashboardStatus }) {
   return <section className="admin-dashboard-panel admin-diagnostics" aria-labelledby="admin-attention-heading">
     <div className="admin-section-title"><h2 id="admin-attention-heading">Требует внимания</h2></div>
-    <p className={`admin-dispatch-status ${data.dispatchBlocked ? 'admin-dispatch-blocked' : ''}`}>{data.dispatchBlocked ? 'Отправка заблокирована' : 'Защитный запрет отправки не активен'}</p>
+    <p className={`admin-dispatch-status ${data.dispatchBlocked ? 'admin-dispatch-blocked' : ''}`}>{status.dispatch === 'UNKNOWN' ? 'Текущий статус защиты не подтверждён. Последняя сводка: ' : ''}{data.dispatchBlocked ? 'Отправка заблокирована на снимке' : 'Защитный запрет отправки не активен на снимке'}</p>
+    <p className="admin-dashboard-note" data-admin-attention-state={status.attentionState}>{status.attentionState === 'FOUND'
+      ? 'В снимке есть записи, которые требуют проверки.'
+      : status.attentionState === 'NONE_IN_OBSERVED_SNAPSHOT'
+        ? 'В этих категориях по снимку нет замечаний. Это не подтверждает исправность сервиса.'
+        : 'Текущая оценка не подтверждена. Показатели ниже относятся к последней полученной сводке.'}</p>
+    {status.attention.some(item => item.code === 'TEST_DISPATCH_ALLOWED_REVIEW') && <p className="admin-dashboard-note">В TEST запрет отправки не был активен на снимке: проверь настройки. Это не подтверждает реальную отправку.</p>}
+    {status.attention.some(item => item.code === 'UNRESOLVED_PUBLISHING_WHILE_BLOCKED') && <p className="admin-dashboard-note">Незавершённая отправка при блокировке требует сверки. Не запускай повторную отправку вслепую.</p>}
     <dl>
+      <div><dt>Текущие ошибки доставки</dt><dd>{displayCount(data.failed)}</dd></div>
       <div><dt>Неоднозначный исход</dt><dd>{displayCount(data.ambiguous)}</dd></div>
       <div><dt>Нужно переподключить сеть</dt><dd>{displayCount(data.reconnect)}</dd></div>
       <div><dt>Ограничено оплатой</dt><dd>{displayCount(data.billingHold)}</dd></div>
@@ -145,7 +159,35 @@ function Diagnostics({ data }: { data: DashboardData }) {
         <div><dt>Ожидают ≥ {displayCount(data.overdueThreshold)} мин</dt><dd>{displayCount(data.overdue)}</dd></div>
       </>}
     </dl>
-    <p className="admin-dashboard-note">Категории могут пересекаться; не складывай показатели. Это снимок базы, не проверка работы очереди, сервера или соцсетей.</p>
+    <p className="admin-dashboard-note">Категории могут пересекаться; не складывай показатели. Незавершённая отправка не доказывает зависание: её длительность в сводке не измеряется. Это снимок базы, не проверка работы очереди, сервера или соцсетей.</p>
+  </section>;
+}
+
+function SystemStatus({ status }: { status: AdminDashboardStatus }) {
+  // A fresh-at-receipt sample is historical evidence only. This view has no
+  // monitoring transport, polling or timer; it never claims present health.
+  const unverified = 'Не подтверждено';
+  const dispatch = status.dispatch === 'TEST_GUARD_BLOCKED' ? 'В TEST запрет отправки был активен (по снимку)'
+    : status.dispatch === 'GUARD_BLOCKED' ? 'Защитный запрет был активен (по снимку)'
+    : status.dispatch === 'GUARD_NOT_BLOCKED' ? 'Защитный запрет не был активен (по снимку)' : unverified;
+  return <section id="admin-system-status" className="admin-dashboard-panel admin-system-status" aria-labelledby="admin-system-heading"
+    data-admin-system-status="true" data-status-sample={status.sample}>
+    <div className="admin-section-title"><h2 id="admin-system-heading">Состояние системы</h2>
+      {status.sampledAt && <span>Снимок на <time dateTime={status.sampledAt}>{snapshotFormat.format(new Date(status.sampledAt))} МСК</time></span>}
+    </div>
+    <dl>
+      <div><dt>Ответ сводки</dt><dd>{status.web === 'RESPONDED_AT_SAMPLE' ? 'Получен при снимке' : status.sample === 'STALE' ? 'Снимок устарел для оценки' : unverified}</dd></div>
+      <div><dt>База данных</dt><dd>{status.database === 'READ_AT_SAMPLE' ? 'Отвечала при снимке' : unverified}</dd></div>
+      <div><dt>Режим отправки</dt><dd>{dispatch}</dd></div>
+      <div><dt>Redis</dt><dd>{unverified}</dd></div>
+      <div><dt>Обработчик публикаций</dt><dd>{unverified}. Последний полный проход неизвестен.</dd></div>
+      <div><dt>Хост / VPS</dt><dd>{unverified}</dd></div>
+      <div><dt>Доставка в соцсети</dt><dd>{unverified}. Последняя внешняя проверка неизвестна.</dd></div>
+      <div><dt>Оповещения о сбоях</dt><dd>Канал не подключён к сводке</dd></div>
+    </dl>
+    <p className="admin-dashboard-note">Точный режим защиты и штатная остановка обработчика не подтверждены. Режим оплаты TEST сам по себе не отключает публикации.</p>
+    <p className="admin-dashboard-note">150 секунд не универсальный предел: очередь обрабатывается порциями, один полный проход может занять больше времени. Отсутствие сигнала не доказывает аварию. Сводка не проверяет процессы и доставку в соцсети.</p>
+    <p className="admin-dashboard-note">Ответ базы при снимке не означает, что сервис работает сейчас. Для нового снимка нажми «Обновить сводку». Автоматической проверки и доставки тревог здесь нет.</p>
   </section>;
 }
 
@@ -159,7 +201,7 @@ const directions = [
   { id: 'promos', title: 'Промокоды и пробный период', description: 'Условия скидок и триалов ещё не утверждены.', status: 'Не утверждено' },
   { id: 'features', title: 'Управление функциями', description: 'Статус защитной паузы виден в сводке. Переключателей режима здесь нет.', status: 'Только просмотр', href: '#admin-publications', action: 'К статусу отправки' },
   { id: 'notifications', title: 'Уведомления', description: 'Алерты о сбоях и настройки уведомлений пока не доступны.', status: 'Не подключено' },
-  { id: 'system', title: 'Состояние системы', description: 'Сводка не проверяет работоспособность сервера, очереди и интеграций. Телеметрия пока недоступна.', status: 'Нет данных' },
+  { id: 'system', title: 'Состояние системы', description: 'Последний подтверждённый ответ сводки и БД. Redis, обработчик, сервер и соцсети не проверяются.', status: 'Частично', href: '#admin-system-status', action: 'К состоянию' },
   { id: 'audit', title: 'Журнал действий', description: 'Просмотр записей журнала ожидает подключения. Пока недоступен.', status: 'Ожидает подключения' },
 ] as const;
 function Directions({ snapshotAvailable }: { snapshotAvailable: boolean }) {
@@ -202,10 +244,12 @@ export function AdminDashboard() {
     {state.kind === 'ready' ? <>
       <p className="admin-dashboard-timestamp" role="status">Снимок на <time dateTime={state.data.asOf}>{snapshotFormat.format(new Date(state.data.asOf))} МСК</time>. Не обновляется автоматически.</p>
       <SummaryCards data={state.data} />
-      <div id="admin-publications" className="admin-dashboard-insights"><WeeklyChart data={state.data} /><Diagnostics data={state.data} /></div>
+      <div id="admin-publications" className="admin-dashboard-insights"><WeeklyChart data={state.data} /><Diagnostics data={state.data} status={state.status} /></div>
+      <SystemStatus status={state.status} />
     </> : <section className="admin-dashboard-panel admin-dashboard-message" aria-busy={state.kind === 'loading'}>
       {state.kind === 'loading' ? <p role="status">Загрузка сводки…</p> : <div role="alert"><h2>{state.kind === 'unauthorized' ? 'Сессия истекла' : state.kind === 'forbidden' ? 'Сводка доступна только владельцу' : 'Сводка временно недоступна'}</h2><p>{state.kind === 'unauthorized' ? 'Войди заново.' : state.kind === 'forbidden' ? 'Нет доступа к показателям.' : 'Нет достоверных данных. Попробуй обновить сводку.'}</p>{state.kind === 'unauthorized' && <Link href="/login">Войти</Link>}</div>}
     </section>}
+    {state.kind === 'error' && <SystemStatus status={unavailableStatus} />}
     {state.kind !== 'forbidden' && state.kind !== 'unauthorized' && <Directions snapshotAvailable={available} />}
     <p className="admin-dashboard-help"><Link href="/admin/help">Помощь при проблемах со входом, соцсетями и публикациями</Link></p>
   </div></main>;

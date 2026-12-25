@@ -12,13 +12,20 @@ const exported = {};
 const source = readFileSync(new URL('../components/planner/admin-dashboard.tsx', import.meta.url), 'utf8');
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
 let stubFetch = () => { throw new Error('Unconfigured fixture fetch'); };
+const fixtureNow = Date.parse('2026-12-25T09:00:01.000Z');
+class FixtureDate extends Date { static now() { return fixtureNow; } }
+const statusExports = {};
+const statusSource = readFileSync(new URL('../lib/contracts/admin-dashboard-status.ts', import.meta.url), 'utf8');
+const statusOutput = ts.transpileModule(statusSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+runInNewContext(statusOutput, { exports: statusExports, Date: FixtureDate });
 runInNewContext(output, {
   exports: exported, require(name) {
     if (name === 'react') return hooks;
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' };
     if (name === 'next/link') return { __esModule: true, default: 'a' };
+    if (name === '../../lib/contracts/admin-dashboard-status') return statusExports;
     throw new Error('Unexpected import: ' + name);
-  }, fetch: (...args) => stubFetch(...args), AbortController, setTimeout, clearTimeout, Intl, Date, BigInt, Response,
+  }, fetch: (...args) => stubFetch(...args), AbortController, setTimeout, clearTimeout, Intl, Date: FixtureDate, BigInt, Response,
 });
 const { AdminDashboard } = exported;
 let app;
@@ -75,7 +82,19 @@ test('admin entry loads actual read-only TEST snapshot, four KPI, seven factual 
   const days=all(tree(),n=>n.props?.['data-dashboard-day']);assert.equal(days.length,7);assert.equal(days[0].props['data-dashboard-day'],'2026-12-19');assert.equal(days[6].props['data-dashboard-day'],'2026-12-25');
   assert.match(visible(days[6]),/6/);assert.match(visible(days[6]),/1/);
   const body=visible(tree());assert.match(body,/История всех неудачных попыток: нет данных/);assert.match(body,/Конверсия: нет данных/);assert.match(body,/Удержание: нет данных/);assert.match(body,/Незавершённая отправка 4/);assert.match(body,/Цели с записью успешного исхода \(справочно\): 12/);
-  const allowed=new Set(['/admin/users','/admin/invitations','/admin/help','#admin-publications','#admin-kpis']);
+  const status=one(n=>n.props?.['data-admin-system-status']);
+  assert.equal(status.props['data-status-sample'],'FRESH');
+  const statusText=visible(status);
+  assert.match(statusText,/База данных Отвечала при снимке/);
+  assert.match(statusText,/Redis Не подтверждено/);
+  assert.match(statusText,/Обработчик публикаций Не подтверждено/);
+  assert.match(statusText,/Хост \/ VPS Не подтверждено/);
+  assert.match(statusText,/Доставка в соцсети Не подтверждено/);
+  assert.match(statusText,/Оповещения о сбоях Канал не подключён к сводке/);
+  assert.match(statusText,/150 секунд не универсальный предел/);
+  assert.doesNotMatch(statusText,/Система исправна|Всё работает|Работает без сбоев/);
+  assert.match(visible(one(n=>n.props?.['aria-labelledby']==='admin-attention-heading')), /В TEST запрет отправки не был активен.*проверь настройки/i);
+  const allowed=new Set(['/admin/users','/admin/invitations','/admin/help','#admin-publications','#admin-kpis','#admin-system-status']);
   assert.ok(all(tree(),n=>n.type==='a').every(n=>allowed.has(n.props.href)));
   for(const name of ['promos','notifications','audit'])assert.equal(all(directions().find(n=>n.props['data-admin-direction']===name),n=>n.type==='a').length,0);
   assert.match(visible(directions().find(n=>n.props['data-admin-direction']==='promos')), /Не утверждено/);
@@ -101,8 +120,10 @@ test('missing billing configuration and absent additive diagnostics remain unkno
   delete data.publications.unresolvedPublishingTargets;delete data.publications.recordedReceiptTargets;
   init(()=>Response.json(data));await app.settle();
   assert.match(cardText('paid'),/Нет данных/);assert.match(cardText('gross'),/Нет данных/);assert.doesNotMatch(cardText('gross'),/0 ₽/);
-  const body=visible(tree());assert.match(body,/Режим оплаты не определён/);assert.match(body,/Отправка заблокирована/);assert.match(body,/Ожидают при блокировке 3/);
+  const body=visible(tree());assert.match(body,/Режим оплаты не определён/);assert.match(body,/Текущий статус защиты не подтверждён/);assert.match(body,/Отправка заблокирована на снимке/);assert.match(body,/Ожидают при блокировке 3/);
   assert.match(body,/Незавершённая отправка Нет данных/);assert.match(body,/Цели с записью успешного исхода \(справочно\): Нет данных/);
+  assert.equal(one(n=>n.props?.['data-admin-system-status']).props['data-status-sample'],'UNKNOWN');
+  assert.match(visible(one(n=>n.props?.['data-admin-system-status'])),/База данных Не подтверждено/);
 });
 
 test('a refresh clears stale metrics and 403 / 401 / 503 / malformed responses do not render zeros',async()=>{
@@ -110,6 +131,7 @@ test('a refresh clears stale metrics and 403 / 401 / 503 / malformed responses d
   const calls=init(()=>++count===1?Response.json(valid()):pending.promise);await app.settle();assert.equal(kpis().length,4);
   one(n=>n.type==='button'&&n.props['data-admin-refresh']).props.onClick();app.render();assert.equal(kpis().length,0);
   pending.resolve(Response.json({error:'private-provider-detail'},{status:403}));await app.settle();assert.equal(kpis().length,0);assert.match(visible(tree()),/только владельцу/i);assert.doesNotMatch(visible(tree()),/private-provider-detail/);assert.equal(calls.length,2);
+  assert.equal(one(n=>n.props?.['data-admin-system-status']),undefined);
   app.unmount();
   for(const response of [()=>Response.json({}, {status:401}),()=>Response.json({}, {status:503}),()=>Response.json({users:{registered:0}}),()=>Promise.reject(new Error('fixture network unavailable'))]){
     init(response);await app.settle();assert.equal(kpis().length,0);assert.ok(one(n=>n.props?.role==='alert'));assert.doesNotMatch(visible(tree()),/fixture network unavailable/);app.unmount();
@@ -121,4 +143,41 @@ test('owner-only page renders the dashboard and existing admin tabs preserve nav
   const tabs=readFileSync(new URL('../components/planner/admin-tabs.tsx',import.meta.url),'utf8');
   assert.match(page,/await requireOwner\(\)/);assert.match(page,/role !== 'ADMIN'/);assert.match(page,/accessState !== 'ACTIVE'/);assert.match(page,/<AdminDashboard\s*\/>/);
   for(const href of ['/admin','/admin/users','/admin/invitations','/admin/help'])assert.ok(tabs.includes(`href: '${href}'`));
+});
+
+test('verified TEST protective effect does not infer a stopped worker or exact expected-disabled configuration',async()=>{
+  const data=valid();Object.assign(data.publications,{dispatchBlocked:true,dueNowPendingTargets:null,overduePendingTargets:null,duePendingWhileBlocked:3});
+  const calls=init(()=>Response.json(data));await app.settle();
+  const status=one(n=>n.props?.['data-admin-system-status']),body=visible(status);
+  assert.equal(status.props['data-status-sample'],'FRESH');
+  assert.match(body,/В TEST запрет отправки был активен/);
+  assert.match(body,/Точный режим защиты и штатная остановка обработчика не подтверждены/);
+  assert.match(body,/Обработчик публикаций Не подтверждено/);
+  assert.doesNotMatch(body,/штатно выключен|Redis работает|Система исправна/);
+  const diagnostics=visible(one(n=>n.props?.['aria-labelledby']==='admin-attention-heading'));
+  assert.match(diagnostics,/Ожидают при блокировке 3/);
+  assert.match(diagnostics,/Незавершённая отправка при блокировке.*сверк/i);
+  assert.equal(calls.length,1);
+});
+
+test('stale or future sample and failed refresh are unknown, not current web/DB health',async()=>{
+  const stale=valid('LIVE');stale.asOf='2026-12-25T08:58:00.000Z';
+  let calls=init(()=>Response.json(stale));await app.settle();
+  let status=one(n=>n.props?.['data-admin-system-status']);
+  assert.equal(status.props['data-status-sample'],'STALE');
+  assert.match(visible(status),/Снимок устарел для оценки/);
+  assert.match(visible(status),/База данных Не подтверждено/);
+  assert.equal(calls.length,1);app.unmount();
+  const future=valid('LIVE');future.asOf='2026-12-25T09:00:02.000Z';
+  init(()=>Response.json(future));await app.settle();
+  assert.equal(one(n=>n.props?.['data-admin-system-status']).props['data-status-sample'],'UNKNOWN');
+  app.unmount();
+  let n=0;calls=init(()=>++n===1?Response.json(valid('LIVE')):Response.json({error:'PRIVATE_SYNTHETIC_DETAIL'},{status:503}));await app.settle();
+  assert.match(visible(one(x=>x.props?.['data-admin-system-status'])),/База данных Отвечала при снимке/);
+  one(x=>x.type==='button'&&x.props['data-admin-refresh']).props.onClick();app.render();await app.settle();
+  status=one(x=>x.props?.['data-admin-system-status']);
+  assert.equal(status.props['data-status-sample'],'UNKNOWN');
+  assert.match(visible(status),/База данных Не подтверждено/);
+  assert.doesNotMatch(visible(tree()),/PRIVATE_SYNTHETIC_DETAIL|База данных Отвечала при снимке/);
+  assert.equal(kpis().length,0);assert.equal(calls.length,2);
 });

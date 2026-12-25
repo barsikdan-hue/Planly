@@ -91,6 +91,12 @@
 .admin-diagnostics dl > div { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; padding:7px 0; border-bottom:1px solid #edf1f7; font-size:12px; align-items:start; }
 .admin-diagnostics dt { color:var(--dash-muted); }
 .admin-diagnostics dd { margin:0; font-variant-numeric:tabular-nums; font-weight:650; text-align:end; }
+/* Snapshot facts only; muted text, no green health indicator. */
+.admin-system-status { margin:0 0 20px; scroll-margin-top:12px; }
+.admin-system-status dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:8px; margin:0; }
+.admin-system-status dl > div { background:#f6f8fc; border:1px solid var(--dash-border); border-radius:8px; padding:9px; min-width:0; overflow-wrap:anywhere; }
+.admin-system-status dt { font-size:12px; color:var(--dash-muted); line-height:1.35; }
+.admin-system-status dd { margin:3px 0 0; font-size:13px; font-weight:650; line-height:1.4; color:#28324a; }
 .admin-direction-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
 .admin-direction { padding:14px; display:flex; flex-direction:column; align-items:start; gap:7px; }
 .admin-direction-top { width:100%; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:5px; }
