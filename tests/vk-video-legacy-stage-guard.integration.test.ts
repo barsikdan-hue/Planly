@@ -343,8 +343,8 @@ test('A4b1 native insert failure after the real open-row CAS rolls back the whol
       // Fault only after the actual Postgres update. No trigger/schema mutation.
       const broken=new Proxy(tx,{get(target,key){
         if(key==='insert')return (table:unknown)=>{
-          if(table===vkVideoPublicationStages){attemptedInsert=true;throw Error('SYNTHETIC_INSERT_FAILURE');}
-          return Reflect.get(target,'insert').call(target,table);
+          if(table!==vkVideoPublicationStages)throw Error('UNEXPECTED_SYNTHETIC_INSERT_TABLE');
+          attemptedInsert=true;throw Error('SYNTHETIC_INSERT_FAILURE');
         };
         const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
       }});
