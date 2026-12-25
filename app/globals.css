@@ -685,3 +685,9 @@
   .calendar-compose .network-choices { gap:3px; }
   .calendar-compose .network-choice { padding:3px; }
 }
+
+/* Channel preflight in full, quick and calendar Composer. */
+.composer-format-note { margin:8px 0 0; line-height:1.45; overflow-wrap:anywhere; }
+.composer-content-warning { margin:8px 0; padding:9px 10px; min-width:0; border:1px solid #e8c780; border-radius:9px; background:#fff5e0; color:#684307; font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+.composer-content-warning p,.composer-content-warning ul { margin:4px 0 0; }
+.composer-content-warning ul { list-style:disc; padding-inline-start:18px; }

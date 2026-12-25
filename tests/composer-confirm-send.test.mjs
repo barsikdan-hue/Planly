@@ -2,7 +2,8 @@ import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'
 import ts from 'typescript';
 const jsx=(type,props)=>({type,props});let i=0,state=[]; const hooks={useId:()=>1,useRef:x=>{let k=i++;return state[k]??={current:x}},useState:x=>{let k=i++;if(!(k in state))state[k]=typeof x==='function'?x():x;return[state[k],v=>state[k]=v]},useEffect:()=>{}};
 const contracts=await import('../lib/contracts/planner.ts');
-const mocks={'@/lib/contracts/planner':contracts,'react':hooks,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/planner':{networkNames:{telegram:'Telegram',vk:'VK'},validatePost:()=>null},'@/lib/post-media':{orderedPostMedia:()=>[]}};
+const publicationContent=await import('../lib/publication-content.ts');
+const mocks={'@/lib/contracts/planner':contracts,'@/lib/publication-content':publicationContent,'react':hooks,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/planner':{networkNames:{telegram:'Telegram',vk:'VK'},validatePost:()=>null},'@/lib/post-media':{orderedPostMedia:()=>[]}};
 const code=ts.transpileModule(fs.readFileSync((process.argv[2]??path.resolve(import.meta.dirname,'../components/planner/composer.tsx')),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const ex={};vm.runInNewContext(code,{exports:ex,require:k=>mocks[k]??{}});
 function flat(x){if(Array.isArray(x))return x.flatMap(flat);if(!x||!x.props)return[];return [x,...flat(x.props.children)]}
 function txt(x){if(Array.isArray(x))return x.map(txt).join('');if(typeof x==='string')return x;return x?.props?txt(x.props.children):''}
