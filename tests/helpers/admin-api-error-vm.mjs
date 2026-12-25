@@ -26,6 +26,7 @@ function stub(spec,values){return new vm.SyntheticModule(Object.keys(values),fun
 const tx={select(){return {from(){return this;},where(){return this;},async limit(){return available?[{id:'fixture-user'}]:[];}};}};
 const deps={'zod':{z},'../../../../../../lib/server/http.ts':http,
   '../../../../../../lib/server/auth/admin.ts':{withAdmin:async(_req,fn)=>{if(auth)throw auth;return fn(tx,'fixture-admin');}},
+  '../../../../../../lib/server/auth/admin-audit.ts':{withAdminRescheduleAudit:async(_req,_target,fn)=>{if(auth)throw auth;return fn(tx,'fixture-admin',Object.freeze({}));}},
   '../../../../../../lib/server/posts.ts':{listPlannerPosts:async()=>post?[{...view,targets:target?[{provider:'max',scheduledAt:'2030-01-03T07:00:00.000Z'}]:[]}]:[],updatePost:async()=>{if(fault)throw fault;return view;}},
   '../../../../../../lib/server/post-editability.ts':{PostEditConflictError},'../../../../../../lib/server/managed-post-view.ts':{managedPostView:row=>row},
   'drizzle-orm':{and:()=>true,eq:()=>true,ne:()=>true,sql:()=>true},'../../../../../../db/schema.ts':{users:{id:'id',role:'role',authInitialized:'authInitialized',email:'email'}},
@@ -33,7 +34,7 @@ const deps={'zod':{z},'../../../../../../lib/server/http.ts':http,
 const source=await readFile(new URL('../../app/api/admin/users/[id]/posts/route.ts',import.meta.url),'utf8');
 const route=new vm.SourceTextModule(stripTypeScriptTypes(source,{mode:'strip'}),{context:ctx,importModuleDynamically:never});
 await route.link(spec=>{assert.ok(Object.hasOwn(deps,spec),'Unexpected import: '+spec);return stub(spec,deps[spec]);});await route.evaluate();
-const req=body=>new Request('https://fixture.example.test/api/admin/users/fixture-user/posts',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(body??{postId:'fixture-post',provider:'max',scheduledAt:'2030-01-04T07:00:00.000Z'})});
+const req=body=>new Request('https://fixture.example.test/api/admin/users/fixture-user/posts',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(body??{postId:'fixture-post',provider:'max',scheduledAt:'2030-01-04T07:00:00.000Z',rescheduleRevision:'a'.repeat(64)})});
 const call=body=>route.namespace.PATCH(req(body),{params:Promise.resolve({id:'fixture-user'})});
 const unknown=async(error)=>{fault=error;const response=await call();assert.equal(response.status,500);assert.deepEqual(await response.json(),{error:'Internal server error'});assert.equal(response.headers.get('cache-control'),'private, no-store');};
 const cases={

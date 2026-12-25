@@ -15,6 +15,7 @@ import {
 } from '../contracts/planner.ts';
 import { reconcilePostPublicationsInTx, type PublicationQueueChange } from './publications.ts';
 import { adminRescheduleSnapshot } from './admin-reschedule.ts';
+import { auditedRescheduleInTx, type AdminRescheduleAuditCapability } from './auth/admin-audit.ts';
 import { capturePublicationBinding } from './social-connections/publication-authorization.ts';
 import { applyPublicationQueueChanges } from './scheduler/reconcile.ts';
 import { validatePostRelations } from './post-relations.ts';
@@ -33,7 +34,7 @@ import { captureSwipeSource, readSwipeReceipt, recordSwipeDecision, DecisionResu
 const providerOrder = { telegram: 0, max: 1, vk: 2 } as const;
 
 type PostPersistenceOptions = {
-  rescheduleOnly?: { provider: SavePostInput['targets'][number]['provider']; scheduledAt: string; rescheduleRevision: string };
+  rescheduleOnly?: { provider: SavePostInput['targets'][number]['provider']; scheduledAt: string; rescheduleRevision: string; audit: AdminRescheduleAuditCapability };
   mirrorQueue?: (changes: PublicationQueueChange[]) => Promise<void>;
   creationKey?: string;
   sourceLibraryItemId?: string;
@@ -328,7 +329,7 @@ export async function updatePost(
       // neighbours, replace media or create a missing/failed publication.
       await requireManualWrite(tx, userId);
       requirePublicationEnabled();
-      const { provider, scheduledAt, rescheduleRevision } = options.rescheduleOnly;
+      const { provider, scheduledAt, rescheduleRevision, audit } = options.rescheduleOnly;
       const conflict = () => new PostEditConflictError('Расписание или состояние публикации изменилось. Обнови список и подтверди перенос заново.');
       const date = new Date(scheduledAt);
       if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) {
@@ -356,24 +357,26 @@ export async function updatePost(
       const accounts = await validatePostRelations(tx, userId, chosenInput);
       if (accounts.get(account.provider) !== account.id) throw conflict();
       await requireBillingWrite(tx, userId);
-      const now = new Date();
-      if (date <= now) throw new PostEditConflictError('Для переноса выбери будущее время (МСК).');
-      requirePublicationEnabled();
-      if (date.getTime() === target.scheduledAt?.getTime()) return { changed: false, changes: [] as PublicationQueueChange[] };
-      const [updatedTarget] = await tx.update(postTargets).set({ scheduledAt: date, updatedAt: now })
-        .where(and(eq(postTargets.id, target.id), eq(postTargets.postId, postId),
-          eq(postTargets.socialAccountId, account.id), eq(postTargets.active, true))).returning({ id: postTargets.id });
-      if (!updatedTarget) throw conflict();
-      const [updatedPublication] = await tx.update(publications).set({
-        status: 'SCHEDULED', scheduledAt: date, updatedAt: now,
-      }).where(and(eq(publications.id, publication.id), eq(publications.userId, userId),
-        eq(publications.postId, postId), eq(publications.postTargetId, target.id),
-        eq(publications.status, publication.status))).returning({ id: publications.id });
-      if (!updatedPublication) throw conflict();
-      return { changed: true, changes: [
-        { publicationId: publication.id, action: 'remove' },
-        { publicationId: publication.id, action: 'enqueue', runAt: date },
-      ] as PublicationQueueChange[] };
+      return auditedRescheduleInTx(tx, audit, userId, target.id, async () => {
+        const now = new Date();
+        if (date <= now) throw new PostEditConflictError('Для переноса выбери будущее время (МСК).');
+        requirePublicationEnabled();
+        if (date.getTime() === target.scheduledAt?.getTime()) return { changed: false, changes: [] as PublicationQueueChange[] };
+        const [updatedTarget] = await tx.update(postTargets).set({ scheduledAt: date, updatedAt: now })
+          .where(and(eq(postTargets.id, target.id), eq(postTargets.postId, postId),
+            eq(postTargets.socialAccountId, account.id), eq(postTargets.active, true))).returning({ id: postTargets.id });
+        if (!updatedTarget) throw conflict();
+        const [updatedPublication] = await tx.update(publications).set({
+          status: 'SCHEDULED', scheduledAt: date, updatedAt: now,
+        }).where(and(eq(publications.id, publication.id), eq(publications.userId, userId),
+          eq(publications.postId, postId), eq(publications.postTargetId, target.id),
+          eq(publications.status, publication.status))).returning({ id: publications.id });
+        if (!updatedPublication) throw conflict();
+        return { changed: true, changes: [
+          { publicationId: publication.id, action: 'remove' },
+          { publicationId: publication.id, action: 'enqueue', runAt: date },
+        ] as PublicationQueueChange[] };
+      });
     }
     if (!isOnlyPostCancellation(current, input)) await requireManualWrite(tx, userId);
     if (input.status === 'READY' && input.targets.some(target => target.scheduledAt !== null)) requirePublicationEnabled();

@@ -22,6 +22,7 @@ const schema = {
   postMedia: table('postMedia', ['postId','mediaId','position']),
   mediaAssets: table('mediaAssets', ['id','userId']),
   libraryItems: table('libraryItems', ['id','userId']),
+  adminAuditEvents: table('adminAuditEvents', ['operationId','actorRef','subjectRef','targetUserRef','action','reason','outcome','occurredAt','relatedOperationId']),
 };
 const value = (env, v) => v?.table ? env[v.table]?.[v.key] : v;
 const equal = (a,b) => a instanceof Date && b instanceof Date ? a.getTime()===b.getTime() : a===b;
@@ -48,12 +49,12 @@ function fixture() {
     idempotencyKey:'publication:'+id,createdAt,updatedAt:createdAt,...patch});
   let state={users:[{id:owner,role:'USER',authInitialized:true,email:'agent@example.test'}],
     posts:[{id:postId,userId:owner,title:null,baseText:'Synthetic private text',status:'READY',createdAt,updatedAt:createdAt,sourceLibraryItemId:null}],
-    postTargets:[target(maxTarget,max),target(tgTarget,tg)],socialAccounts:[max,tg],postMedia:[],mediaAssets:[],libraryItems:[],
+    postTargets:[target(maxTarget,max),target(tgTarget,tg)],socialAccounts:[max,tg],postMedia:[],mediaAssets:[],libraryItems:[],adminAuditEvents:[],
     publications:[publication('pub-max',target(maxTarget,max),max),publication('pub-tg',target(tgTarget,tg),tg,{
       status:'FAILED',attemptCount:5,lastAttemptAt:new Date('2029-01-02T00:00:00Z'),nextRetryAt:new Date('2030-01-04T00:00:00Z'),
       normalizedErrorType:'TEMPORARY',providerErrorCode:'FIXTURE_TEMPORARY',providerErrorMessage:'Synthetic failure',
     })]};
-  const writes=[],queue=[],locks=[],env={};let beforeTx,bindingDenied=false,manualDenied=false,billingDenied=false;
+  const writes=[],queue=[],locks=[],env={};let beforeTx,bindingDenied=false,manualDenied=false,billingDenied=false,auditInsertDenied=false,authDenied=false;
   function dbFor(get,log) {
     function query(primary,kind,fields) {
       let predicate=()=>true,joins=[],sorting=[],limit=Infinity,patch,locked=false,promise;
@@ -71,14 +72,16 @@ function fixture() {
         const list=rows[primary.tableName];
         if(kind==='insert'){
           const added=Array.isArray(patch)?patch:[patch];
-          list.push(...structuredClone(added));log.push({kind,table:primary.tableName,ids:added.map(row=>row.id)});return structuredClone(added);
+          if(primary.tableName==='adminAuditEvents' && auditInsertDenied)throw new Error('SYNTHETIC_PRIVATE_AUDIT_DRIVER_DETAIL');
+          if(primary.tableName==='adminAuditEvents' && added.some(row=>list.some(existing=>existing.operationId===row.operationId)))return [];
+          list.push(...structuredClone(added));log.push({kind,table:primary.tableName,ids:added.map(row=>row.id??row.operationId)});return structuredClone(added);
         }
         const selected=list.filter(row=>predicate({[primary.tableName]:row}));
         log.push({kind,table:primary.tableName,ids:selected.map(row=>row.id)});
         if(kind==='update'){selected.forEach(row=>Object.assign(row,structuredClone(patch)));return structuredClone(selected);}
         rows[primary.tableName]=list.filter(row=>!predicate({[primary.tableName]:row}));return structuredClone(selected);
       }
-      const q={where(p){predicate=p;return q;},innerJoin(t,on){joins.push([t,on]);return q;},orderBy(...o){sorting=o;return q;},limit(n){limit=n;return q;},for(mode){assert.equal(mode,'update');locked=true;return q;},set(v){patch=v;return q;},values(v){patch=v;return q;},returning(){return q;},then(ok,err){promise??=run();return promise.then(ok,err);}};
+      const q={where(p){predicate=p;return q;},innerJoin(t,on){joins.push([t,on]);return q;},orderBy(...o){sorting=o;return q;},limit(n){limit=n;return q;},for(mode){assert.equal(mode,'update');locked=true;return q;},set(v){patch=v;return q;},values(v){patch=v;return q;},onConflictDoNothing(){return q;},returning(){return q;},then(ok,err){promise??=run();return promise.then(ok,err);}};
       return q;
     }
     return {select:fields=>({from:t=>query(t,'select',fields)}),update:t=>query(t,'update'),delete:t=>query(t,'delete'),insert:t=>query(t,'insert')};
@@ -110,6 +113,9 @@ function fixture() {
   const reconciler=loader('lib/server/publications.ts',{'./publication-interlock.ts':interlock,'drizzle-orm':orm,'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,'./social-connections/publication-authorization.ts':binding,'./planner-slots.ts':{lockOwnerSchedule:never}});
   const revisionPath='lib/server/admin-reschedule.ts';
   const revision=existsSync(new URL('../'+revisionPath,import.meta.url))?loader(revisionPath,{'./post-editability.ts':editability}):{};
+  const adminAuth={withAdmin:async(_req,work)=>{if(authDenied)throw new ForbiddenError('fixture admin denied');return work(db,admin);}};
+  const auditContract=loader('lib/contracts/admin-audit.ts',{});
+  const audit=loader('lib/server/auth/admin-audit.ts',{'drizzle-orm':orm,'../../../db/schema.ts':schema,'./admin.ts':adminAuth,'../../contracts/admin-audit.ts':auditContract});
   const posts=loader('lib/server/posts.ts',{
     './publication-interlock.ts':interlock,'drizzle-orm':orm,'./auth/access.ts':{ForbiddenError},zod:{ZodError},'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,
     '../contracts/planner.ts':{fromDbProvider,toDbProvider,savePostInputSchema:{parse:v=>structuredClone(v)},createPostSourceSchema:{parse:never}},
@@ -121,7 +127,7 @@ function fixture() {
     './library-conversion-error.ts':{LibrarySourceConflictError:Error},'./planner-slots.ts':{LibrarySourceStaleError:Error,lockOwnerSchedule:async()=>{},occupiedSlotMinutes:never,PlannerSlotConflictError:Error,requirePlannerAccounts:never,SwipeApprovalValidationError:Error},
     '../planner-slots.ts':{slotMinuteKey:never},'./publication-approval-history.ts':approval,'./read-batches.ts':batches,
     './swipe-feedback.ts':{captureSwipeSource:never,readSwipeReceipt:never,recordSwipeDecision:never,DecisionResultDeletedError:Error},
-    './admin-reschedule.ts':revision,'./social-connections/publication-authorization.ts':binding,
+    './admin-reschedule.ts':revision,'./social-connections/publication-authorization.ts':binding,'./auth/admin-audit.ts':audit,
   });
   const managedView=loader('lib/server/managed-post-view.ts',{});
   const http={json:(body,status=200)=>Response.json(body,{status}),readJson:req=>req.json(),apiError:error=>{
@@ -132,7 +138,8 @@ function fixture() {
   }};
   const route=loader('app/api/admin/users/[id]/posts/route.ts',{
     zod:{z},'../../../../../../lib/server/http.ts':http,
-    '../../../../../../lib/server/auth/admin.ts':{withAdmin:async(_req,work)=>work(db,admin)},
+    '../../../../../../lib/server/auth/admin.ts':adminAuth,
+    '../../../../../../lib/server/auth/admin-audit.ts':audit,
     '../../../../../../lib/server/posts.ts':posts,
     '../../../../../../lib/server/post-editability.ts':editability,
     '../../../../../../lib/server/managed-post-view.ts':managedView,'drizzle-orm':orm,
@@ -147,7 +154,7 @@ function fixture() {
     const request={postId,provider,scheduledAt,...(!omit&&token!==undefined?{rescheduleRevision:token}:{})};
     return route.PATCH(new Request(url,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(request)}),ctx);
   }
-  return {get,patch,writes,queue,locks,env,get state(){return state;},beforeTx(fn){beforeTx=fn;},
+  return {get,patch,writes,queue,locks,env,audit,db,denyAuditInsert(){auditInsertDenied=true;},denyAdmin(){authDenied=true;},get state(){return state;},beforeTx(fn){beforeTx=fn;},
     denyBinding(){bindingDenied=true;},denyManual(){manualDenied=true;},denyBilling(){billingDenied=true;}};
 }
 test('admin route moves only the same selected open publication; exhausted neighbouring retry stays byte-equivalent',async()=>{
@@ -160,7 +167,13 @@ test('admin route moves only the same selected open publication; exhausted neigh
   assert.equal(f.state.publications[0].id,'pub-max');
   assert.equal(f.state.publications[0].scheduledAt.toISOString(),newAt);
   assert.equal(f.state.postTargets[0].scheduledAt.toISOString(),newAt);
-  assert.deepEqual(f.writes,[{kind:'update',table:'postTargets',ids:[maxTarget]},{kind:'update',table:'publications',ids:['pub-max']}]);
+  assert.equal(f.state.adminAuditEvents.length,1,'committed reschedule must append one event in the inner transaction');
+  const [event]=f.state.adminAuditEvents;
+  assert.equal(event.action,'POST_RESCHEDULE');assert.equal(event.outcome,'QUEUE_RECONCILE_PENDING');assert.equal(event.reason,'SCHEDULE_CHANGE');
+  assert.equal(event.actorRef,f.audit.adminAuditUserRef(admin));assert.equal(event.targetUserRef,f.audit.adminAuditUserRef(owner));
+  assert.match(event.subjectRef,/^[a-f0-9]{64}$/);assert.match(event.operationId,/^[a-f0-9-]{36}$/);
+  assert.doesNotMatch(JSON.stringify(event),/Synthetic private text|target-max|synthetic-agent|synthetic-admin/);
+  assert.deepEqual(f.writes,[{kind:'update',table:'postTargets',ids:[maxTarget]},{kind:'update',table:'publications',ids:['pub-max']},{kind:'insert',table:'adminAuditEvents',ids:[event.operationId]}]);
   assert.deepEqual(f.queue,[{publicationId:'pub-max',action:'remove'},{publicationId:'pub-max',action:'enqueue',runAt:new Date(newAt)}]);
 });
 test('past/current date is rejected at the real route with zero writes or mirror calls',async()=>{
@@ -235,4 +248,39 @@ test('selected retry/attempt or diagnostics cannot be reset by transfer, even wi
   });
   assert.equal((await f.patch()).status,409);
   assert.deepEqual(f.state,concurrent);assert.deepEqual(f.writes,[]);assert.deepEqual(f.queue,[]);
+});
+
+// A06: exercise the exact real route + updatePost + audit capability. A
+// failed audit append must roll back both selected rows before any mirror.
+test('A06 reschedule audit failure rolls back selected dates, history and queue',async()=>{
+  const f=fixture(),before=structuredClone(f.state);f.denyAuditInsert();
+  await assert.rejects(f.patch(),/ADMIN_AUDIT_UNAVAILABLE/);
+  assert.deepEqual(f.state,before);assert.deepEqual(f.writes,[]);assert.deepEqual(f.queue,[]);
+});
+test('A06 same-date no-change records audit without changing selected rows or queue',async()=>{
+  const f=fixture(),before=structuredClone(f.state);const response=await f.patch('max',oldAt.toISOString());
+  assert.equal(response.status,200);assert.equal(f.state.adminAuditEvents.length,1);
+  const [event]=f.state.adminAuditEvents;assert.equal(event.outcome,'NO_CHANGE');assert.equal(event.action,'POST_RESCHEDULE');
+  assert.deepEqual(f.state.publications,before.publications);assert.deepEqual(f.state.postTargets,before.postTargets);
+  assert.deepEqual(f.writes,[{kind:'insert',table:'adminAuditEvents',ids:[event.operationId]}]);assert.deepEqual(f.queue,[]);
+});
+test('A06 opaque writer is authorised, target-bound, single-use, actual inner tx only and expires with outer actor authorization',async()=>{
+  const f=fixture(),req=new Request('https://example.test/api/admin/users/synthetic-agent/posts');let called=0,leaked;
+  const mutate=async()=>{called++;return {changed:false,changes:[]};};
+  await assert.rejects(f.audit.auditedRescheduleInTx(f.db,{},owner,maxTarget,mutate),/ADMIN_AUDIT_INVALID/);
+  await assert.rejects(f.audit.withAdminRescheduleAudit(req,owner,async(outer,_actor,permit)=>{
+    await f.audit.auditedRescheduleInTx(outer,permit,owner,maxTarget,mutate);
+  }),/ADMIN_AUDIT_INVALID/);
+  await assert.rejects(f.audit.withAdminRescheduleAudit(req,owner,async(_outer,_actor,permit)=>{
+    await f.db.transaction(tx=>f.audit.auditedRescheduleInTx(tx,permit,'other-agent',maxTarget,mutate));
+  }),/ADMIN_AUDIT_INVALID/);
+  await assert.rejects(f.audit.withAdminRescheduleAudit(req,owner,async(_outer,_actor,permit)=>{leaked=permit;return true;}),/ADMIN_AUDIT_INVALID/);
+  await assert.rejects(f.db.transaction(tx=>f.audit.auditedRescheduleInTx(tx,leaked,owner,maxTarget,mutate)),/ADMIN_AUDIT_INVALID/);
+  assert.equal(called,0);assert.deepEqual(f.state.adminAuditEvents,[]);
+  await f.audit.withAdminRescheduleAudit(req,owner,async(_outer,_actor,permit)=>f.db.transaction(async tx=>{
+    await f.audit.auditedRescheduleInTx(tx,permit,owner,maxTarget,mutate);
+    await assert.rejects(f.audit.auditedRescheduleInTx(tx,permit,owner,maxTarget,mutate),/ADMIN_AUDIT_INVALID/);
+  }));
+  assert.equal(called,1);assert.equal(f.state.adminAuditEvents.length,1);
+  f.denyAdmin();await assert.rejects(f.audit.withAdminRescheduleAudit(req,owner,async()=>assert.fail('unauthorised capability')),ForbiddenError);
 });

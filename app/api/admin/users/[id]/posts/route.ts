@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { apiError, json, readJson } from '../../../../../../lib/server/http.ts';
 import { withAdmin } from '../../../../../../lib/server/auth/admin.ts';
+import { withAdminRescheduleAudit } from '../../../../../../lib/server/auth/admin-audit.ts';
 import { listPlannerPosts, updatePost } from '../../../../../../lib/server/posts.ts';
 import { PostEditConflictError } from '../../../../../../lib/server/post-editability.ts';
 import { managedPostView } from '../../../../../../lib/server/managed-post-view.ts';
@@ -47,14 +48,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   try {
     const { id } = await context.params;
     const input = rescheduleSchema.parse(await readJson(request));
-    return json(await withAdmin(request, async (tx, adminId) => {
+    return json(await withAdminRescheduleAudit(request, id, async (tx, adminId, audit) => {
       const posts = await managedPosts(tx, id, adminId);
       const post = posts.find(candidate => candidate.id === input.postId);
       if (!post || !managedPostView(post)) throw new Error('Post not found');
       if (post.editBlockedReason) throw new PostEditConflictError(post.editBlockedReason);
       const target = post.targets.find(candidate => candidate.provider === input.provider);
       if (!target) throw new Error('Post target not found');
-      const updated = await updatePost(id, post.id, { title: post.title, baseText: post.baseText, status: post.status, mediaIds: post.mediaIds, targets: post.targets.map(candidate => ({ provider: candidate.provider, textOverride: candidate.textOverride, scheduledAt: candidate.scheduledAt })) }, { rescheduleOnly: { provider: input.provider, scheduledAt: input.scheduledAt, rescheduleRevision: input.rescheduleRevision } });
+      const updated = await updatePost(id, post.id, { title: post.title, baseText: post.baseText, status: post.status, mediaIds: post.mediaIds, targets: post.targets.map(candidate => ({ provider: candidate.provider, textOverride: candidate.textOverride, scheduledAt: candidate.scheduledAt })) }, { rescheduleOnly: { provider: input.provider, scheduledAt: input.scheduledAt, rescheduleRevision: input.rescheduleRevision, audit } });
       return managedPostView(updated);
     }));
   } catch (error) { return apiError(error); }

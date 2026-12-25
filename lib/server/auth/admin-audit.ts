@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { and, desc, eq, lt, or } from 'drizzle-orm';
 import { adminAuditEvents } from '../../../db/schema.ts';
 import { withAdmin, type AuthTransaction } from './admin.ts';
@@ -98,6 +98,61 @@ export async function withAuditedAdmin<T>(request:Request,operationId:string,
     await append(tx,actorId,id,null,change.event,false);
     return change.result;
   });
+}
+
+// The existing admin reschedule path holds the authorized actor transaction
+// while updatePost opens its independent inner mutation transaction. Only
+// this server-created, one-use capability may carry that actor into the
+// *actual* inner write. Do not append the evidence in the outer transaction,
+// or re-lock its actor from the inner connection. This is not an A03 fix.
+declare const adminRescheduleAuditBrand: unique symbol;
+export type AdminRescheduleAuditCapability = Readonly<{ [adminRescheduleAuditBrand]: true }>;
+type RescheduleAuditContext = {
+  actorId:string; targetUserId:string; operationId:string; actorTx:AuthTransaction;
+  used:boolean; completed:boolean;
+};
+const rescheduleAudits = new WeakMap<AdminRescheduleAuditCapability,RescheduleAuditContext>();
+
+export async function withAdminRescheduleAudit<T>(request:Request,targetUserId:string,
+  work:(actorTx:AuthTransaction,actorId:string,audit:AdminRescheduleAuditCapability)=>Promise<T>):Promise<T> {
+  return withAdmin(request,async(actorTx,actorId)=>{
+    // The target ID comes from the route but the domain still verifies that
+    // it identifies an eligible owned USER; it never becomes a caller-supplied actor.
+    adminAuditUserRef(targetUserId);
+    const audit=Object.freeze({}) as AdminRescheduleAuditCapability;
+    const context:RescheduleAuditContext={actorId,targetUserId,operationId:requireOperationId(randomUUID()),actorTx,used:false,completed:false};
+    rescheduleAudits.set(audit,context);
+    try {
+      const result=await work(actorTx,actorId,audit);
+      if(!context.completed)throw new AdminAuditInputError();
+      return result;
+    } finally { rescheduleAudits.delete(audit); }
+  });
+}
+
+// Work must use the exact tx supplied here. The callback executes in the
+// already-open domain transaction, not in another connection. Failure of
+// the append throws before the domain tx returns, so neither selected row
+// nor queue mirror can be reported committed.
+export async function auditedRescheduleInTx<T extends {changed:boolean}>(tx:AuthTransaction,
+  audit:AdminRescheduleAuditCapability,targetUserId:string,subjectId:string,work:()=>Promise<T>):Promise<T> {
+  const context=rescheduleAudits.get(audit);
+  if(!context || context.used || context.actorTx===tx || context.actorId===targetUserId || context.targetUserId!==targetUserId)
+    throw new AdminAuditInputError();
+  const live=()=>{if(rescheduleAudits.get(audit)!==context)throw new AdminAuditInputError();};
+  context.used=true;
+  await assertOperationUnused(tx,context.operationId);
+  live();
+  const result=await work();
+  live();
+  if(!result || typeof result.changed!=='boolean')throw new AdminAuditInputError();
+  await append(tx,context.actorId,context.operationId,null,{
+    action:'POST_RESCHEDULE',subjectId,targetUserId,reason:'SCHEDULE_CHANGE',
+    outcome:result.changed?'QUEUE_RECONCILE_PENDING':'NO_CHANGE',
+  },false);
+  live();
+  context.completed=true;
+  return result;
 }
 
 // Distinct event UUID + correlation of an independently observed failure or

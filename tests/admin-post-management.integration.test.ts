@@ -3,7 +3,8 @@ import test, { after, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { eq } from 'drizzle-orm';
 import { getDb, getPool, closeDb } from '../db/index.ts';
-import { users, sessions, posts, postTargets, socialAccounts, socialBindings, publications, mediaAssets, postMedia } from '../db/schema.ts';
+import { users, sessions, posts, postTargets, socialAccounts, socialBindings, publications, mediaAssets, postMedia, adminAuditEvents } from '../db/schema.ts';
+import { adminAuditUserRef } from '../lib/server/auth/admin-audit.ts';
 import { socialConnectionConfig } from '../lib/server/social-connections/config.ts';
 import { hashOwnerPassword } from '../lib/server/auth/password.ts';
 import { createOwnerSession } from '../lib/server/auth/session.ts';
@@ -52,6 +53,14 @@ beforeEach(async () => {
     socialBindingDestinationId: 'agent-max', idempotencyKey: 'publication:'+publicationId });
 });
 
+// Events deliberately survive synthetic user cleanup in the disposable DB.
+async function rescheduleAuditRows() {
+  return (await db.select().from(adminAuditEvents).where(eq(adminAuditEvents.targetUserRef,adminAuditUserRef(ids.agent))))
+    .filter(row=>row.action==='POST_RESCHEDULE');
+}
+async function newRescheduleAuditRows(before:ReadonlySet<string>) {
+  return (await rescheduleAuditRows()).filter(row=>!before.has(row.operationId));
+}
 async function currentRevision(provider = 'max'): Promise<string> {
   const { GET } = await import('../app/api/admin/users/[id]/posts/route.ts');
   const response = await GET(request(adminPath,adminToken),context);
@@ -112,6 +121,7 @@ test('ADMIN moves only the existing selected target; exhausted neighbour retry a
   const beforeNeighborTarget=(await db.select().from(postTargets).where(eq(postTargets.id,neighborTarget)))[0];
   const queueBefore=getPublicationQueue();const beforeJob=await queueBefore.getJob(neighborId);assert.ok(beforeJob);
   const revision=await currentRevision();
+  const auditBefore=new Set((await rescheduleAuditRows()).map(row=>row.operationId));
   const response=await transfer(revision);assert.equal(response.status,200);
   const updated=await response.json();assert.equal(Object.hasOwn(updated,'baseText'),false);assert.equal(Object.hasOwn(updated,'title'),false);
   assert.deepEqual((await db.select().from(posts).where(eq(posts.id,postId)))[0],beforePost);
@@ -127,9 +137,25 @@ test('ADMIN moves only the existing selected target; exhausted neighbour retry a
   assert.equal(external,0);
   assert.notEqual(await currentRevision(),revision);
   assert.equal((await transfer(revision,'2030-01-05T07:00:00Z')).status,409);
+  const audit=await newRescheduleAuditRows(auditBefore);assert.equal(audit.length,1);
+  assert.equal(audit[0].actorRef,adminAuditUserRef(ids.admin));assert.equal(audit[0].targetUserRef,adminAuditUserRef(ids.agent));
+  assert.equal(audit[0].outcome,'QUEUE_RECONCILE_PENDING');assert.equal(audit[0].reason,'SCHEDULE_CHANGE');
+  assert.match(audit[0].subjectRef,/^[a-f0-9]{64}$/);assert.ok(!JSON.stringify(audit).includes(targetId));
+});
+
+test('native same-date ADMIN reschedule records NO_CHANGE without modifying schedule or creating a job',async()=>{
+  const auditBefore=new Set((await rescheduleAuditRows()).map(row=>row.operationId));
+  const before=await db.select().from(publications).where(eq(publications.id,publicationId));
+  const beforeTarget=await db.select().from(postTargets).where(eq(postTargets.id,targetId));
+  assert.equal((await transfer(await currentRevision(),originalTime)).status,200);
+  const audit=await newRescheduleAuditRows(auditBefore);assert.equal(audit.length,1);assert.equal(audit[0].outcome,'NO_CHANGE');
+  assert.deepEqual(await db.select().from(publications).where(eq(publications.id,publicationId)),before);
+  assert.deepEqual(await db.select().from(postTargets).where(eq(postTargets.id,targetId)),beforeTarget);
+  assert.equal(await getPublicationQueue().getJob(publicationId),undefined);
 });
 
 test('native stale revision is rejected after waiting on the owner lock; no late overwrite', async () => {
+  const auditBefore=new Set((await rescheduleAuditRows()).map(row=>row.operationId));
   const revision=await currentRevision(),client=await getPool().connect();
   const {rows:[{pid}]}=await client.query<{pid:number}>('select pg_backend_pid() as pid');
   let pending:Promise<Response>|undefined, committed=false;
@@ -152,6 +178,7 @@ test('native stale revision is rejected after waiting on the owner lock; no late
     assert.equal((await db.select().from(publications).where(eq(publications.id,publicationId)))[0].scheduledAt?.toISOString(),changed);
     assert.equal((await db.select().from(publications).where(eq(publications.postId,postId))).length,1);
     assert.equal(await getPublicationQueue().getJob(publicationId),undefined);
+    assert.equal((await newRescheduleAuditRows(auditBefore)).length,0);
   } finally { if(!committed)await client.query('ROLLBACK'); client.release(); await pending?.catch(()=>{}); }
 });
 
@@ -177,6 +204,7 @@ test('ADMIN rejects past/now, absent revision, duplicate/receipt/open-missing st
 test('ADMIN cannot shorten selected QUEUED Retry-After after a delivery attempt',async t=>{
   let external=0;t.mock.method(globalThis,'fetch',async()=>{external++;throw new Error('unexpected provider IO');});
   const clean=await currentRevision();
+  const auditBefore=new Set((await rescheduleAuditRows()).map(row=>row.operationId));
   const retryAt=new Date('2030-01-04T07:00:00.000Z');
   await db.update(publications).set({status:'QUEUED',attemptCount:5,lastAttemptAt:new Date('2029-01-02T00:00:00Z'),nextRetryAt:retryAt,
     normalizedErrorType:'TEMPORARY',providerErrorCode:'RATE_LIMIT',providerErrorMessage:'Synthetic Retry-After'}).where(eq(publications.id,publicationId));
@@ -195,6 +223,7 @@ test('ADMIN cannot shorten selected QUEUED Retry-After after a delivery attempt'
   const jobAfter=await getPublicationQueue().getJob(publicationId);assert.ok(jobAfter);
   assert.equal(jobAfter.timestamp,jobBefore.timestamp);assert.equal(jobAfter.opts.delay,jobBefore.opts.delay);
   assert.equal(jobAfter.timestamp+Number(jobAfter.opts.delay??0),retryAt.getTime());
+  assert.equal((await newRescheduleAuditRows(auditBefore)).length,0);
   assert.equal(external,0);
 });
 test('ADMIN rejects published posts and cannot turn a private draft into scheduled work',async()=>{
