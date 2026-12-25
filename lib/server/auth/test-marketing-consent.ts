@@ -22,9 +22,14 @@ function requireFixture() {
 function requireWithdrawalOrigin(request: Request) {
   const origin = request.headers.get('origin');
   const site = request.headers.get('sec-fetch-site');
+  if (!origin || origin === 'null' || (site !== null && site !== 'same-origin')) throw new ForbiddenError();
+  // Match the existing same-origin mutation policy: browser fetch metadata
+  // accounts for the reverse proxy's/internal Next listen URL. Without that
+  // metadata, require the exact internal or validated configured origin.
+  if (site === 'same-origin') return;
   let configured: string | undefined;
   try { configured = readAccountOrigin(); } catch { /* LEGACY fixture may have no public origin. */ }
-  if (!origin || (site && site !== 'same-origin') || (origin !== new URL(request.url).origin && origin !== configured)) throw new ForbiddenError();
+  if (origin !== new URL(request.url).origin && origin !== configured) throw new ForbiddenError();
 }
 
 // Own authenticated TEST choice only. Withdrawal is a privacy operation, not

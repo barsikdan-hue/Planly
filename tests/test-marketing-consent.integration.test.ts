@@ -33,6 +33,7 @@ test('own authenticated TEST marketing withdrawal is private, atomic and idempot
   const read=async(id:string)=>(await db.select({receipt:users.legalReceipt,updatedAt:users.updatedAt}).from(users).where(eq(users.id,id)))[0];
   const request=(key:string,method='GET',body:unknown={},suffix='',headers:Record<string,string>={})=>new Request(origin+'/api/auth/marketing-consent'+suffix,{method,
     headers:{...(tokens[key]?{cookie:`planly_session=${tokens[key]}`} : {}),...(method==='POST'?{'origin':origin,'sec-fetch-site':'same-origin','content-type':'application/json'}:{}),...headers},...(method==='POST'?{body:JSON.stringify(body)}:{})});
+  const proxyRequest=(externalOrigin:string,site?:string)=>new Request('http://127.0.0.1:4320/api/auth/marketing-consent',{method:'POST',headers:{cookie:`planly_session=${tokens.a}`,origin:externalOrigin,'content-type':'application/json',...(site===undefined?{}:{'sec-fetch-site':site})},body:'{}'});
   async function expectStatus(response:Response, status:number, state?:string){assert.equal(response.status,status);if(state)assert.deepEqual(await response.json(),{mode:'TEST',status:state});}
   const original=await read(ids.a), other=await read(ids.b), old=await read(ids.legacy), noConsent=await read(ids.declined);
   await expectStatus(await GET(request('a')),200,'TEST_RECORDED');
@@ -48,13 +49,22 @@ test('own authenticated TEST marketing withdrawal is private, atomic and idempot
   await expectStatus(await POST(request('a','POST',{marketingConsent:true})),422);
   await expectStatus(await POST(request('a','POST',{},'',{origin:'https://foreign.example.test','sec-fetch-site':'cross-site'})),403);
   await expectStatus(await POST(request('a','POST',{},'',{origin:''})),403);
+  // A non-browser request lacking metadata may use only the exact internal or
+  // configured origin. localhost is not the internal 127.0.0.1 origin.
+  await expectStatus(await POST(proxyRequest('https://foreign.example.test')),403);
+  await expectStatus(await POST(proxyRequest('http://localhost:4320')),403);
+  await expectStatus(await POST(proxyRequest('http://127.0.0.1:4320','same-site')),403);
+  await expectStatus(await POST(proxyRequest('http://127.0.0.1:4320','')),403);
+  await expectStatus(await POST(proxyRequest('null','same-origin')),403);
   assert.deepEqual(await read(ids.a),original);assert.deepEqual(await read(ids.b),other);
   await expectStatus(await POST(request('legacy','POST')),200,'UNRECORDED');
   await expectStatus(await POST(request('declined','POST')),200,'DECLINED');
   assert.deepEqual(await read(ids.legacy),old);assert.deepEqual(await read(ids.declined),noConsent);
   // User A is manually expired and has no billing entitlement; withdrawal is
   // not a paid feature, so both concurrent self-owned requests converge.
-  for(const response of await Promise.all([POST(request('a','POST')),POST(request('a','POST'))]))await expectStatus(response,200,'WITHDRAWN');
+  // One request represents the real browser origin with same-origin metadata
+  // behind an internal Next listen URL; it differs from both known origins.
+  for(const response of await Promise.all([POST(proxyRequest('http://localhost:4320','same-origin')),POST(request('a','POST'))]))await expectStatus(response,200,'WITHDRAWN');
   const after=await read(ids.a);
   const current=after.receipt;
   if(!current||!('marketingWithdrawal' in current)||!current.marketingWithdrawal)throw new Error('Withdrawal not recorded');
@@ -63,6 +73,10 @@ test('own authenticated TEST marketing withdrawal is private, atomic and idempot
   assert.equal(marketingWithdrawal.scope,'TEST_NON_OPERATIVE');assert.equal(marketingWithdrawal.source,'self-service');
   await expectStatus(await GET(request('a')),200,'WITHDRAWN');
   await expectStatus(await POST(request('a','POST')),200,'WITHDRAWN');
+  // Exact internal/configured Origin remains usable without metadata and must
+  // still be idempotent on an already-withdrawn receipt.
+  await expectStatus(await POST(proxyRequest('http://127.0.0.1:4320')),200,'WITHDRAWN');
+  await expectStatus(await POST(proxyRequest(origin)),200,'WITHDRAWN');
   assert.deepEqual(await read(ids.a),after);assert.deepEqual(await read(ids.b),other);
   await db.update(users).set({sessionVersion:1}).where(eq(users.id,ids.b));
   await expectStatus(await POST(request('b','POST')),401);assert.deepEqual(await read(ids.b),other);
