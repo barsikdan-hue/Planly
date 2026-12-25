@@ -182,6 +182,10 @@ NET_KEYS=('Id','Name','Driver','Internal','EnableIPv6','EnableIPv4','Labels','Op
 VOL_KEYS=('Name','Driver','Scope','Labels','Options','Mountpoint')
 def _fmt(fields):return '['+','.join('{{json '+x+'}}' for x in fields)+']'
 def _named(fields,values):need(type(values) is list and len(values)==len(fields),'INSPECT_WIDTH');return dict(zip(fields,values))
+# Public Docker CLI v29.9.3 retries the entire template against raw JSON
+# when any typed selector fails. Use only Go selectors here; downstream
+# validation keeps its original normalized keys and exact predicates.
+GO_HOST={'Dns':'DNS','DnsOptions':'DNSOptions','DnsSearch':'DNSSearch'}
 
 class NativeFixtureTransport:
     """Concrete bounded adapter. The caller must pass the E219-owned Engine,
@@ -219,12 +223,13 @@ class NativeFixtureTransport:
     def _inspect(self,kind,key,fields,seconds,cap):
         r,o,e=self._raw([kind,'inspect','--format',_fmt(fields),key],seconds,cap,allowed=(0,1))
         if r==1:
+            if e.startswith(b'template parsing error:'):raise Hold('INSPECT_PROJECTION_REJECTED')
             need(parse_absence(kind,key,o,e),'INSPECT_ABSENCE_UNVERIFIED');return None
         need(not e,'INSPECT_DIAGNOSTIC');x=strict_json(o,cap,False)
         need(type(x) is list and len(x)==len(fields),'INSPECT_WIDTH');return x
     def observe(self,kind,key,*,seconds,cap):
         role=self.fence.lookup(kind,key)
-        first_fields=['.Name','.Labels'] if kind=='volume' else ['.Id','.Name', '.Config.Labels' if kind=='container' else '.Labels']
+        first_fields=['.Name','.Labels'] if kind=='volume' else ['.ID','.Name', '.Config.Labels' if kind=='container' else '.Labels']
         a=self._inspect(kind,key,first_fields,seconds,cap)
         if a is None:return None
         if not self.fence.known(kind,role):return {'exists':True} # never read preexisting object's env
@@ -232,13 +237,13 @@ class NativeFixtureTransport:
         elif kind=='volume':need(a==[self.p.volume(role),self.p.labels(role)],'VOLUME_LABEL')
         else:need(a==[self.fence.cids[role],'/'+self.p.container(role),self.p.container_labels(role)],'CONTAINER_LABEL')
         if kind=='network':
-            return _named(NET_KEYS,self._inspect(kind,key,['.'+x for x in NET_KEYS],seconds,cap))
+            return _named(NET_KEYS,self._inspect(kind,key,['.ID' if x=='Id' else '.'+x for x in NET_KEYS],seconds,cap))
         if kind=='volume':
             x=_named(VOL_KEYS,self._inspect(kind,key,['.'+x for x in VOL_KEYS],seconds,cap))
             need(Path(x['Mountpoint'])==self.root/'volumes'/self.p.volume(role)/'_data','VOLUME_MOUNTPOINT')
             return x
-        fields=['.Id','.Name','.Image','.ImageManifestDescriptor','.RestartCount','.Mounts','.NetworkSettings.Networks']
-        vals=self._inspect(kind,key,fields+['.Config.'+x for x in CONFIG_KEYS]+['.HostConfig.'+x for x in HOST_KEYS]+['.State.'+x for x in STATE_KEYS],seconds,cap)
+        fields=['.ID','.Name','.Image','.ImageManifestDescriptor','.RestartCount','.Mounts','.NetworkSettings.Networks']
+        vals=self._inspect(kind,key,fields+['.Config.'+x for x in CONFIG_KEYS]+['.HostConfig.'+GO_HOST.get(x,x) for x in HOST_KEYS]+['.State.'+x for x in STATE_KEYS],seconds,cap)
         o=_named(('Id','Name','Image','ImageManifestDescriptor','RestartCount','Mounts','Networks'),vals[:len(fields)])
         o['NetworkSettings']={'Networks':o.pop('Networks')}
         i=len(fields);o['Config']=_named(CONFIG_KEYS,vals[i:i+len(CONFIG_KEYS)]);i+=len(CONFIG_KEYS)
@@ -266,7 +271,7 @@ class NativeFixtureTransport:
                 need(hashlib.sha256(read_file(p,65536,0o444)).hexdigest()==self.files[p.name],'BIND_FILE_PIN')
     def _image(self,role):
         i=self.p.image(role)
-        desc,got,system,arch=self.eng.vals(['image','inspect'],['.Descriptor','.Id','.Os','.Architecture'],i.ref)
+        desc,got,system,arch=self.eng.vals(['image','inspect'],['.Descriptor','.ID','.Os','.Architecture'],i.ref)
         need(desc['digest']==i.root and got in (i.root,i.config,i.manifest) and (system,arch)==('linux','amd64'),'FIXTURE_IMAGE_BINDING')
     def _owned(self,role):
         cid=self.fence.cids[role];x=self.observe('container',cid,seconds=8,cap=32768)
@@ -318,10 +323,15 @@ class NativeFixtureTransport:
     def deps_ready(self):
         self.phase.require('DEPENDENCIES');until=min(self.end-20,time.monotonic()+60)
         while time.monotonic()<until:
+            self.probe_role='GROUP'
             need(self.resource_ok(),'RESOURCE_HOLD')
+            self.probe_role='postgres'
             pg=self._psql(b"SELECT (current_database()='planly' AND current_user='planly')::integer;\n",seconds=5,allowed=(0,1,2))
+            self.probe_role='redis'
             red=self._redis(0,['PING'],allowed=(0,1,2))
+            self.probe_role='storage'
             storage=self._exec('storage',['curl','--fail','--silent','--max-time','3','http://127.0.0.1:9000/minio/health/ready'],seconds=5,cap=1024,allowed=(0,1,2,7,22,28,52))
+            self.probe_role='GROUP'
             if pg==(0,b'1\n',b'') and red==(0,b'PONG\n',b'') and storage[0]==0 and not storage[2]:return True
             time.sleep(1)
         raise Hold('DEPENDENCY_READY_TIMEOUT')

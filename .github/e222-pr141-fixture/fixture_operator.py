@@ -7,6 +7,36 @@ from fixture_adapter import NativeFixtureTransport,prior_inputs,env_bytes,read_f
 D=Path(__file__).resolve().parent
 PNG_SHA=hashlib.sha256(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')).hexdigest()
 FILES=('fixture-native-common.mjs','fixture-prefix.mjs','fixture-http.mjs','fixture-isolation.mjs')
+# Public failure receipts may contain only these fixed enums. No command
+# arguments, environment, Docker output, exception messages or local paths.
+DIAG_ROLES=frozenset(ROLES)|{'network','GROUP','UNKNOWN'}
+DIAG_OPS=frozenset(('CREATE','START','READY_CHECK','CLEANUP','PHASE','UNKNOWN'))
+DIAG_CODES=frozenset((
+    'NETWORK_CREATE_UNCERTAIN','VOLUME_CREATE_UNCERTAIN','CONTAINER_CREATE_UNCERTAIN','DEPENDENCY_START_UNCERTAIN',
+    'INSPECT_PROJECTION_REJECTED','INSPECT_ABSENCE_UNVERIFIED','INSPECT_DIAGNOSTIC','INSPECT_WIDTH',
+    'CONTAINER_LABEL','CONTAINER_IDENTITY','CONTAINER_PLATFORM','CONTAINER_CONFIG','CONTAINER_SCOPE',
+    'CONTAINER_LIMITS','CONTAINER_NNP','CONTAINER_ENV','CONTAINER_STATE','CONTAINER_SHAPE','CONTAINER_NETWORK',
+    'CONTAINER_NETWORK_ID','CONTAINER_VOLUME_SOURCE','MOUNT_SCOPE','CREATED_HISTORY','CONTAINER_CREATE_RESULT',
+    'DEPENDENCY_NOT_RUNNING','DEPENDENCY_READY_TIMEOUT','FIXTURE_IMAGE_BINDING','FIXTURE_WORK_HOLD',
+    'FIXTURE_WORK_DEADLINE','FIXTURE_DEADLINE','RESOURCE_HOLD','VOLUME_SCOPE','NETWORK_ENDPOINTS',
+    'ENV_FILE_BYTES','INPUT_FILE_SHAPE','FIXTURE_PHASE_COMMAND','NATIVE_DIAGNOSTIC','UNKNOWN'))
+def _enum(value,allowed):return value if type(value) is str and value in allowed else 'UNKNOWN'
+def public_detail(value):
+    source=value if type(value) is dict else {}
+    return {key:_enum(source.get(key),allowed) for key,allowed in
+            (('role',DIAG_ROLES),('operation',DIAG_OPS),('code',DIAG_CODES))}
+class FixtureReportHold(Hold):
+    def __init__(self,detail):
+        super().__init__('NATIVE_FIXTURE_HOLD');self.detail=public_detail(detail)
+def _known_reason(exc):
+    # Lifecycle deliberately hides nested mutation exceptions. Keep fail-closed
+    # semantics: only traverse our own exact Hold wrappers, at most four deep.
+    code='UNKNOWN'
+    for _ in range(4):
+        if type(exc) is not Hold:break
+        if len(exc.args)==1 and _enum(exc.args[0],DIAG_CODES)!='UNKNOWN':code=exc.args[0]
+        exc=exc.__context__
+    return code
 def _git(repo,ref,path,cap):
     # Fixed caller paths from exact source manifest. No worktree content use.
     p=subprocess.Popen(['git','-C',str(repo),'show',ref+':'+path],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
@@ -60,20 +90,23 @@ def prepare_stage(repo,plan):
 def run_fixture(plan,transport,password,marker,*,work_end,cleanup_end):
     # Fixed sequence. On any failure no PASS; finally only exact owned cleanup.
     life=FixtureLifecycle(plan,transport,clock=time.monotonic,work_end=work_end,cleanup_end=cleanup_end)
-    phase=transport.phase;ok=False;failure='NOT_STARTED'
+    phase=transport.phase;ok=False;failure='NOT_STARTED';role='GROUP';op='PHASE';detail={}
     out={}
     def done(name,value=True):
         need(time.monotonic()<work_end,'FIXTURE_WORK_DEADLINE')
         phase.complete(name,value)
     def create(role):return life.container_create(role,transport.envs[role])
     try:
-        failure='NETWORK';life.network_create();done(failure)
+        failure='NETWORK';role='network';op='CREATE';life.network_create();done(failure)
         failure='VOLUMES'
-        for r in ('postgres','redis','storage'):life.volume_create(r)
+        for r in ('postgres','redis','storage'):role=r;life.volume_create(r)
         done(failure)
         failure='DEPENDENCIES'
-        for r in ('postgres','redis','storage'):create(r);life.start_dependency(r)
+        for r in ('postgres','redis','storage'):
+            role=r;op='CREATE';create(r);op='START';life.start_dependency(r)
+        role='GROUP';op='READY_CHECK'
         done(failure,transport.deps_ready())
+        role='GROUP';op='PHASE'
         failure='NETWORK_PROBE';create('netprobe')
         transport.network_probe();life.retire('netprobe');out['native_namespace_probe']=True;done(failure)
         failure='STORAGE_INIT';create('storage-init');done(failure,transport.storage_init())
@@ -90,14 +123,17 @@ def run_fixture(plan,transport,password,marker,*,work_end,cleanup_end):
         # Lifecycle and transport forbid worker start. Read back fresh metadata.
         _,worker=transport._owned('worker');need(worker['State']['Status']=='created' and worker['State']['Running'] is False,'WORKER_NEVER_STARTED')
         done(failure);out['worker_never_started']=True;ok=True
-    except BaseException:
+    except BaseException as exc:
+        if op=='READY_CHECK':role=getattr(transport,'probe_role','GROUP')
+        detail=public_detail({'role':role,'operation':op,'code':_known_reason(exc)})
         phase.failed=True
     finally:
         transport.cleanup_active=True
         clean=life.cleanup()
         transport.cleanup_active=False
     if not ok or not clean:
-        return {'status':'NATIVE_FIXTURE_HOLD','stage':failure if not ok else 'CLEANUP','owned_cleanup':clean,'release_clearance':False}
+        return {'status':'NATIVE_FIXTURE_HOLD','stage':failure if not ok else 'CLEANUP','owned_cleanup':clean,'release_clearance':False,
+                'detail':detail if not ok else public_detail({'role':'GROUP','operation':'CLEANUP'})}
     phase.complete('CLEANUP',True);need(phase.done,'FIXTURE_PHASE_INCOMPLETE')
     return {'status':'NATIVE_SYNTHETIC_FIXTURE_VERIFIED_RELEASE_HOLD','owned_cleanup':True,'release_clearance':False,'no_provider':True,**out}
 

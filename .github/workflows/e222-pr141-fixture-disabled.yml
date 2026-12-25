@@ -2,13 +2,13 @@ name: E222 PR141 combined guarded fixture (DISABLED until exact owner approval)
 'on':
   push:
     branches:
-      - dot/e224-pr141-combined-diagnostic-hold
+      - dot/e225-pr141-fixture-inspect-hold
 permissions:
   contents: read
   actions: read
 jobs:
   assemble:
-    if: github.repository == 'barsikdan-hue/Planly' && github.event.repository.private == false && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.ref == 'refs/heads/dot/e224-pr141-combined-diagnostic-hold'
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -33,6 +33,7 @@ jobs:
           python3 -B .github/e222-pr141-fixture/test_fixture_operator.py
           python3 -B .github/e222-pr141-fixture/test_fixture_storage.py
           python3 -B .github/e222-pr141-fixture/test_run_combined.py
+          python3 -B .github/e222-pr141-fixture/test_e225_projection.py
           python3 -B .github/e217-pr141-verify-only/test_terminal_overlay.py
           python3 -B .github/e217-pr141-verify-only/test_diagnostics.py
           python3 -B .github/e217-pr141-verify-only/test_next_worker_rule.py

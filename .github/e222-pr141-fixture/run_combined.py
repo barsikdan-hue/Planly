@@ -9,13 +9,13 @@ import base64,hashlib,io,json,os,re,secrets,signal,stat,subprocess,sys,tarfile,t
 from pathlib import Path
 from fixture_engine import Plan,ImagePin,Hold,need,HEAD,OLD_HEAD,PROOF_SHA,META_SHA,verify_prefix,PG,REDIS
 from fixture_adapter import strict_json
-from fixture_operator import run_native_fixture,_git
+from fixture_operator import run_native_fixture,_git,FixtureReportHold,public_detail
 from fixture_storage import storage_recipe,inspect_fixture_oci,storage_image_pin
 D=Path(__file__).resolve().parent
 E219=D.parent/'e217-pr141-verify-only'
 TREE='9d85cab59f3e5467703b42aba088b7168532bff0'
 RECIPE='8f56dfffbc5a78a208b7db8d39f5415703c361b4'
-BRANCH='refs/heads/dot/e224-pr141-combined-diagnostic-hold'
+BRANCH='refs/heads/dot/e225-pr141-fixture-inspect-hold'
 REPO='barsikdan-hue/Planly'
 WORKFLOW=D.parent/'workflows'/'e222-pr141-fixture-disabled.yml'
 GIB=1<<30;MIB=1<<20
@@ -138,7 +138,9 @@ def failure_receipt(stage,phase,ex,diag):
     # The original E218/E219 immutable classifier already emits only finite
     # typed reason/hint codes and bounded child byte counts. Never stringify
     # an arbitrary error. These additional codes are exact coordinator literals.
-    if type(ex) is Hold and len(ex.args)==1 and type(ex.args[0]) is str and ex.args[0] in LOCAL_HOLD_CODES:
+    if type(ex) is FixtureReportHold:
+        fields={'reason':'NATIVE_FIXTURE_HOLD','fixture_detail':public_detail(ex.detail)}
+    elif type(ex) is Hold and len(ex.args)==1 and type(ex.args[0]) is str and ex.args[0] in LOCAL_HOLD_CODES:
         fields={'reason':ex.args[0]}
     else:fields=diag.failure(ex)
     return {'status':'HOLD_NO_ARTIFACT','stage':stage if type(stage) is str and stage in STAGE_CODES else 'UNKNOWN_STAGE','phase':phase if type(phase) is str and phase in PHASE_CODES else 'UNKNOWN_PHASE','release_clearance':False,'no_deploy':True,**fields}
@@ -269,6 +271,7 @@ def do_run(repo,a,wf):
         if fixture.get('status')!='NATIVE_SYNTHETIC_FIXTURE_VERIFIED_RELEASE_HOLD':
             name=fixture.get('stage');code='FIXTURE_'+name if type(name) is str else 'FIXTURE_RESULT_UNKNOWN'
             mark(code if code in FIXTURE_FAILURE_PHASES else 'FIXTURE_RESULT_UNKNOWN')
+            raise FixtureReportHold(fixture.get('detail'))
         need(fixture.get('status')=='NATIVE_SYNTHETIC_FIXTURE_VERIFIED_RELEASE_HOLD' and fixture_owned_clean and fixture.get('release_clearance') is False,'NATIVE_FIXTURE_HOLD')
         stage('OWNED_IMAGE_CLEANUP');mark('FIXTURE_IMAGE_READBACK');eng.deadline=end-20
         for kind,pin in reversed(loaded):
