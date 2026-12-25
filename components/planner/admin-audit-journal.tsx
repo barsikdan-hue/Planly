@@ -13,23 +13,28 @@ const operationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3
 const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const moscowTime = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const actions: Record<AdminAuditAction, string> = {
-  USER_BLOCK: 'Блокировка пользователя', USER_RESTORE: 'Восстановление доступа', USER_SET_EXPIRY: 'Изменение срока ручного доступа',
-  USER_UNLIMITED: 'Бессрочный ручной доступ', USER_DELETE: 'Удаление аккаунта', USER_RESET_PASSWORD: 'Сброс пароля',
-  USER_REVOKE_SESSIONS: 'Отзыв сессий', INVITATION_CREATE: 'Создание приглашения', INVITATION_REVOKE: 'Отзыв приглашения',
+  USER_BLOCK: 'Блокировка пользователя', USER_RESTORE: 'Снятие блокировки', USER_SET_EXPIRY: 'Изменение срока ручного доступа',
+  USER_UNLIMITED: 'Бессрочный ручной доступ', USER_DELETE: 'Удаление аккаунта', USER_RESET_PASSWORD: 'Выдача ссылки для сброса пароля',
+  USER_REVOKE_SESSIONS: 'Отзыв сессий', INVITATION_CREATE: 'Создание приглашения', INVITATION_REVOKE: 'Обработка запроса на отзыв приглашения',
   LIBRARY_SHARE: 'Открытие общего доступа к материалу', LIBRARY_UNSHARE: 'Снятие общего доступа к материалу', POST_RESCHEDULE: 'Перенос публикации',
 };
+const actionDetails: Partial<Record<AdminAuditAction, string>> = {
+  USER_RESTORE: 'Снятие блокировки не гарантирует доступ: оплата, подтверждение почты и срок доступа проверяются отдельно.',
+  USER_RESET_PASSWORD: 'Выдача ссылки не означает смену пароля и не подтверждает получение ссылки пользователем.',
+  INVITATION_REVOKE: 'Запись может отражать обработку уже истёкшего приглашения или отсутствие изменений, а не фактический отзыв.',
+};
 const reasons: Record<AdminAuditReason, string> = {
-  OWNER_REQUEST: 'Решение владельца', SECURITY: 'Безопасность', SUPPORT: 'Поддержка',
+  OWNER_REQUEST: 'Административное решение', SECURITY: 'Безопасность', SUPPORT: 'Поддержка',
   INVITE_MANAGEMENT: 'Управление приглашениями', CATALOG_CHANGE: 'Изменение каталога', SCHEDULE_CHANGE: 'Изменение расписания',
 };
 const outcomes: Record<AdminAuditOutcome, { label: string; detail: string }> = {
   DB_COMMITTED: { label: 'Изменение сохранено в базе', detail: 'Это не подтверждение внешних операций.' },
   NO_CHANGE: { label: 'Без изменений', detail: 'Состояние не было изменено.' },
-  CLEANUP_PENDING: { label: 'Очистка ожидает', detail: 'Изменение сохранено в базе. Удаление файлов и очистка очереди не подтверждены.' },
-  QUEUE_RECONCILE_PENDING: { label: 'Сверка очереди ожидает', detail: 'Изменение расписания сохранено в базе. Обновление задачи очереди не подтверждено; это не подтверждение публикации.' },
+  CLEANUP_PENDING: { label: 'Очистка ожидала на момент записи', detail: 'На момент записи изменение сохранено в базе. Удаление файлов и очистка очереди не подтверждены. Текущий статус не проверяется.' },
+  QUEUE_RECONCILE_PENDING: { label: 'Сверка очереди ожидала на момент записи', detail: 'На момент записи изменение расписания сохранено в базе, но обновление задачи очереди не подтверждено. Это не подтверждение публикации; текущий статус не проверяется.' },
   REJECTED: { label: 'Отклонено', detail: 'Записано наблюдение об отклонённом действии.' },
   FAILED: { label: 'Ошибка', detail: 'Записано наблюдение ошибки; нет основания считать изменение подтверждённым.' },
-  UNKNOWN: { label: 'Исход неизвестен', detail: 'Результат не подтверждён. Требуется отдельная проверка.' },
+  UNKNOWN: { label: 'Исход неизвестен', detail: 'На момент записи результат не подтверждён. Текущий статус не проверяется.' },
 };
 
 type Filters = { action: string; outcome: string; targetUserRef: string; actorRef: string };
@@ -110,6 +115,7 @@ function AuditEvent({ event }: { event: AdminAuditEventDto }) {
   return <article className="admin-audit-event" data-audit-event={event.operationId} data-outcome={event.outcome}>
     <div className="admin-audit-event-top"><div><time dateTime={event.occurredAt}>{moscowTime.format(new Date(event.occurredAt))} МСК</time><h2>{actions[event.action]}</h2></div><span className="admin-audit-outcome">{outcome.label}</span></div>
     <p className="admin-audit-reason">Основание: <strong>{reasons[event.reason]}</strong></p><p className="admin-audit-detail">{outcome.detail}</p>
+    {actionDetails[event.action] && <p className="admin-audit-detail">{actionDetails[event.action]}</p>}
     <div className="admin-audit-refs"><span>Код администратора <code>{shortRef(event.actorRef)}</code></span><span>Код объекта <code>{shortRef(event.subjectRef)}</code></span>{event.targetUserRef !== null && <span>Код пользователя <code>{shortRef(event.targetUserRef)}</code></span>}</div>
     <details className="admin-audit-codes"><summary>Коды записи</summary><dl>
       <div><dt>Операция</dt><dd><code>{event.operationId}</code></dd></div>
@@ -169,7 +175,7 @@ export function AdminAuditJournal() {
     <header className="admin-audit-heading"><div><Link href="/admin" className="admin-back">← Обзор</Link><h1>Журнал действий</h1><p>Записанные административные операции и их исходы. Только просмотр.</p></div>
       {!accessDenied && <button type="button" className="admin-audit-secondary" data-audit-control="refresh" disabled={loading} onClick={refresh}>Обновить журнал</button>}
     </header>
-    <p className="admin-audit-notice">Время МСК. Коды псевдонимны, не имена или email. Запись об изменении в базе не подтверждает внешнюю доставку, очистку или сверку очереди. Журнал не является полной историей всех действий сервиса.</p>
+    <p className="admin-audit-notice">Время МСК. Коды псевдонимны, не имена или email. Запись об изменении в базе не подтверждает внешнюю доставку, очистку или сверку очереди. Исход отражает момент записи, а не текущую проверку. Журнал не является полной историей всех действий сервиса.</p>
     {!accessDenied && <form className="admin-audit-filter-panel" data-audit-filters="true" onSubmit={apply}>
       <div className="admin-audit-filter-fields">
         <label>Действие<select data-audit-filter="action" value={draft.action} onChange={event => updateDraft('action', event.currentTarget.value)}><option value="">Все действия</option>{adminAuditActions.map(action => <option key={action} value={action}>{actions[action]}</option>)}</select></label>

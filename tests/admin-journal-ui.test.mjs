@@ -64,11 +64,17 @@ function click(name){one(n=>n.props?.['data-audit-control']===name).props.onClic
 
 test('journal renders MSK and distinct committed, no change, pending, rejected, failed, unknown outcomes without raw content',async()=>{
   const pending=deferred(),calls=init(()=>pending.promise);assert.match(visible(tree()),/Загрузка журнала/);assert.equal(events().length,0);
-  const rows=[event(1,{email:'PRIVATE_EMAIL_FIXTURE',token:'SECRET_TOKEN_FIXTURE',baseText:'PRIVATE_CONTENT_FIXTURE'}),event(2,{action:'USER_RESTORE',reason:'OWNER_REQUEST',outcome:'NO_CHANGE'}),event(3,{action:'USER_DELETE',outcome:'CLEANUP_PENDING'}),event(4,{action:'POST_RESCHEDULE',subjectRef:postTarget,reason:'SCHEDULE_CHANGE',outcome:'QUEUE_RECONCILE_PENDING'}),event(5,{action:'POST_RESCHEDULE',subjectRef:postTarget,reason:'SCHEDULE_CHANGE',outcome:'REJECTED',relatedOperationId:operation(4)}),event(6,{action:'POST_RESCHEDULE',subjectRef:postTarget,reason:'SCHEDULE_CHANGE',outcome:'FAILED',relatedOperationId:operation(4)}),event(7,{action:'POST_RESCHEDULE',subjectRef:postTarget,reason:'SCHEDULE_CHANGE',outcome:'UNKNOWN',relatedOperationId:operation(4)})];
-  pending.resolve(Response.json(page(rows)));await app.settle();assert.equal(calls.length,1);assert.equal(events().length,7);
+  const rows=[event(1,{email:'PRIVATE_EMAIL_FIXTURE',token:'SECRET_TOKEN_FIXTURE',baseText:'PRIVATE_CONTENT_FIXTURE'}),event(2,{action:'USER_RESTORE',reason:'OWNER_REQUEST',outcome:'NO_CHANGE'}),event(3,{action:'USER_DELETE',outcome:'CLEANUP_PENDING'}),event(4,{action:'POST_RESCHEDULE',subjectRef:postTarget,reason:'SCHEDULE_CHANGE',outcome:'QUEUE_RECONCILE_PENDING'}),event(5,{action:'POST_RESCHEDULE',subjectRef:postTarget,reason:'SCHEDULE_CHANGE',outcome:'REJECTED',relatedOperationId:operation(4)}),event(6,{action:'POST_RESCHEDULE',subjectRef:postTarget,reason:'SCHEDULE_CHANGE',outcome:'FAILED',relatedOperationId:operation(4)}),event(7,{action:'POST_RESCHEDULE',subjectRef:postTarget,reason:'SCHEDULE_CHANGE',outcome:'UNKNOWN',relatedOperationId:operation(4)}),event(8,{action:'USER_RESET_PASSWORD',reason:'OWNER_REQUEST'}),event(9,{action:'INVITATION_REVOKE',reason:'INVITE_MANAGEMENT',subjectRef:'d'.repeat(64),targetUserRef:null})];
+  pending.resolve(Response.json(page(rows)));await app.settle();assert.equal(calls.length,1);assert.equal(events().length,9);
   const body=visible(tree());assert.match(body,/25\.12\.2026.*00:30/);assert.match(body,/МСК/);assert.match(body,/Блокировка пользователя/);
-  for(const label of ['Изменение сохранено в базе','Без изменений','Очистка ожидает','Сверка очереди ожидает','Отклонено','Ошибка','Исход неизвестен'])assert.ok(body.includes(label),label);
+  for(const label of ['Изменение сохранено в базе','Без изменений','Очистка ожидала на момент записи','Сверка очереди ожидала на момент записи','Отклонено','Ошибка','Исход неизвестен'])assert.ok(body.includes(label),label);
   assert.match(body,/не подтверждены/);assert.match(body,/Коды записи/);assert.match(body,new RegExp(actor));assert.match(body,new RegExp(subject));assert.match(body,new RegExp(target));assert.match(body,new RegExp(postTarget));
+  const rowText=id=>visible(events().find(row=>row.props['data-audit-event']===operation(id)));
+  assert.match(rowText(2),/Снятие блокировки/);assert.match(rowText(2),/Административное решение/);assert.match(rowText(2),/не гарантирует доступ: оплата, подтверждение почты и срок доступа/);
+  assert.match(rowText(8),/Выдача ссылки для сброса пароля/);assert.match(rowText(8),/не означает смену пароля/);
+  assert.match(rowText(9),/Обработка запроса на отзыв приглашения/);assert.match(rowText(9),/истёкшего приглашения или отсутствие изменений, а не фактический отзыв/);
+  assert.match(rowText(3),/Очистка ожидала на момент записи/);assert.match(rowText(3),/Текущий статус не проверяется/);
+  assert.match(rowText(4),/Сверка очереди ожидала на момент записи/);assert.match(rowText(4),/текущий статус не проверяется/);
   assert.doesNotMatch(JSON.stringify(tree()),/PRIVATE_EMAIL_FIXTURE|SECRET_TOKEN_FIXTURE|PRIVATE_CONTENT_FIXTURE/);
 });
 
