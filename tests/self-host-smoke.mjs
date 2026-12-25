@@ -29,6 +29,22 @@ function admitComposeFixture() {
 }
 admitComposeFixture();
 
+// Read-only merged image check; inherited base tar layer content is not erased.
+const managerPaths = [
+  '/usr/local/bin/npm', '/usr/local/bin/npx', '/usr/local/bin/corepack', '/usr/local/bin/yarn', '/usr/local/bin/yarnpkg',
+  '/usr/local/bin/pnpm', '/usr/local/bin/pnpx', '/usr/local/lib/node_modules/npm', '/usr/local/lib/node_modules/corepack', '/opt/yarn-v1.22.22',
+];
+const mergedManagerCheck = compose('exec', '-T', 'web', 'node', '--input-type=module', '-e',
+  `import fs from 'node:fs';
+   if (process.execPath !== '/usr/local/bin/node' || process.versions.node !== '22.24.0') process.exit(1);
+   for (const p of ${JSON.stringify(managerPaths)}) {
+     try { fs.lstatSync(p); process.exit(1); } catch (e) { if (e?.code !== 'ENOENT') process.exit(1); }
+   }
+   process.stdout.write('MERGED_GLOBAL_PACKAGE_MANAGERS_ABSENT');`
+).trim();
+assert.equal(mergedManagerCheck, 'MERGED_GLOBAL_PACKAGE_MANAGERS_ABSENT');
+console.log('PASS merged global package managers absent and Node retained');
+
 // Benign read-only checks on the actual compiled production web fixture.
 // No dev server, malformed exploit input, external URL, or provider call.
 const imageConfig = compose('exec', '-T', 'web', 'node', '-e',

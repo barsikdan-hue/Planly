@@ -37,7 +37,17 @@ function sha(p) {
 }
 function main() {
   need(ROOT === '/app' && process.platform === 'linux' && process.arch === 'x64'
-    && process.getuid() === 1000 && process.versions.node === '22.24.0', 'RUNTIME_PLATFORM_OR_USER');
+    && process.getuid() === 1000 && process.versions.node === '22.24.0' && process.execPath === '/usr/local/bin/node', 'RUNTIME_PLATFORM_OR_USER');
+  // lstat, not existsSync: a dangling manager symlink is still a failure.
+  for (const managerPath of [
+    '/usr/local/bin/npm', '/usr/local/bin/npx', '/usr/local/bin/corepack', '/usr/local/bin/yarn', '/usr/local/bin/yarnpkg',
+    '/usr/local/bin/pnpm', '/usr/local/bin/pnpx', '/usr/local/lib/node_modules/npm', '/usr/local/lib/node_modules/corepack', '/opt/yarn-v1.22.22'
+  ]) {
+    let absent = false;
+    try { fs.lstatSync(managerPath); }
+    catch (error) { absent = error?.code === 'ENOENT'; }
+    need(absent, 'RUNTIME_GLOBAL_MANAGER_PRESENT');
+  }
   need(fs.statSync(real(STORE)).isDirectory(), 'RUNTIME_PNPM_STORE');
   const entries = fs.readdirSync(STORE, { withFileTypes: true })
     .filter(x => x.isDirectory()).map(x => x.name);
@@ -145,7 +155,7 @@ function main() {
   process.stdout.write(JSON.stringify({
     status: 'RUNTIME_FILES_AND_NATIVE_DEPS_VERIFIED_NOT_ADVISORY_CLEAR',
     storeDirectories: entries.length, traceFiles: traces.length, traceTargets: targets.size, tracePackageLinks: packageLinks.size,
-    exactPgAlias: true, exactNativeSharp: true, vendorImageSizePresent: true, vendorImageSizeSha256: vendorHash
+    exactPgAlias: true, exactNativeSharp: true, mergedGlobalPackageManagersAbsent: true, vendorImageSizePresent: true, vendorImageSizeSha256: vendorHash
   }) + '\n');
 }
 try { main(); }

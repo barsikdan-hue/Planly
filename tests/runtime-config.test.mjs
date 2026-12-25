@@ -78,3 +78,38 @@ test('unused server image optimizer is disabled; static image sources remain dir
   const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
   assert.match(dockerfile, /^COPY --from=build --chown=node:node .* \/app\/next\.config\.ts \.\/$/m);
 });
+
+test('terminal runtime removes only pinned unused global package managers and verifies merged absence', async () => {
+  const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
+  const [beforeRuntime, runtime] = dockerfile.split(/^FROM node:[^\n]+ AS runtime\n/m);
+  assert.ok(beforeRuntime && runtime);
+  const start = runtime.indexOf('# Omit unused global package managers from the merged terminal filesystem.');
+  const end = runtime.indexOf('\nUSER node', start);
+  assert.ok(start >= 0 && end > start);
+  const removal = runtime.slice(start, end);
+  assert.match(removal, /RUN --network=none set -eu;/);
+  const tools = ['npm', 'npx', 'corepack', 'yarn', 'yarnpkg'];
+  const directories = ['/usr/local/lib/node_modules/npm', '/usr/local/lib/node_modules/corepack', '/opt/yarn-v1.22.22'];
+  const links = tools.map(name => '/usr/local/bin/' + name);
+  assert.ok(removal.includes('rm -- ' + links.join(' ') + ';'));
+  assert.ok(removal.includes('rm -rf -- ' + directories.join(' ') + ';'));
+  assert.equal((removal.match(/\brm\s/g) ?? []).length, 2);
+  assert.doesNotMatch(beforeRuntime, /rm -rf -- \/usr\/local\/lib\/node_modules\/npm/);
+  for (const [file, link] of [['npm','../lib/node_modules/npm/bin/npm-cli.js'], ['npx','../lib/node_modules/npm/bin/npx-cli.js'], ['corepack','../lib/node_modules/corepack/dist/corepack.js'], ['yarn','/opt/yarn-v1.22.22/bin/yarn'], ['yarnpkg','/opt/yarn-v1.22.22/bin/yarnpkg']]) {
+    assert.ok(removal.includes(`test "$(readlink /usr/local/bin/${file})" = ${link};`));
+  }
+  for (const hash of ['7c04bf69824d17a1db64defd3a9a86d538781bf2d6ca2764e3f1143fa5b71166','75263c04afcfc2acecfab8baab4e03a11f6f396cff3e83fb375936123fb57dcd','9533b84eaaeea708ab99bcf92772bc81c7389f90a04f8b0188c163f9b3b621c3']) {
+    assert.ok(removal.includes(hash));
+  }
+  assert.match(removal, /test ! -e "\$removed"; test ! -L "\$removed";/);
+  assert.match(removal, /for manager in npm npx corepack yarn yarnpkg pnpm pnpx;/);
+  assert.match(removal, /test "\$\(node --version\)" = v22\.24\.0/);
+  const verifier = await readFile(new URL('../scripts/verify-runtime-dependencies.mjs', import.meta.url), 'utf8');
+  const smoke = await readFile(new URL('./self-host-smoke.mjs', import.meta.url), 'utf8');
+  for (const file of [...links, ...directories, '/usr/local/bin/pnpm', '/usr/local/bin/pnpx']) {
+    assert.ok(verifier.includes(file));
+    assert.ok(smoke.includes(file));
+  }
+  assert.ok(verifier.includes('fs.lstatSync(managerPath)') && verifier.includes('RUNTIME_GLOBAL_MANAGER_PRESENT'));
+  assert.ok(smoke.includes('MERGED_GLOBAL_PACKAGE_MANAGERS_ABSENT'));
+});
