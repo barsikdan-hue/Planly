@@ -1,3 +1,4 @@
+import { requireHttpFixture } from '../tests/helpers/disposable-fixture.mjs';
 // Compiled Next HTTP and real sessions; disposable data and private storage only.
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
@@ -74,6 +75,7 @@ async function privateStorage() {
 
 /** @param {{cleanupPhase?: <T>(label: string, work: () => Promise<T>) => Promise<T>}} [options] */
 export async function startSharedLibraryRuntime(options = {}) {
+  await requireHttpFixture();
   const phase = options.cleanupPhase ?? ((_label, work) => work());
   const database = new URL(process.env.DATABASE_URL || '');
   const local = ['127.0.0.1', 'localhost'].includes(database.hostname) && database.pathname === '/planly_test';
