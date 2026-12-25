@@ -21,6 +21,7 @@ import type { SchedulingPlanReceipt } from '../lib/contracts/scheduling-plan.ts'
 import type { LibraryItemDto } from '../lib/contracts/library.ts';
 import type { LibraryBatchIntent, LibraryBatchReceipt } from '../lib/contracts/library-batch.ts';
 import type { MailEnvelope } from '../lib/contracts/account.ts';
+import { adminAuditActions, adminAuditReasons, adminAuditOutcomes } from '../lib/contracts/admin-audit.ts';
 
 const createdAt = timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
 const updatedAt = timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
@@ -580,4 +581,40 @@ export const billingEntitlements = pgTable('billing_entitlements', {
   updatedAt,
 }, table => [
   primaryKey({ columns: [table.userId, table.mode] }),
+]);
+
+// Pseudonymous immutable admin events survive deletion of business rows.
+// Time precision matches the JS Date cursor; operation UUID breaks ties.
+// No user/content/provider/credential FK or raw request payload is retained.
+export const adminAuditActionEnum = pgEnum('admin_audit_action', adminAuditActions);
+export const adminAuditReasonEnum = pgEnum('admin_audit_reason', adminAuditReasons);
+export const adminAuditOutcomeEnum = pgEnum('admin_audit_outcome', adminAuditOutcomes);
+export const adminAuditEvents = pgTable('admin_audit_events', {
+  operationId: uuid('operation_id').primaryKey(),
+  relatedOperationId: uuid('related_operation_id'),
+  actorRef: text('actor_ref').notNull(),
+  subjectRef: text('subject_ref').notNull(),
+  targetUserRef: text('target_user_ref'),
+  action: adminAuditActionEnum('action').notNull(),
+  reason: adminAuditReasonEnum('reason').notNull(),
+  outcome: adminAuditOutcomeEnum('outcome').notNull(),
+  occurredAt: timestamp('occurred_at',{withTimezone:true,mode:'date',precision:3}).notNull().defaultNow(),
+}, table=>[
+  index('admin_audit_order_idx').on(table.occurredAt,table.operationId),
+  index('admin_audit_user_order_idx').on(table.targetUserRef,table.occurredAt,table.operationId),
+  index('admin_audit_actor_order_idx').on(table.actorRef,table.occurredAt,table.operationId),
+  check('admin_audit_ref_format',sql`${table.actorRef} ~ '^[0-9a-f]{64}$' AND ${table.subjectRef} ~ '^[0-9a-f]{64}$' AND (${table.targetUserRef} IS NULL OR ${table.targetUserRef} ~ '^[0-9a-f]{64}$')`),
+  check('admin_audit_scope',sql`
+    (${table.action} NOT IN ('USER_BLOCK','USER_RESTORE','USER_SET_EXPIRY','USER_UNLIMITED','USER_DELETE','USER_RESET_PASSWORD','USER_REVOKE_SESSIONS')
+      OR (${table.targetUserRef} IS NOT NULL AND ${table.targetUserRef} = ${table.subjectRef}))
+    AND (${table.action} <> 'POST_RESCHEDULE' OR ${table.targetUserRef} IS NOT NULL)
+  `),
+  check('admin_audit_outcome_scope',sql`
+    (${table.relatedOperationId} IS NOT NULL AND ${table.relatedOperationId} <> ${table.operationId} AND ${table.outcome} IN ('REJECTED','FAILED','UNKNOWN'))
+    OR (${table.relatedOperationId} IS NULL AND (
+      (${table.action} = 'USER_DELETE' AND ${table.outcome} = 'CLEANUP_PENDING')
+      OR (${table.action} = 'POST_RESCHEDULE' AND ${table.outcome} IN ('QUEUE_RECONCILE_PENDING','NO_CHANGE'))
+      OR (${table.action} NOT IN ('USER_DELETE','POST_RESCHEDULE') AND ${table.outcome} IN ('DB_COMMITTED','NO_CHANGE'))
+    ))
+  `),
 ]);
