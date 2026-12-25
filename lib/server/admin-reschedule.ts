@@ -22,6 +22,10 @@ export function adminRescheduleSnapshot(post: Post, target: Target, account: Acc
   const open = related.filter(row => row.status === 'SCHEDULED' || row.status === 'QUEUED');
   if (open.length !== 1) return null;
   const publication = open[0];
+  // QUEUED may represent a retry, not fresh scheduled work. An ADMIN
+  // cannot shorten Retry-After or erase evidence of a delivery attempt.
+  if (publication.attemptCount !== 0 || publication.lastAttemptAt !== null || publication.nextRetryAt !== null ||
+      publication.normalizedErrorType !== null || publication.providerErrorCode !== null || publication.providerErrorMessage !== null) return null;
   if (publication.scheduledAt?.getTime() !== target.scheduledAt.getTime() ||
       publication.socialBindingRevision !== account.bindingRevision ||
       publication.socialBindingDestinationId !== account.providerAccountId ||

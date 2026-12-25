@@ -174,6 +174,29 @@ test('ADMIN rejects past/now, absent revision, duplicate/receipt/open-missing st
   assert.equal((await db.select().from(postTargets).where(eq(postTargets.id,targetId)))[0].scheduledAt?.toISOString(),originalTime);
 });
 
+test('ADMIN cannot shorten selected QUEUED Retry-After after a delivery attempt',async t=>{
+  let external=0;t.mock.method(globalThis,'fetch',async()=>{external++;throw new Error('unexpected provider IO');});
+  const clean=await currentRevision();
+  const retryAt=new Date('2030-01-04T07:00:00.000Z');
+  await db.update(publications).set({status:'QUEUED',attemptCount:5,lastAttemptAt:new Date('2029-01-02T00:00:00Z'),nextRetryAt:retryAt,
+    normalizedErrorType:'TEMPORARY',providerErrorCode:'RATE_LIMIT',providerErrorMessage:'Synthetic Retry-After'}).where(eq(publications.id,publicationId));
+  await ensurePublicationJob(publicationId,retryAt);
+  const before=await db.select().from(publications).where(eq(publications.postId,postId));
+  const targetBefore=await db.select().from(postTargets).where(eq(postTargets.id,targetId));
+  const jobBefore=await getPublicationQueue().getJob(publicationId);assert.ok(jobBefore);
+  const {GET}=await import('../app/api/admin/users/[id]/posts/route.ts');
+  const response=await GET(request(adminPath,adminToken),context);assert.equal(response.status,200);
+  const body=await response.json();
+  const offered=body.posts.find((post:{id:string})=>post.id===postId)?.targets.find((target:{provider:string})=>target.provider==='max')?.rescheduleRevision;
+  assert.equal((await transfer(offered??clean,nextTime)).status,409);
+  assert.equal(offered,undefined);
+  assert.deepEqual(await db.select().from(publications).where(eq(publications.postId,postId)),before);
+  assert.deepEqual(await db.select().from(postTargets).where(eq(postTargets.id,targetId)),targetBefore);
+  const jobAfter=await getPublicationQueue().getJob(publicationId);assert.ok(jobAfter);
+  assert.equal(jobAfter.timestamp,jobBefore.timestamp);assert.equal(jobAfter.opts.delay,jobBefore.opts.delay);
+  assert.equal(jobAfter.timestamp+Number(jobAfter.opts.delay??0),retryAt.getTime());
+  assert.equal(external,0);
+});
 test('ADMIN rejects published posts and cannot turn a private draft into scheduled work',async()=>{
   const revision=await currentRevision();
   await db.update(publications).set({status:'PUBLISHED',publishedAt:new Date(),providerRemoteId:'synthetic-receipt'}).where(eq(publications.id,publicationId));

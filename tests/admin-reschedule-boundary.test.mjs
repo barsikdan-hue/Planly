@@ -208,3 +208,31 @@ test('published/ambiguous/duplicate and known receipt targets cannot become edit
     assert.deepEqual(f.state,before);assert.deepEqual(f.writes,[]);assert.deepEqual(f.queue,[]);
   }
 });
+
+test('selected retry/attempt or diagnostics cannot be reset by transfer, even with a formerly clean revision',async()=>{
+  const retryAt=new Date('2030-01-04T00:00:00Z');
+  for(const [status,changes] of [
+    ['QUEUED',{attemptCount:5,lastAttemptAt:createdAt,nextRetryAt:retryAt,normalizedErrorType:'TEMPORARY',providerErrorCode:'RATE_LIMIT',providerErrorMessage:'Synthetic Retry-After'}],
+    ['SCHEDULED',{attemptCount:1}], ['QUEUED',{lastAttemptAt:createdAt}], ['QUEUED',{nextRetryAt:retryAt}],
+    ['QUEUED',{normalizedErrorType:'TEMPORARY'}], ['QUEUED',{providerErrorCode:''}], ['QUEUED',{providerErrorMessage:''}],
+  ]){
+    const f=fixture(), clean=(await f.get()).posts[0].targets.find(t=>t.provider==='max').rescheduleRevision;
+    assert.match(clean,/^[a-f0-9]{64}$/);
+    Object.assign(f.state.publications[0],{status,...changes});
+    const before=structuredClone(f.state);
+    const offered=(await f.get()).posts[0].targets.find(t=>t.provider==='max').rescheduleRevision;
+    // Prior bug offered a fresh valid token for retry-bearing rows; try it
+    // if present so the regression detects actual writes, not just stale CAS.
+    const response=await f.patch('max',newAt,offered??clean);
+    assert.equal(response.status,409);
+    assert.equal(offered,undefined);
+    assert.deepEqual(f.state,before);assert.deepEqual(f.writes,[]);assert.deepEqual(f.queue,[]);
+  }
+  const f=fixture();let concurrent;
+  f.beforeTx(state=>{
+    Object.assign(state.publications[0],{status:'QUEUED',attemptCount:1,lastAttemptAt:createdAt,nextRetryAt:retryAt,normalizedErrorType:'TEMPORARY'});
+    concurrent=structuredClone(state);
+  });
+  assert.equal((await f.patch()).status,409);
+  assert.deepEqual(f.state,concurrent);assert.deepEqual(f.writes,[]);assert.deepEqual(f.queue,[]);
+});

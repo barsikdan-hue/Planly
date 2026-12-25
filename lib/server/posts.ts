@@ -365,8 +365,7 @@ export async function updatePost(
           eq(postTargets.socialAccountId, account.id), eq(postTargets.active, true))).returning({ id: postTargets.id });
       if (!updatedTarget) throw conflict();
       const [updatedPublication] = await tx.update(publications).set({
-        status: 'SCHEDULED', scheduledAt: date, nextRetryAt: null, normalizedErrorType: null,
-        providerErrorCode: null, providerErrorMessage: null, updatedAt: now,
+        status: 'SCHEDULED', scheduledAt: date, updatedAt: now,
       }).where(and(eq(publications.id, publication.id), eq(publications.userId, userId),
         eq(publications.postId, postId), eq(publications.postTargetId, target.id),
         eq(publications.status, publication.status))).returning({ id: publications.id });
