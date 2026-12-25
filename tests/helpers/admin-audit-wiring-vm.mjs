@@ -27,10 +27,9 @@ const desc=a=>a, count=()=>({count:true});
 function sql(chunks,...values){
   const text=chunks.join('?');
   if(values[0]===schema.vkVideoPublicationStages){
-    const [stage,pub,stagePublication,pubId,pubUser,requestedUser]=values;
-    assert.equal(stage,schema.vkVideoPublicationStages);assert.equal(pub,schema.publications);
-    assert.deepEqual([stagePublication.table,stagePublication.key,pubId.table,pubId.key,pubUser.table,pubUser.key],
-      ['vkVideoPublicationStages','publicationId','publications','id','publications','userId']);
+    const [stage,pub,requestedUser]=values;
+    assert.equal(values.length,3);assert.equal(stage,schema.vkVideoPublicationStages);assert.equal(pub,schema.publications);
+    assert.match(text.replace(/\s+/g,' '),/exists \(select 1 from \? inner join \? on "vk_video_publication_stages"\."publication_id" = "publications"\."id" where "publications"\."user_id" = \?\)/);
     return {stageOwner:requestedUser};
   }
   if(/exists \(select 1/.test(text))return {answer:false};

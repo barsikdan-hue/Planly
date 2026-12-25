@@ -12,12 +12,14 @@ export class AccountDeletionConflictError extends Error {}
 export async function prepareAccountDeletion(tx: AuthTransaction, userId: string, email: string) {
   // The target USER lock is already held, as it is by the stage writer.
   // Read authoritative publication ownership, not the stage's copied scope.
+  // Qualify the nested join's columns literally: Drizzle's single-table
+  // projection strips qualifiers from interpolated PgColumn SQL chunks.
   const [history] = await tx.select({ retained: sql<boolean>`
     exists (select 1 from ${billingInvoices} where ${billingInvoices.userId} = ${userId})
     or exists (select 1 from ${billingEntitlements} where ${billingEntitlements.userId} = ${userId})
   `, retainedVkStage: sql<boolean>`exists (select 1 from ${vkVideoPublicationStages}
-    inner join ${publications} on ${vkVideoPublicationStages.publicationId} = ${publications.id}
-    where ${publications.userId} = ${userId})` }).from(users).where(eq(users.id, userId));
+    inner join ${publications} on "vk_video_publication_stages"."publication_id" = "publications"."id"
+    where "publications"."user_id" = ${userId})` }).from(users).where(eq(users.id, userId));
   if (history?.retained) {
     throw new AccountDeletionConflictError('У аккаунта есть платёжные записи. Для удаления нужна отдельная обработка платёжной истории.');
   }
