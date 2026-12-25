@@ -43,6 +43,19 @@ test('codec rejects partial tuples, wrong groups, unsafe amounts, unreachable ph
   for(const bad of [{...s,revision:7},{...s,scope:{...scope,mediaBytes:0}},{...s,scope:{...scope,groupId:0}},
     {...s,sensitive:'PRIVATE_FIXTURE'}]) assert.equal(encodeVkVideoStage(bad),null);
 });
+// This migration has one new table, its one FK, and two indexes. A conservative
+// text guard is defense-in-depth, not a SQL parser or a native migration test.
+const forbiddenMigrationSql=/\b(?:DROP|TRUNCATE)\b|\b(?:DELETE\s+FROM|INSERT\s+INTO)\b|\bUPDATE\b(?!\s+no\s+action\b)\s+|\bALTER\s+TABLE\b(?!\s+"vk_video_publication_stages"\s+ADD\s+CONSTRAINT\b)\s+/i;
+test('migration mutation guard rejects destructive statements but accepts the scoped additive FK and indexes',()=>{
+  for(const sql of ['DROP TABLE "publications"','DROP INDEX "old_idx"','TRUNCATE\tTABLE "publications"',
+    'DELETE FROM "publications"','INSERT\nINTO "publications" VALUES (1)','UPDATE "publications" SET "id" = 1',
+    'ALTER TABLE "publications" ADD COLUMN "unexpected" text',
+    'ALTER TABLE "vk_video_publication_stages" DROP COLUMN "phase"']) assert.match(sql,forbiddenMigrationSql);
+  for(const sql of ['CREATE TABLE "vk_video_publication_stages" ("publication_id" text);',
+    'ALTER TABLE "vk_video_publication_stages" ADD CONSTRAINT "new_fk" FOREIGN KEY ("publication_id") REFERENCES "publications"("id") ON DELETE restrict ON UPDATE no action;',
+    'CREATE INDEX "vkvs_user_publication_idx" ON "vk_video_publication_stages" ("publication_id");'])
+    assert.doesNotMatch(sql,forbiddenMigrationSql);
+});
 const file=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 test('0028 only adds one scalar stage table; exact previous snapshot preserved; every SQL CHECK explicitly NULL-safe',()=>{
   const previous=JSON.parse(file('drizzle/meta/0027_snapshot.json'));
@@ -62,7 +75,19 @@ test('0028 only adds one scalar stage table; exact previous snapshot preserved; 
   }
   assert.equal(Object.keys(stage.checkConstraints).length,11);
   assert.match(sql,/ON DELETE restrict ON UPDATE no action/);
-  assert.doesNotMatch(sql,/(DROP|UPDATE|DELETE|TRUNCATE|INSERT)s+(?:TABLE|FROM|INTO)/i);
+  assert.doesNotMatch(sql,forbiddenMigrationSql);
+  const statementHeaders=[
+    'CREATE TABLE "vk_video_publication_stages" (',
+    'ALTER TABLE "vk_video_publication_stages" ADD CONSTRAINT "vk_video_publication_stages_publication_id_publications_id_fk" FOREIGN KEY (',
+    'CREATE INDEX "vkvs_user_publication_idx" ON "vk_video_publication_stages" ',
+    'CREATE INDEX "vkvs_due_read_idx" ON "vk_video_publication_stages" ',
+  ];
+  const statements=sql.trim().split('--> statement-breakpoint').map(statement=>statement.trim());
+  assert.equal(statements.length,statementHeaders.length);
+  for(const [index,statement] of statements.entries()){
+    assert.ok(statement.startsWith(statementHeaders[index]));
+    assert.match(statement,/^[^;]+;$/);
+  }
   const journal=JSON.parse(file('drizzle/meta/_journal.json'));
   assert.equal(journal.entries.at(-1).idx,28);assert.equal(journal.entries.at(-1).tag,'0028_vk_video_publication_stages');
 });
