@@ -70,7 +70,7 @@ export function Composer({ draft, publishMode: controlledMode, onPublishModeChan
     const knownMedia = attached.map(item => ({ mimeType: item.type, byteSize: item.size }));
     const canPreflight = attached.length > 0 || (!draft.mediaIds.length && (!!draft.text.trim() || draft.networks.some(network => !!draft.overrides[network]?.trim())));
     const contentIssues = canPreflight ? draft.networks.flatMap(network => {
-        const issue = validatePublicationContent(toDbProvider(network), draft.overrides[network] ?? draft.text, knownMedia);
+        const issue = validatePublicationContent(toDbProvider(network), draft.overrides[network] ?? draft.text.trim(), knownMedia);
         return issue ? [{ network, ...issue }] : [];
     }) : [];
     const vkVideoSelected = draft.networks.includes('vk') && attached.some(item => item.type.startsWith('video/'));

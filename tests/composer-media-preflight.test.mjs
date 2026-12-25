@@ -68,3 +68,21 @@ test('a previously opened confirmation cannot send after adding incompatible sel
   const {props,sends,render,click}=setup('full',['photo']);let nodes=render();click(nodes,'Опубликовать сейчас');nodes=render();assert.ok(nodes.some(n=>n.type==='dialog'&&n.props.open===true));
   props.draft={...props.draft,mediaIds:['photo','video']};nodes=render();assert.ok(warning(nodes));assert.equal(action(nodes,'Отправить сейчас').props.disabled,true);click(nodes,'Отправить сейчас');assert.deepEqual(sends,[]);assert.deepEqual(props.draft.networks,all);assert.deepEqual(props.draft.mediaIds,['photo','video']);
 });
+test('Telegram media caption preflight matches server trim of base text but preserves explicit override',()=>{
+  const {props,sends,saves,render,click}=setup('full',['video'],['telegram']);
+  const caption='x'.repeat(1024),padded=' '+caption;
+  props.draft={...props.draft,text:padded};
+  const serverIssue=()=>{
+    const input=contracts.savePostInputSchema.parse(planner.toPublishNowInput(props.draft));
+    const target=input.targets[0];
+    return publicationContent.validatePublicationContent(contracts.toDbProvider(target.provider),target.textOverride??input.baseText,[{mimeType:media[0].type,byteSize:media[0].size}]);
+  };
+  assert.equal(serverIssue(),null);
+  let nodes=render();assert.equal(warning(nodes),undefined);assert.equal(action(nodes,'Опубликовать сейчас').props.disabled,false);
+  click(nodes,'Опубликовать сейчас');nodes=render();assert.ok(nodes.some(n=>n.type==='dialog'&&n.props.open===true));click(nodes,'Отмена');assert.deepEqual(sends,[]);
+  props.publishMode='scheduled';nodes=render();assert.equal(action(nodes,'Запланировать').props.disabled,false);
+  props.draft={...props.draft,overrides:{...props.draft.overrides,telegram:padded}};
+  assert.equal(serverIssue()?.code,'TELEGRAM_CONTENT_LIMIT');
+  nodes=render();assert.ok(warning(nodes));assert.match(text(warning(nodes)),/1024/);assert.equal(action(nodes,'Запланировать').props.disabled,true);click(nodes,'Запланировать');assert.deepEqual(saves,[]);
+  props.publishMode='now';nodes=render();assert.equal(action(nodes,'Опубликовать сейчас').props.disabled,true);click(nodes,'Опубликовать сейчас');assert.deepEqual(sends,[]);assert.equal(props.draft.text,padded);assert.equal(props.draft.overrides.telegram,padded);
+});
