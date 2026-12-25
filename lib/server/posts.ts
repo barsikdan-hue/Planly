@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { ForbiddenError } from './auth/access.ts';
 import { ZodError } from 'zod';
 import { getDb } from '../../db/index.ts';
-import { libraryItems, mediaAssets, postMedia, posts, postTargets, publications, socialAccounts } from '../../db/schema.ts';
+import { libraryItems, mediaAssets, postMedia, posts, postTargets, publications, socialAccounts, users } from '../../db/schema.ts';
 import {
   fromDbProvider,
   createPostSourceSchema,
@@ -22,6 +22,7 @@ import { validatePostRelations } from './post-relations.ts';
 import { insertPostRelations } from './post-relations-insert.ts';
 import { CreationConflictError, creationInputHash, creationKeySchema } from './post-idempotency.ts';
 import { postEditBlockedReason, PostEditConflictError, samePostInput, isOnlyPostCancellation } from './post-editability.ts';
+import { legacyStagePresent } from './vk-video/legacy-stage-guard.ts';
 import { requireManualWrite } from './auth/manual-access.ts';
 import { requireBillingWrite } from './billing/access.ts';
 import { LibrarySourceConflictError } from './library-conversion-error.ts';
@@ -487,9 +488,22 @@ export async function updatePost(
 }
 
 export async function deletePost(userId: string, postId: string): Promise<void> {
-  const db = getDb();
-  const rows = await db.delete(posts)
-    .where(and(eq(posts.id, postId), eq(posts.userId, userId)))
-    .returning({ id: posts.id });
-  if (!rows.length) throw new Error('Post not found');
+  await getDb().transaction(async tx => {
+    // Match stage admission's lock order. No billing/manual-write gate is
+    // introduced for deletion; check the owned Post before probing its history.
+    const [owner] = await tx.select({ id: users.id }).from(users)
+      .where(eq(users.id, userId)).for('update');
+    if (!owner) throw new Error('Post not found');
+    const scope = and(eq(posts.id, postId), eq(posts.userId, userId));
+    const [owned] = await tx.select({ id: posts.id }).from(posts).where(scope).for('update');
+    if (!owned) throw new Error('Post not found');
+    await tx.select({ id: publications.id }).from(publications)
+      .where(and(eq(publications.userId, userId), eq(publications.postId, postId)))
+      .orderBy(asc(publications.id)).for('update');
+    if (await legacyStagePresent(tx, userId, postId)) {
+      throw new PostEditConflictError('Удаление остановлено: для видео в VK сохранена история отправки. Перед удалением нужна сверка.');
+    }
+    const rows = await tx.delete(posts).where(scope).returning({ id: posts.id });
+    if (!rows.length) throw new Error('Post not found');
+  });
 }

@@ -121,7 +121,7 @@ function fixture() {
   const posts=loader('lib/server/posts.ts',{
     './publication-interlock.ts':interlock,'drizzle-orm':orm,'./auth/access.ts':{ForbiddenError},zod:{ZodError},'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,
     '../contracts/planner.ts':{fromDbProvider,toDbProvider,savePostInputSchema:{parse:v=>structuredClone(v)},createPostSourceSchema:{parse:never}},
-    './publications.ts':reconciler,'./scheduler/reconcile.ts':{applyPublicationQueueChanges:async changes=>{queue.push(...structuredClone(changes));}},
+    './vk-video/legacy-stage-guard.ts':{legacyStagePresent:never},'./publications.ts':reconciler,'./scheduler/reconcile.ts':{applyPublicationQueueChanges:async changes=>{queue.push(...structuredClone(changes));}},
     './post-relations.ts':{validatePostRelations:async(_tx,_owner,input)=>new Map(state.socialAccounts.filter(a=>input.targets.some(t=>toDbProvider(t.provider)===a.provider)).map(a=>[a.provider,a.id]))},
     './post-relations-insert.ts':{insertPostRelations:never},'./post-idempotency.ts':{CreationConflictError:Error,creationInputHash:never,creationKeySchema:{parse:never}},
     './post-editability.ts':editability,'./auth/manual-access.ts':{requireManualWrite:async()=>{if(manualDenied)throw new ForbiddenError('fixture access denied');}},

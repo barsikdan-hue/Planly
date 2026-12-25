@@ -7,6 +7,9 @@ import { getDb, closeDb } from '../db/index.ts';
 import { users, posts, postTargets, publications, socialAccounts, mediaAssets, postMedia,
   vkVideoPublicationStages, accountDeletionTasks, userInvitations } from '../db/schema.ts';
 import { prepareAccountDeletion, AccountDeletionConflictError } from '../lib/server/auth/account-deletion.ts';
+import { deletePost } from '../lib/server/posts.ts';
+import { PostEditConflictError } from '../lib/server/post-editability.ts';
+import { apiError } from '../lib/server/http.ts';
 import type { AuthTransaction } from '../lib/server/auth/admin.ts';
 import { encodeVkVideoStage, hydrateVkVideoStage, lockVkVideoStageGraph,
   persistVkVideoStageProjection } from '../lib/server/vk-video/stage-repository.ts';
@@ -156,6 +159,34 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
       ()=>bounded(tx=>tx.delete(postTargets).where(eq(postTargets.id,g.targetId))),
       ()=>bounded(tx=>tx.delete(users).where(eq(users.id,g.userId))),
     ]){await expectFk(action);assert.deepEqual(await stage(g),allocated);assert.deepEqual(await rowsFor(g),initialGraph);}
+    // Application deletion should report a typed conflict (the route uses
+    // apiError), not the raw DB FK error proven above. No graph changes.
+    const attachedBefore=await db.select().from(postMedia).where(eq(postMedia.postId,g.postId));
+    const rejectedDelete=await deletePost(g.userId,g.postId).then(()=>null,error=>error);
+    assert.ok(rejectedDelete instanceof PostEditConflictError);
+    const deleteResponse=apiError(rejectedDelete);
+    assert.equal(deleteResponse.status,409);
+    const deleteBody=await deleteResponse.json();
+    assert.equal(deleteBody.code,'POST_EDIT_BLOCKED');
+    assert.ok(!JSON.stringify(deleteBody).includes(g.publicationId));
+    assert.deepEqual(await stage(g),allocated);
+    assert.deepEqual(await rowsFor(g),initialGraph);
+    assert.deepEqual(await db.select().from(postMedia).where(eq(postMedia.postId,g.postId)),attachedBefore);
+    // Foreign-owner denial cannot reveal the stage. An unrelated post can
+    // still be removed, including a different post by the same held owner.
+    const deletionControl=await seed();
+    const foreignDelete=await deletePost(deletionControl.userId,g.postId).then(()=>null,error=>error);
+    assert.ok(foreignDelete instanceof Error && foreignDelete.message==='Post not found');
+    assert.equal(apiError(foreignDelete).status,404);
+    await deletePost(deletionControl.userId,deletionControl.postId);
+    const deletionGraph=await rowsFor(deletionControl);
+    assert.equal(deletionGraph.pub.length,0);assert.equal(deletionGraph.post.length,0);assert.equal(deletionGraph.target.length,0);
+    const ownUnrelatedPostId=randomUUID();
+    await bounded(tx=>tx.insert(posts).values({id:ownUnrelatedPostId,userId:g.userId,baseText:'Synthetic unrelated draft',status:'DRAFT'}));
+    await deletePost(g.userId,ownUnrelatedPostId);
+    assert.equal((await db.select({id:posts.id}).from(posts).where(eq(posts.id,ownUnrelatedPostId))).length,0);
+    assert.deepEqual(await rowsFor(g),initialGraph);assert.deepEqual(await stage(g),allocated);
+
     // The existing application deletion primitive rejects active/ambiguous
     // visible statuses. A safe-looking publication status must still give a
     // typed lifecycle conflict, not a raw foreign-key failure/HTTP 500.
