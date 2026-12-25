@@ -1,0 +1,27 @@
+CREATE TABLE "vk_video_mutation_intents" (
+	"publication_id" text NOT NULL,
+	"kind" text NOT NULL,
+	"nonce" uuid NOT NULL,
+	"intent_revision" integer NOT NULL,
+	"issued_at_ms" bigint NOT NULL,
+	"lease_until_ms" bigint NOT NULL,
+	"scope_digest" text NOT NULL,
+	"expected_group_id" bigint NOT NULL,
+	"expected_video_owner_id" bigint,
+	"expected_video_id" bigint,
+	"expected_allocation_nonce" uuid,
+	"unknown_observed_at_ms" bigint,
+	"known_observed_at_ms" bigint,
+	"receipt_owner_id" bigint,
+	"receipt_object_id" bigint,
+	"conflict_observed_at_ms" bigint,
+	CONSTRAINT "vkvi_publication_kind_pk" PRIMARY KEY("publication_id","kind"),
+	CONSTRAINT "vkvi_nonce_uq" UNIQUE("nonce"),
+	CONSTRAINT "vkvi_identity" CHECK (("vk_video_mutation_intents"."kind" IN ('ALLOCATE','UPLOAD','WALL_POST') AND "vk_video_mutation_intents"."nonce"::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' AND "vk_video_mutation_intents"."scope_digest" ~ '^[0-9a-f]{64}$' AND "vk_video_mutation_intents"."expected_group_id" BETWEEN 1 AND 9007199254740991 AND "vk_video_mutation_intents"."intent_revision" BETWEEN 1 AND 46) IS TRUE),
+	CONSTRAINT "vkvi_clock" CHECK (("vk_video_mutation_intents"."issued_at_ms" BETWEEN 0 AND 9007199254740991 AND "vk_video_mutation_intents"."lease_until_ms" BETWEEN 0 AND 9007199254740991 AND "vk_video_mutation_intents"."lease_until_ms" > "vk_video_mutation_intents"."issued_at_ms" AND "vk_video_mutation_intents"."lease_until_ms" - "vk_video_mutation_intents"."issued_at_ms" <= 120000) IS TRUE),
+	CONSTRAINT "vkvi_expected_video" CHECK ((("vk_video_mutation_intents"."kind" = 'ALLOCATE' AND "vk_video_mutation_intents"."expected_video_owner_id" IS NULL AND "vk_video_mutation_intents"."expected_video_id" IS NULL AND "vk_video_mutation_intents"."expected_allocation_nonce" IS NULL) OR ("vk_video_mutation_intents"."kind" IN ('UPLOAD','WALL_POST') AND "vk_video_mutation_intents"."expected_video_owner_id" IS NOT NULL AND "vk_video_mutation_intents"."expected_video_id" IS NOT NULL AND "vk_video_mutation_intents"."expected_allocation_nonce" IS NOT NULL AND "vk_video_mutation_intents"."expected_video_owner_id" = -"vk_video_mutation_intents"."expected_group_id" AND "vk_video_mutation_intents"."expected_video_id" BETWEEN 1 AND 9007199254740991 AND "vk_video_mutation_intents"."expected_allocation_nonce"::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' AND "vk_video_mutation_intents"."expected_allocation_nonce" <> "vk_video_mutation_intents"."nonce")) IS TRUE),
+	CONSTRAINT "vkvi_observation_clock" CHECK ((("vk_video_mutation_intents"."unknown_observed_at_ms" IS NULL OR "vk_video_mutation_intents"."unknown_observed_at_ms" BETWEEN "vk_video_mutation_intents"."issued_at_ms" AND 9007199254740991) AND ("vk_video_mutation_intents"."known_observed_at_ms" IS NULL OR "vk_video_mutation_intents"."known_observed_at_ms" BETWEEN "vk_video_mutation_intents"."issued_at_ms" AND 9007199254740991) AND ("vk_video_mutation_intents"."unknown_observed_at_ms" IS NULL OR "vk_video_mutation_intents"."known_observed_at_ms" IS NULL OR "vk_video_mutation_intents"."unknown_observed_at_ms" <= "vk_video_mutation_intents"."known_observed_at_ms")) IS TRUE),
+	CONSTRAINT "vkvi_receipt" CHECK ((("vk_video_mutation_intents"."known_observed_at_ms" IS NULL AND "vk_video_mutation_intents"."receipt_owner_id" IS NULL AND "vk_video_mutation_intents"."receipt_object_id" IS NULL AND "vk_video_mutation_intents"."conflict_observed_at_ms" IS NULL) OR ("vk_video_mutation_intents"."known_observed_at_ms" IS NOT NULL AND "vk_video_mutation_intents"."receipt_owner_id" IS NOT NULL AND "vk_video_mutation_intents"."receipt_object_id" IS NOT NULL AND "vk_video_mutation_intents"."receipt_owner_id" = -"vk_video_mutation_intents"."expected_group_id" AND "vk_video_mutation_intents"."receipt_object_id" BETWEEN 1 AND 9007199254740991 AND ("vk_video_mutation_intents"."kind" <> 'UPLOAD' OR ("vk_video_mutation_intents"."receipt_owner_id" = "vk_video_mutation_intents"."expected_video_owner_id" AND "vk_video_mutation_intents"."receipt_object_id" = "vk_video_mutation_intents"."expected_video_id")))) IS TRUE),
+	CONSTRAINT "vkvi_conflict_clock" CHECK (("vk_video_mutation_intents"."conflict_observed_at_ms" IS NULL OR ("vk_video_mutation_intents"."known_observed_at_ms" IS NOT NULL AND "vk_video_mutation_intents"."conflict_observed_at_ms" BETWEEN "vk_video_mutation_intents"."known_observed_at_ms" AND 9007199254740991)) IS TRUE)
+);--> statement-breakpoint
+ALTER TABLE "vk_video_mutation_intents" ADD CONSTRAINT "vkvi_stage_fk" FOREIGN KEY ("publication_id") REFERENCES "public"."vk_video_publication_stages"("publication_id") ON DELETE restrict ON UPDATE no action;

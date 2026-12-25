@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import { CreationDestinationDenied, createPost } from '../lib/server/posts.ts';
 import { Client } from 'pg';
 import { reconcilePostPublications } from '../lib/server/publications.ts';

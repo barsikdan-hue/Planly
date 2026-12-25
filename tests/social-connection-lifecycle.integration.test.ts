@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import { Client } from 'pg';
 import { reconcilePostPublicationsInTx } from '../lib/server/publications.ts';
 import { createSocialConnectionLifecycle } from '../lib/server/social-connections/lifecycle.ts';

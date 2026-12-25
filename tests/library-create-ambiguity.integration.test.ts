@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 // Diagnostic only: two declared semantic REDs, before identity representation approval.
 // The route, auth, client parser and PostgreSQL are real. Only delivery of the
 // first committed HTTP response is deterministically suppressed at fetch.

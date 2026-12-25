@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useRef, useState } from 'react';
 import type { InvoiceDto, InvoiceIntent } from '../../lib/contracts/billing.ts';
 
@@ -57,6 +58,10 @@ export function BillingCheckout({ initialInvoice, testMode, intent }: {
       <p>Счёт №{invoice.invId} ожидает подтверждения.</p>
       <button type="submit">Перейти к оплате</button>
     </form>}
+    {invoice?.status === 'PENDING' && <>
+      <p>Подготовка счёта не означает оплату и не меняет срок подписки.</p>
+      <Link href="/#settings" prefetch={false}>Вернуться без оплаты</Link>
+    </>}
     {invoice?.status === 'PAID' && <p role="status">Счёт №{invoice.invId} оплачен.</p>}
     {(invoice || review) && <form action="/billing" method="get"><button type="submit">Обновить статус</button></form>}
   </>;
