@@ -193,6 +193,7 @@ test('replacement invitation pasted into the mounted acceptance page replaces in
     await page.getByLabel('Пароль', { exact: true }).fill(password);
     await page.getByLabel('Принимаю условия').check();
     await page.getByLabel('С политикой ознакомился').check();
+    await page.getByLabel('Согласен получать учебные информационные и рекламные сообщения на указанный TEST-email').check();
     await page.getByLabel('Подтверждение пароля', { exact: true }).fill(`${password}-different`);
     await page.getByRole('button', { name: 'Активировать аккаунт', exact: true }).click();
     await expect(page.locator('.login-error[role="alert"]')).toContainText('Пароли не совпадают');
@@ -200,6 +201,19 @@ test('replacement invitation pasted into the mounted acceptance page replaces in
     await page.getByRole('button', { name: 'Активировать аккаунт', exact: true }).click();
     await expect(page).toHaveURL(`${base}/`);
     expect(await page.evaluate(async expected => (await (await fetch('/api/profile')).json()).email === expected, email)).toBe(true);
+    // The TEST-only opt-in is non-operative; self-service withdrawal is a real
+    // authenticated preference update and must survive a fresh read.
+    await page.goto(`${base}/legal`);
+    await page.getByRole('link', { name: 'Управление учебной маркетинговой отметкой', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Управление учебной маркетинговой отметкой', exact: true })).toBeVisible();
+    await expect(page.getByRole('status')).toContainText('Учебная маркетинговая отметка записана');
+    const withdrawn=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/marketing-consent'&&response.request().method()==='POST');
+    await page.getByRole('button', { name: 'Отозвать учебную отметку', exact: true }).click();
+    expect((await withdrawn).status()).toBe(200);
+    await expect(page.getByRole('status')).toContainText('Учебная маркетинговая отметка отозвана');
+    await page.reload();
+    await expect(page.getByRole('status')).toContainText('Учебная маркетинговая отметка отозвана');
+    await expect(page.getByRole('button', { name: 'Отозвать учебную отметку', exact: true })).toHaveCount(0);
     // Retire the private document before preparing a guest actor. Wiping its
     // cookies while Dashboard requests mount can produce a late 401 redirect
     // that cancels the recipient's public invitation navigation.

@@ -20,13 +20,14 @@ export function legalDocuments() {
     terms: document('test-terms-1', 'TEST. Учебные условия. Только синтетические материалы. Публикации и покупки не выполняются.'),
     policy: document('test-policy-1', 'TEST. Для учебного аккаунта сохраняются тестовый адрес, хеш пароля и отметки о документах. Не вводите реальные данные.'),
     pdConsent: document('test-pd-consent-1', 'TEST. Отдельная добровольная учебная отметка согласия на обработку синтетических данных аккаунта только для проверки фиксации выбора. Не вводите реальные данные. Отказ не мешает создать учебный аккаунт. Отметка не является согласием на обработку реальных данных.'),
-    marketingConsent: document('test-marketing-consent-1', 'TEST. Добровольная учебная отметка выбора информационных и рекламных сообщений на указанный TEST-email. Только фиксация выбора: реальные рассылки не выполняются. Отказ не влияет на доступ к учебному аккаунту. Отметка не является разрешением на реальные рассылки.'),
+    marketingConsent: document('test-marketing-consent-2', 'TEST. Добровольная учебная отметка выбора информационных и рекламных сообщений на указанный TEST-email. Только фиксация выбора: реальные рассылки не выполняются. Отказ не влияет на доступ к учебному аккаунту. После входа учебную отметку можно отозвать на странице управления учебной отметкой. Отметка не является разрешением на реальные рассылки.'),
   };
 }
 
 // Existing rows may contain only the original TEST terms/policy receipt. No retroactive consent.
 type LegacyEnrollmentReceipt = Pick<ReturnType<typeof enrollmentReceipt>, 'terms' | 'policy' | 'source' | 'basis' | 'at'>;
-export type EnrollmentReceipt = LegacyEnrollmentReceipt | ReturnType<typeof enrollmentReceipt>;
+export type TestEnrollmentReceipt = ReturnType<typeof enrollmentReceipt> & { marketingWithdrawal?: { at: string; source: 'self-service'; scope: 'TEST_NON_OPERATIVE' } };
+export type EnrollmentReceipt = LegacyEnrollmentReceipt | TestEnrollmentReceipt;
 export class LegalUnavailable extends Error {}
 
 const edition = z.object({ version: z.string().max(64), hash: z.string().regex(/^[a-f0-9]{64}$/) });

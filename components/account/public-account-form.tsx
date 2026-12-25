@@ -12,11 +12,12 @@ const forms = {
 
 export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
   const form = forms[mode];
-  const legal = useLegal(mode === 'register');
+
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const legal = useLegal(mode === 'register', busy);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const submitting = useRef(false);

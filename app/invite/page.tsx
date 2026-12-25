@@ -5,8 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import '../login/login.css';
 
 export default function InvitePage() {
-  const legal = useLegal(true);
-  const resetLegal = legal.reset;
+
   const [token, setToken] = useState('');
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -14,6 +13,8 @@ export default function InvitePage() {
   const [confirmation, setConfirmation] = useState('');
   const [checking, setChecking] = useState(true);
   const [busy, setBusy] = useState(false);
+  const legal = useLegal(true, busy);
+  const resetLegal = legal.reset;
   const [error, setError] = useState('');
   const [verificationPending, setVerificationPending] = useState(false);
   const activating = useRef(false);

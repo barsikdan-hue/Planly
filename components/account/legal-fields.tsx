@@ -15,7 +15,7 @@ function validDocuments(value: unknown): value is NonNullable<Documents> {
     return typeof doc.version === 'string' && doc.version.startsWith('test-') && typeof doc.hash === 'string' && /^[a-f0-9]{64}$/.test(doc.hash) && typeof doc.text === 'string';
   });
 }
-export function useLegal(required: boolean) {
+export function useLegal(required: boolean, disabled = false) {
   const [docs, setDocs] = useState<Documents>(null);
   const [accepted, accept] = useState(false);
   const [read, acknowledge] = useState(false);
@@ -36,7 +36,7 @@ export function useLegal(required: boolean) {
     marketingConsent: { version: docs.marketingConsent.version, hash: docs.marketingConsent.hash, accepted: marketingConsent },
   } : null;
   const fields = !required ? null : !docs ? <p role="status">Для регистрации нужны действующие документы. Если они недоступны, попробуйте позже.</p> :
-    <fieldset className="legal-fields">
+    <fieldset className="legal-fields" disabled={disabled}>
       <legend>Учебная регистрация · TEST</legend>
       <details><summary>Условия · {docs.terms.version}</summary><p>{docs.terms.text}</p></details>
       <label><input type="checkbox" required checked={accepted} onChange={e => accept(e.target.checked)} /> Принимаю условия</label>
@@ -47,6 +47,7 @@ export function useLegal(required: boolean) {
       <details><summary>Отдельное учебное маркетинговое согласие · {docs.marketingConsent.version}</summary><p>{docs.marketingConsent.text}</p></details>
       <label><input type="checkbox" checked={marketingConsent} onChange={e => chooseMarketingConsent(e.target.checked)} /> Согласен получать учебные информационные и рекламные сообщения на указанный TEST-email</label>
       <p>Обе дополнительные отметки добровольны. Отказ не мешает создать учебный аккаунт. Только фиксация выбора: реальные рассылки не выполняются. Не вводи реальные данные.</p>
+      <p>После входа учебную маркетинговую отметку можно отозвать на странице <a href="/account-consent" target="_blank" rel="noopener noreferrer">управления отметкой (новая вкладка)</a>.</p>
     </fieldset>;
   return { reset, proof, fields, blocked: required && !proof };
 }
