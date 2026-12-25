@@ -149,6 +149,16 @@ for (const scenario of [
   assert.deepEqual(requests[1], requests[0]);
 });
 
+test('only confirmed fresh publication interlock denial releases a pending request for a separate draft', async () => {
+  for (const commitApplied of [undefined, false]) {
+    const cache = storage(), editor = {...blankPost(),text:'Once'};
+    globalThis.fetch = async () => Response.json({error:'blocked',code:'PUBLICATION_DISABLED',commitApplied},{status:503});
+    const plan = {...input,status:'READY' as const,targets:[{provider:'telegram' as const,textOverride:null,scheduledAt:'2099-01-01T10:00:00Z'}]};
+    await assert.rejects(submitPendingCreation(cache,'owner',editorToken,editor,()=>plan,'scheduled'));
+    assert.equal(!!readPendingCreation(cache,'owner'),commitApplied !== false);
+  }
+});
+
 test('only a typed destination rollback frees the composer for a separate draft', async () => {
   for (const code of [undefined, 'POST_DESTINATION_DENIED']) {
     const cache = storage();

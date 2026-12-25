@@ -30,6 +30,13 @@ test('cancelling deletion does not mutate and unlimited is an explicit independe
   const writes = []; await setup(writes);
   button('Удалить агента').props.onClick(); await app.settle(); button('Отменить удаление').props.onClick(); await app.settle();
   assert.equal(writes.length, 0);
-  await button('Бессрочный доступ').props.onClick(); await app.settle();
+  await button('Снять ограничение по дате').props.onClick(); await app.settle();
   assert.deepEqual(writes, [{ action: 'unlimited' }]);
+});
+
+test('manual expiry controls do not imply a free paid subscription',async()=>{
+  await setup([]);const rendered=text(app.tree);
+  assert.match(rendered,/Ручной срок доступа: без ограничения по дате/);
+  assert.match(rendered,/Ручной срок не меняет оплаченный период и не снимает блокировку/);
+  assert.doesNotMatch(rendered,/Бессрочный доступ/);
 });
