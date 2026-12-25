@@ -197,6 +197,13 @@
       "when": 1798179714518,
       "tag": "0027_admin_audit_events",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798189265076,
+      "tag": "0028_vk_video_publication_stages",
+      "breakpoints": true
     }
   ]
 }

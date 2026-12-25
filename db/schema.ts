@@ -22,6 +22,7 @@ import type { LibraryItemDto } from '../lib/contracts/library.ts';
 import type { LibraryBatchIntent, LibraryBatchReceipt } from '../lib/contracts/library-batch.ts';
 import type { MailEnvelope } from '../lib/contracts/account.ts';
 import { adminAuditActions, adminAuditReasons, adminAuditOutcomes } from '../lib/contracts/admin-audit.ts';
+import type { VkVideoStage } from '../lib/server/vk-video/stage-machine.ts';
 
 const createdAt = timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
 const updatedAt = timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
@@ -617,4 +618,55 @@ export const adminAuditEvents = pgTable('admin_audit_events', {
       OR (${table.action} NOT IN ('USER_DELETE','POST_RESCHEDULE') AND ${table.outcome} IN ('DB_COMMITTED','NO_CHANGE'))
     ))
   `),
+]);
+
+// A3 isolated VK video stage facts: no product caller or dispatch transport.
+// RESTRICT preserves evidence even if an old delete cascades through publications.
+export const vkVideoPublicationStages = pgTable('vk_video_publication_stages', {
+  publicationId: text('publication_id').primaryKey().references(() => publications.id, { onDelete: 'restrict' }),
+  userId: text('user_id').notNull(),
+  postId: text('post_id').notNull(),
+  targetId: text('target_id').notNull(),
+  accountId: text('account_id').notNull(),
+  groupId: bigint('group_id', { mode: 'number' }).notNull(),
+  bindingRevision: integer('binding_revision').notNull(),
+  connectionGeneration: integer('connection_generation').notNull(),
+  claimedAttempt: integer('claimed_attempt').notNull(),
+  mediaId: text('media_id').notNull(),
+  mediaSha256: text('media_sha256').notNull(),
+  mediaBytes: integer('media_bytes').notNull(),
+  contentFingerprint: text('content_fingerprint').notNull(),
+  phase: text('phase').$type<VkVideoStage['phase']>().notNull(),
+  revision: integer('revision').notNull(),
+  createdAtMs: bigint('created_at_ms', { mode: 'number' }).notNull(),
+  updatedAtMs: bigint('updated_at_ms', { mode: 'number' }).notNull(),
+  deadlineAtMs: bigint('deadline_at_ms', { mode: 'number' }).notNull(),
+  leaseId: uuid('lease_id'),
+  leaseKind: text('lease_kind').$type<NonNullable<VkVideoStage['lease']>['kind']>(),
+  leaseUntilMs: bigint('lease_until_ms', { mode: 'number' }),
+  nextReadAt: bigint('next_read_at_ms', { mode: 'number' }),
+  readAttempts: integer('read_attempts').notNull(),
+  videoOwnerId: bigint('video_owner_id', { mode: 'number' }),
+  videoId: bigint('video_id', { mode: 'number' }),
+  allocationNonce: uuid('allocation_nonce'),
+  wallOwnerId: bigint('wall_owner_id', { mode: 'number' }),
+  wallPostId: bigint('wall_post_id', { mode: 'number' }),
+  uploadConfirmed: boolean('upload_confirmed').notNull(),
+  readyObserved: boolean('ready_observed').notNull(),
+  confirmedAtMs: bigint('confirmed_at_ms', { mode: 'number' }),
+  reason: text('reason').$type<NonNullable<VkVideoStage['reason']>>(),
+}, table => [
+  index('vkvs_user_publication_idx').on(table.userId, table.publicationId),
+  index('vkvs_due_read_idx').on(table.nextReadAt, table.publicationId).where(sql`${table.nextReadAt} IS NOT NULL`),
+  check('vkvs_scope', sql`(${table.publicationId} ~ '^[A-Za-z0-9._:-]{1,128}$' AND ${table.userId} ~ '^[A-Za-z0-9._:-]{1,128}$' AND ${table.postId} ~ '^[A-Za-z0-9._:-]{1,128}$' AND ${table.targetId} ~ '^[A-Za-z0-9._:-]{1,128}$' AND ${table.accountId} ~ '^[A-Za-z0-9._:-]{1,128}$' AND ${table.mediaId} ~ '^[A-Za-z0-9._:-]{1,128}$' AND ${table.groupId} BETWEEN 1 AND 9007199254740991 AND ${table.bindingRevision} >= 0 AND ${table.connectionGeneration} >= 0 AND ${table.claimedAttempt} >= 1 AND ${table.mediaBytes} BETWEEN 1 AND 20971520 AND ${table.mediaSha256} ~ '^[0-9a-f]{64}$' AND ${table.contentFingerprint} ~ '^[0-9a-f]{64}$') IS TRUE`),
+  check('vkvs_phase_counts', sql`(${table.phase} IN ('PRECHECK','ALLOCATING','ALLOCATED','UPLOAD_IN_FLIGHT','PROCESSING','PROCESSING_READ_IN_FLIGHT','UPLOAD_UNCERTAIN','UPLOAD_UNCERTAIN_READ_IN_FLIGHT','VIDEO_READY','WALL_IN_FLIGHT','WALL_READBACK','WALL_READBACK_IN_FLIGHT','PUBLISHED','CANCELLED','REVIEW_REQUIRED','AMBIGUOUS_DELIVERY') AND ${table.revision} BETWEEN 0 AND 46 AND ${table.readAttempts} BETWEEN 0 AND 20) IS TRUE`),
+  check('vkvs_clock', sql`(${table.createdAtMs} BETWEEN 0 AND 9007199254740991 AND ${table.updatedAtMs} BETWEEN 0 AND 9007199254740991 AND ${table.deadlineAtMs} BETWEEN 0 AND 9007199254740991 AND ${table.deadlineAtMs} = ${table.createdAtMs} + 600000 AND ${table.updatedAtMs} >= ${table.createdAtMs} AND (${table.phase} IN ('PUBLISHED','CANCELLED','REVIEW_REQUIRED','AMBIGUOUS_DELIVERY') OR ${table.updatedAtMs} < ${table.deadlineAtMs})) IS TRUE`),
+  check('vkvs_lease', sql`((${table.leaseId} IS NOT NULL AND ${table.leaseKind} IS NOT NULL AND ${table.leaseUntilMs} IS NOT NULL AND ${table.leaseId}::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' AND ${table.leaseUntilMs} BETWEEN 0 AND 9007199254740991 AND ${table.leaseUntilMs} > ${table.updatedAtMs} AND ${table.leaseUntilMs} <= ${table.deadlineAtMs} AND ((${table.phase} = 'ALLOCATING' AND ${table.leaseKind} = 'ALLOCATE') OR (${table.phase} = 'UPLOAD_IN_FLIGHT' AND ${table.leaseKind} = 'UPLOAD') OR (${table.phase} = 'PROCESSING_READ_IN_FLIGHT' AND ${table.leaseKind} = 'READ_VIDEO') OR (${table.phase} = 'UPLOAD_UNCERTAIN_READ_IN_FLIGHT' AND ${table.leaseKind} = 'READ_VIDEO') OR (${table.phase} = 'WALL_IN_FLIGHT' AND ${table.leaseKind} = 'WALL_POST') OR (${table.phase} = 'WALL_READBACK_IN_FLIGHT' AND ${table.leaseKind} = 'READ_WALL')) AND ${table.leaseUntilMs} - ${table.updatedAtMs} <= CASE WHEN ${table.leaseKind} IN ('READ_VIDEO','READ_WALL') THEN 15000 ELSE 120000 END) OR (${table.leaseId} IS NULL AND ${table.leaseKind} IS NULL AND ${table.leaseUntilMs} IS NULL AND NOT (${table.phase} IN ('ALLOCATING','UPLOAD_IN_FLIGHT','PROCESSING_READ_IN_FLIGHT','UPLOAD_UNCERTAIN_READ_IN_FLIGHT','WALL_IN_FLIGHT','WALL_READBACK_IN_FLIGHT')))) IS TRUE`),
+  check('vkvs_due', sql`((${table.phase} IN ('PROCESSING','UPLOAD_UNCERTAIN','WALL_READBACK') AND ${table.nextReadAt} IS NOT NULL AND ${table.nextReadAt} BETWEEN 0 AND 9007199254740991 AND ${table.nextReadAt} >= ${table.updatedAtMs} AND ${table.nextReadAt} < ${table.deadlineAtMs} AND ${table.readAttempts} < 20) OR (NOT (${table.phase} IN ('PROCESSING','UPLOAD_UNCERTAIN','WALL_READBACK')) AND ${table.nextReadAt} IS NULL)) IS TRUE`),
+  check('vkvs_video_receipt', sql`((${table.videoOwnerId} IS NULL AND ${table.videoId} IS NULL AND ${table.allocationNonce} IS NULL) OR (${table.videoOwnerId} IS NOT NULL AND ${table.videoId} IS NOT NULL AND ${table.allocationNonce} IS NOT NULL AND ${table.videoOwnerId} = -${table.groupId} AND ${table.videoId} BETWEEN 1 AND 9007199254740991 AND ${table.allocationNonce}::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')) IS TRUE`),
+  check('vkvs_wall_receipt', sql`((${table.wallOwnerId} IS NULL AND ${table.wallPostId} IS NULL) OR (${table.wallOwnerId} IS NOT NULL AND ${table.wallPostId} IS NOT NULL AND ${table.wallOwnerId} = -${table.groupId} AND ${table.wallPostId} BETWEEN 1 AND 9007199254740991 AND ${table.videoId} IS NOT NULL AND ${table.uploadConfirmed} AND ${table.readyObserved})) IS TRUE`),
+  check('vkvs_fact_scope', sql`((NOT (${table.uploadConfirmed} OR ${table.readyObserved}) OR ${table.videoId} IS NOT NULL)) IS TRUE`),
+  check('vkvs_confirmation', sql`((${table.phase} = 'PUBLISHED' AND ${table.wallPostId} IS NOT NULL AND ${table.confirmedAtMs} IS NOT NULL AND ${table.confirmedAtMs} BETWEEN 0 AND 9007199254740991 AND ${table.confirmedAtMs} = ${table.updatedAtMs} AND ${table.confirmedAtMs} < ${table.deadlineAtMs} AND ${table.reason} IS NULL) OR (${table.phase} <> 'PUBLISHED' AND ${table.confirmedAtMs} IS NULL)) IS TRUE`),
+  check('vkvs_reason', sql`((${table.phase} IN ('UPLOAD_UNCERTAIN','UPLOAD_UNCERTAIN_READ_IN_FLIGHT') AND ${table.reason} IS NOT NULL AND ${table.reason} = 'UPLOAD_UNCERTAIN') OR (${table.phase} IN ('CANCELLED','REVIEW_REQUIRED','AMBIGUOUS_DELIVERY') AND ${table.reason} IS NOT NULL AND ${table.reason} IN ('CANCEL_REQUESTED','AUTHORIZATION_CHANGED','FEATURE_DISABLED','UPLOAD_PROOF_LOST','ALLOCATION_UNCERTAIN','UPLOAD_UNCERTAIN','WALL_UNCERTAIN','ALLOCATION_UPLOAD_PROOF_MISSING','VIDEO_READ_UNVERIFIED','WALL_READ_UNVERIFIED','DEADLINE_EXPIRED','READ_BUDGET_EXHAUSTED')) OR (NOT (${table.phase} IN ('CANCELLED','REVIEW_REQUIRED','AMBIGUOUS_DELIVERY','UPLOAD_UNCERTAIN','UPLOAD_UNCERTAIN_READ_IN_FLIGHT')) AND ${table.reason} IS NULL)) IS TRUE`),
+  check('vkvs_phase_shape', sql`((${table.phase} IN ('PRECHECK','ALLOCATING') AND ${table.videoId} IS NULL AND ${table.wallPostId} IS NULL AND NOT ${table.uploadConfirmed} AND NOT ${table.readyObserved} AND ${table.readAttempts} = 0) OR (${table.phase} IN ('ALLOCATED','UPLOAD_IN_FLIGHT','UPLOAD_UNCERTAIN','UPLOAD_UNCERTAIN_READ_IN_FLIGHT') AND ${table.videoId} IS NOT NULL AND ${table.wallPostId} IS NULL AND NOT ${table.uploadConfirmed} AND NOT ${table.readyObserved}) OR (${table.phase} IN ('PROCESSING','PROCESSING_READ_IN_FLIGHT') AND ${table.videoId} IS NOT NULL AND ${table.wallPostId} IS NULL AND ${table.uploadConfirmed} AND NOT ${table.readyObserved}) OR (${table.phase} IN ('VIDEO_READY','WALL_IN_FLIGHT') AND ${table.videoId} IS NOT NULL AND ${table.wallPostId} IS NULL AND ${table.uploadConfirmed} AND ${table.readyObserved}) OR (${table.phase} IN ('WALL_READBACK','WALL_READBACK_IN_FLIGHT','PUBLISHED') AND ${table.wallPostId} IS NOT NULL AND ${table.videoId} IS NOT NULL AND ${table.uploadConfirmed} AND ${table.readyObserved}) OR (${table.phase} = 'CANCELLED' AND ${table.videoId} IS NULL AND ${table.wallPostId} IS NULL AND NOT ${table.uploadConfirmed} AND NOT ${table.readyObserved} AND ${table.revision} = 1 AND ${table.readAttempts} = 0 AND ${table.reason} IS NOT NULL AND ${table.reason} = 'CANCEL_REQUESTED') OR ${table.phase} IN ('REVIEW_REQUIRED','AMBIGUOUS_DELIVERY')) IS TRUE`),
 ]);
