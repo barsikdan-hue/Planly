@@ -10,7 +10,8 @@ import { Card, SocialIcon, Action, Empty } from './common';
 import { networkNames, type Post, type Network, type Media, type Status, validatePost } from '@/lib/planner';
 import { orderedPostMedia } from '@/lib/post-media';
 import type { EditorUiIntent } from '@/lib/client/editor-recovery';
-import type { SocialAccountDto } from '@/lib/contracts/planner';
+import { isSocialAccountUsable, toDbProvider, type SocialAccountDto } from '@/lib/contracts/planner';
+import { validatePublicationContent } from '@/lib/publication-content';
 export type ComposerUploadControl = {
     busy: boolean;
     addFiles: (files: FileList | File[]) => Promise<void>;
@@ -30,11 +31,12 @@ export type ComposerProps = {
     publishNow: (post: Post) => void;
     saving?: boolean;
     quick?: boolean;
+    calendar?: boolean;
     expand?: () => void;
     editBlockedReason?: string | null;
     duplicatePost?: (post: Post) => void;
 };
-export function Composer({ draft, publishMode: controlledMode, onPublishModeChange, setDraft, media, upload, uploadControl, save, publishNow, accounts, previewAccounts, vkAccount, saving = false, quick = false, expand, editBlockedReason, duplicatePost }: ComposerProps) {
+export function Composer({ draft, publishMode: controlledMode, onPublishModeChange, setDraft, media, upload, uploadControl, save, publishNow, accounts, previewAccounts, vkAccount, saving = false, quick = false, calendar = false, expand, editBlockedReason, duplicatePost }: ComposerProps) {
     const uid = useId();
     const [preview, setPreview] = useState<Network>('telegram');
     const destination = previewAccounts?.find(account => account.provider === preview);
@@ -43,16 +45,52 @@ export function Composer({ draft, publishMode: controlledMode, onPublishModeChan
         : destination?.displayName?.trim() || networkNames[preview];
     const [variant, setVariant] = useState<Network | 'common'>('common');
     const [picker, setPicker] = useState(false);
+    type PendingSend = { post: Post; destinationKey: string };
+    const [confirming, setConfirming] = useState<PendingSend | null>(null);
+    const pendingSend = useRef<PendingSend | null>(null);
+    const destinations = draft.networks.map(network => {
+        const matches = previewAccounts?.filter(a => a.provider === network && isSocialAccountUsable(a)) ?? [];
+        const account = matches.length === 1 ? matches[0] : undefined;
+        const id = account?.providerAccountId?.trim() || '';
+        return { network, id, revision: account?.connection?.bindingRevision, name: account?.displayName?.trim() || id };
+    });
+    const unresolved = destinations.filter(d => !d.id);
+    const destinationKey = JSON.stringify(destinations);
+    const cancelSend = () => { pendingSend.current = null; setConfirming(null); };
+
     const [pendingUploads, setPendingUploads] = useState(0);
     const busy = uploadControl ? uploadControl.busy : pendingUploads > 0;
     const [localPublishMode, setLocalPublishMode] = useState<'now' | 'scheduled'>(() => draft.status === 'scheduled' ? 'scheduled' : 'now');
     const publishMode = controlledMode ?? localPublishMode;
     const setPublishMode = onPublishModeChange ?? setLocalPublishMode;
+    const attached = orderedPostMedia(draft.mediaIds, media);
+    // Use the same publication validator as the server for known editor metadata.
+    // If selected media has not loaded at all, do not misclassify it as an
+    // empty/text-only post. Missing metadata and dimensions remain server-checked.
+    const knownMedia = attached.map(item => ({ mimeType: item.type, byteSize: item.size }));
+    const canPreflight = attached.length > 0 || (!draft.mediaIds.length && (!!draft.text.trim() || draft.networks.some(network => !!draft.overrides[network]?.trim())));
+    const contentIssues = canPreflight ? draft.networks.flatMap(network => {
+        const issue = validatePublicationContent(toDbProvider(network), draft.overrides[network] ?? draft.text.trim(), knownMedia);
+        return issue ? [{ network, ...issue }] : [];
+    }) : [];
+    const vkVideoSelected = draft.networks.includes('vk') && attached.some(item => item.type.startsWith('video/'));
+    const contentBlocked = contentIssues.length > 0 || vkVideoSelected;
+    const cannotSchedule = busy || saving || contentBlocked;
+    const cannotSend = cannotSchedule || !draft.networks.length || draft.networks.some(network => !accounts[network]);
+    const requestSend = () => {
+        if (cannotSend) return;
+        pendingSend.current = { post: draft, destinationKey };
+        setConfirming(pendingSend.current);
+    };
+    const confirmSend = () => {
+        const pending = pendingSend.current;
+        cancelSend();
+        if (pending?.post === draft && pending.destinationKey === destinationKey && !cannotSend && !unresolved.length) publishNow(draft);
+    };
     const input = useRef<HTMLInputElement>(null);
     const mounted = useRef(true);
     useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
     const patch = (p: Partial<Post>) => setDraft(current => ({ ...current, ...p }));
-    const attached = orderedPostMedia(draft.mediaIds, media);
     const blockedReason = draft.id ? (editBlockedReason === undefined ? draft.editBlockedReason : editBlockedReason) : null;
     if (blockedReason) return <Card title="Просмотр поста" className="readonly-composer">
         <p className="mini-note" role="status">{blockedReason}</p>
@@ -77,10 +115,15 @@ export function Composer({ draft, publishMode: controlledMode, onPublishModeChan
     finally {
         if (mounted.current) setPendingUploads(current => current - 1);
     } };
-    const submit = (status: Status) => { const error = validatePost(draft, status); if (error) {
-        toast.error(error);
-        return;
-    } save(draft, status); };
+    const submit = (status: Status) => {
+        if (status === 'scheduled' && contentBlocked) {
+            toast.error(contentIssues[0]?.message ?? 'VK: видео пока не поддерживается.');
+            return;
+        }
+        const error = validatePost(draft, status);
+        if (error) { toast.error(error); return; }
+        save(draft, status);
+    };
     const editor = <><label className="sr-only" htmlFor={quick ? 'quick-text' : 'post-text'}>Текст публикации</label><textarea id={quick ? 'quick-text' : 'post-text'} placeholder="О чём расскажем сегодня?" disabled={saving} value={variant === 'common' ? draft.text : (draft.overrides[variant] ?? draft.text)} onChange={e => changeText(e.target.value)} className={quick ? 'quick-text' : 'editor-text'} maxLength={20000}/><div className="editor-toolbar"><div><Button variant="ghost" size="icon" aria-label="Добавить фото" title="Добавить фото" onClick={() => input.current?.click()}><ImageIcon size={19}/></Button><Button variant="ghost" size="icon" aria-label="Добавить видео" title="Добавить видео" onClick={() => input.current?.click()}><Video size={19}/></Button><Button variant="ghost" size="icon" aria-label="Добавить хештег" title="Добавить хештег" onClick={() => changeText(`${variant === 'common' ? draft.text : (draft.overrides[variant] ?? draft.text)}\n#недвижимость #сочи`)}><Hash size={18}/></Button><span className="toolbar-divider"/></div><span className="char-count">{(variant === 'common' ? draft.text : (draft.overrides[variant] ?? draft.text)).length} символов</span></div></>;
     const targets = <>
         <div className="network-choices">{(Object.keys(networkNames) as Network[]).map(n => <label className={`network-choice ${draft.networks.includes(n) ? 'selected' : ''}`} key={n}><Checkbox checked={draft.networks.includes(n)} onCheckedChange={checked => { if (!checked && variant === n)
@@ -90,9 +133,47 @@ export function Composer({ draft, publishMode: controlledMode, onPublishModeChan
                 ? <>Сообщество VK · {vkAccount.displayName} · ID {vkAccount.providerAccountId.replace(/^-/, '')}</>
                 : 'Подключи сообщество VK в разделе «Соцсети», чтобы запланировать отправку.'}
         </p>}
+        <p className="mini-note composer-format-note">Публикация: Telegram/MAX — JPG, PNG, MP4; VK — JPG, PNG (без видео). WebP/WebM — только хранение.</p>
+        {contentBlocked && <div className="composer-content-warning" role="status" data-publication-preflight="blocked">
+            <strong>Этот вариант пока нельзя запланировать или отправить.</strong>
+            {!!contentIssues.length && <ul>{contentIssues.map(issue => <li key={issue.network}>{issue.message}</li>)}</ul>}
+            {vkVideoSelected && <p>Видео в VK через Lentaro пока не публикуется. Сними выбор VK самостоятельно или замени видео.</p>}
+            <p>Выбранные площадки не изменены. Исправь текст или файлы либо сам измени выбор площадок. Черновик можно сохранить в редакторе.</p>
+        </div>}
     </>;
-    const timing = <div className="date-inputs"><label><span className="sr-only">Дата публикации</span><input aria-label="Дата публикации" type="date" value={draft.date} onChange={e => patch({ date: e.target.value })}/></label><label><span className="sr-only">Время публикации МСК</span><input aria-label="Время публикации МСК" type="time" value={draft.time} onChange={e => patch({ time: e.target.value })}/></label></div>;
-    return <><input ref={input} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" multiple hidden onChange={e => { if (e.target.files)
-        void addFiles(e.target.files); e.target.value = ''; }}/>{quick ? <Card title={<><span className="title-icon"><FilePen /></span>Быстрое создание поста</>} action={<Button variant="ghost" className="text-link" onClick={expand}>Открыть редактор</Button>} className="quick-create"><div className="quick-layout"><div className="quick-editor">{editor}{attached.length > 0 && <div className="attachment-chips">{attached.map(m => <span key={m.id}>{m.name}<button aria-label={`Убрать ${m.name}`} onClick={() => patch({ mediaIds: draft.mediaIds.filter(id => id !== m.id) })}><X size={12}/></button></span>)}</div>}</div><div className="quick-controls"><label className="field-label">Куда публикуем</label>{targets}{timing}<Action onClick={() => submit('scheduled')} disabled={busy || saving}><Send size={16}/>Запланировать</Action><Action secondary onClick={()=>publishNow(draft)} disabled={busy || saving || !draft.networks.length || draft.networks.some(network=>!accounts[network])}>Опубликовать сейчас</Action><span className="mini-note">Московское время · публикацию выполнит серверный планировщик</span></div></div></Card> : <div className="composer-layout"><div className="compose-main"><Card title="Текст публикации" action={<span className="subtle-label">Один пост — несколько площадок</span>}><Tabs value={variant} onValueChange={v => setVariant(v as Network | 'common')}><TabsList aria-label="Текст для соцсети" className="text-tabs"><TabsTrigger value="common" aria-controls={uid + "-text"} id={uid + "-text-" + "common"}>Общий текст</TabsTrigger>{draft.networks.map(n => <TabsTrigger key={n} value={n} aria-controls={uid + "-text"} id={uid + "-text-" + n}>{networkNames[n]}</TabsTrigger>)}</TabsList></Tabs><div role="tabpanel" tabIndex={0} id={uid + "-text"} aria-labelledby={uid + "-text-" + variant} className="editor-box">{editor}</div></Card><Card title="Медиа" action={<span className="subtle-label">Фото и видео</span>}><div className="media-drop" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }}><Upload size={24}/><p>Перетащи файлы сюда или <button className="inline-link" onClick={() => input.current?.click()}>выбери на компьютере</button></p><small>JPG, PNG, WebP, MP4, WebM · до 20 МБ на файл</small></div>{attached.length > 0 && <div className="attached-media">{attached.map(m => <div key={m.id}>{m.type.startsWith('video/') ? <video src={m.url} muted/> : <img src={m.url} alt={m.name}/>}<button onClick={() => patch({ mediaIds: draft.mediaIds.filter(id => id !== m.id) })} aria-label={`Убрать ${m.name}`}><X size={14}/></button></div>)}</div>}<Button variant="ghost" className="text-link" onClick={() => setPicker(true)}><Plus size={15}/>Из медиатеки</Button></Card><Card title="Публикация"><label className="field-label">Выбери соцсети</label>{targets}<label className="field-label">Когда публикуем</label><Tabs value={publishMode} onValueChange={value => setPublishMode(value as 'now' | 'scheduled')} className="when-line"><TabsList aria-label="Когда публиковать"><TabsTrigger value="now" aria-controls={uid + "-time"} id={uid + "-time-" + "now"}>Сейчас</TabsTrigger><TabsTrigger value="scheduled" aria-controls={uid + "-time"} id={uid + "-time-" + "scheduled"}>Запланировать</TabsTrigger></TabsList></Tabs><div role="tabpanel" tabIndex={0} id={uid + "-time"} aria-labelledby={uid + "-time-" + publishMode}>{publishMode === 'scheduled' ? <>{timing}<p className="mini-note">Московское время · UTC+3. Lentaro сохранит расписание и передаст пост серверному планировщику.</p></> : <p className="mini-note">Публикация начнётся после подтверждения.</p>}</div><div className="composer-actions"><Action secondary onClick={() => submit('draft')} disabled={busy || saving}><Bookmark size={16}/>{draft.id && (draft.status === 'scheduled' || draft.status === 'held') ? 'Снять с расписания и сохранить черновик' : 'Сохранить черновик'}</Action>{publishMode === 'scheduled' ? <Action onClick={() => submit('scheduled')} disabled={busy || saving}><Send size={16}/>Запланировать</Action> : <Action onClick={()=>publishNow(draft)} disabled={busy || saving || !draft.networks.length || draft.networks.some(network=>!accounts[network])}><Send size={16}/>Опубликовать сейчас</Action>}</div></Card></div><aside className="preview-column"><div className="preview-heading"><Eye size={18}/><h2>Предпросмотр</h2><span>В реальном времени</span></div><Tabs value={preview} onValueChange={v => setPreview(v as Network)}><TabsList aria-label="Предпросмотр публикации" className="preview-tabs">{(Object.keys(networkNames) as Network[]).map(n => <TabsTrigger value={n} key={n} aria-controls={uid + "-preview"} id={uid + "-preview-" + n}>{networkNames[n]}</TabsTrigger>)}</TabsList></Tabs><div role="tabpanel" tabIndex={0} id={uid + "-preview"} aria-labelledby={uid + "-preview-" + preview} className={`social-preview ${preview}`}><div className="preview-account"><span className="account-avatar" aria-hidden="true">{previewLabel.slice(0, 1)}</span><div><strong>{previewLabel}</strong><small>{networkNames[preview]}</small></div><SocialIcon network={preview} small/></div><div className="preview-text">{draft.overrides[preview] ?? draft.text ?? ''}{!(draft.overrides[preview] ?? draft.text) && <span className="muted">Здесь появится твой пост…</span>}</div>{attached.map(m => m.type.startsWith('video/') ? <video key={m.id} controls src={m.url} className="preview-media"/> : <img key={m.id} src={m.url} alt={m.name} className="preview-media"/>)}<div className="preview-reactions"><span><Heart size={16}/> —</span><span><MessageCircle size={16}/> —</span><span><Eye size={16}/> —</span><small>{publishMode === 'scheduled' && draft.date && draft.time ? draft.time + ' МСК' : null}</small></div></div><div className="preview-note"><Check size={17}/><p>Проверь текст и медиа перед публикацией. Вид поста на площадке может отличаться.</p></div></aside></div>}<Dialog open={picker} onOpenChange={setPicker}><DialogContent><DialogTitle>Выбрать из медиатеки</DialogTitle><DialogDescription>Добавь фото или видео к публикации.</DialogDescription>{media.length ? <div className="media-picker-grid">{media.map(m => <button className={draft.mediaIds.includes(m.id) ? 'active' : ''} key={m.id} onClick={() => patch({ mediaIds: draft.mediaIds.includes(m.id) ? draft.mediaIds.filter(id => id !== m.id) : [...draft.mediaIds, m.id] })}>{m.type.startsWith('video/') ? <video src={m.url} muted/> : <img src={m.url} alt={m.name}/>}<span>{m.name}</span>{draft.mediaIds.includes(m.id) && <Check size={18}/>}</button>)}</div> : <Empty title="Медиатека пока пуста" description="Загрузи первый файл с компьютера."/>}<Action onClick={() => setPicker(false)}>Готово</Action></DialogContent></Dialog></>;
+    const changeTiming = (field: 'date' | 'time', value: string) => {
+        if (value === draft[field]) return;
+        // Calendar date/time are visible even when the shared editor is in Now mode.
+        // An actual timing change explicitly selects scheduling; preserve this intent
+        // in the existing owner-bound editor state before expanding the full editor.
+        if (calendar) setPublishMode('scheduled');
+        patch({ [field]: value });
+    };
+    const timing = <div className="date-inputs"><label><span className="sr-only">Дата публикации</span><input aria-label="Дата публикации" type="date" value={draft.date} onChange={e => changeTiming('date', e.target.value)}/></label><label><span className="sr-only">Время публикации МСК</span><input aria-label="Время публикации МСК" type="time" value={draft.time} onChange={e => changeTiming('time', e.target.value)}/></label></div>;
+    const calendarEditor = calendar && <div className="calendar-compose">
+        <label className="field-label" htmlFor="post-text">Текст публикации</label>
+        <div className="calendar-text-box">{editor}</div>
+        {draft.networks.some(n => draft.overrides[n] !== undefined) && <p className="mini-note">Для площадок есть отдельные тексты. Проверить и изменить их можно в полном редакторе.</p>}
+        {attached.length > 0 && <div className="calendar-attachments">{attached.map(m => <div key={m.id}>
+            {m.type.startsWith('video/') ? <video src={m.url} controls preload="metadata"/> : <img src={m.url} alt={m.name}/>}
+            <button type="button" onClick={() => patch({ mediaIds: draft.mediaIds.filter(id => id !== m.id) })} aria-label={`Убрать ${m.name}`}><X size={15}/></button>
+        </div>)}</div>}
+        <Button type="button" variant="outline" className="calendar-media-pick" onClick={() => setPicker(true)}><ImageIcon size={16}/>Из медиатеки</Button>
+        <fieldset><legend>Площадки</legend>{targets}</fieldset>
+        <fieldset><legend>Дата и время · МСК</legend>{timing}</fieldset>
+        <div className="calendar-compose-actions">
+            <Action onClick={() => submit('scheduled')} disabled={cannotSchedule}><Send size={16}/>Запланировать</Action>
+            <Action secondary onClick={() => submit('draft')} disabled={busy || saving}><Bookmark size={16}/>{draft.id && (draft.status === 'scheduled' || draft.status === 'held') ? 'Снять с расписания и сохранить черновик' : 'Сохранить черновик'}</Action>
+            <Button type="button" variant="ghost" onClick={requestSend} disabled={cannotSend}>Опубликовать сейчас</Button>
+        </div>
+        {expand && <Button type="button" variant="ghost" onClick={expand}>Полный редактор</Button>}
+    </div>;
+    return <><Dialog open={!!confirming} onOpenChange={open => { if (!open) cancelSend(); }}>
+        <DialogContent><DialogTitle>Отправить пост сейчас?</DialogTitle>
+            <DialogDescription>{contentBlocked ? 'Текущий вариант несовместим с выбранными площадками. Закрой окно и проверь публикацию. Этот запрос не отправлен.' : unresolved.length ? 'Не удалось подтвердить, куда отправится пост: ' + unresolved.map(d => networkNames[d.network]).join(', ') + '. Проверьте подключение в разделе «Мои соцсети». Ничего не отправлено.' : 'Пост будет передан в очередь на публикацию: ' + destinations.map(d => networkNames[d.network] + ': ' + (d.name === d.id ? d.id : d.name + ' (' + d.id + ')')).join('; ') + '.'}</DialogDescription>
+            <Button type="button" variant="outline" onClick={cancelSend}>Отмена</Button>
+            <Button type="button" onClick={confirmSend} disabled={cannotSend || !!unresolved.length || confirming?.post !== draft || confirming?.destinationKey !== destinationKey}>Отправить сейчас</Button>
+        </DialogContent></Dialog><input ref={input} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" multiple hidden onChange={e => { if (e.target.files)
+        void addFiles(e.target.files); e.target.value = ''; }}/>{calendar ? calendarEditor : quick ? <Card title={<><span className="title-icon"><FilePen /></span>Быстрое создание поста</>} action={<Button variant="ghost" className="text-link" onClick={expand}>Открыть редактор</Button>} className="quick-create"><div className="quick-layout"><div className="quick-editor">{editor}{attached.length > 0 && <div className="attachment-chips">{attached.map(m => <span key={m.id}>{m.name}<button aria-label={`Убрать ${m.name}`} onClick={() => patch({ mediaIds: draft.mediaIds.filter(id => id !== m.id) })}><X size={12}/></button></span>)}</div>}</div><div className="quick-controls"><label className="field-label">Куда публикуем</label>{targets}{timing}<Action onClick={() => submit('scheduled')} disabled={cannotSchedule}><Send size={16}/>Запланировать</Action><Action secondary onClick={requestSend} disabled={cannotSend}>Опубликовать сейчас</Action><span className="mini-note">Московское время · публикацию выполнит серверный планировщик</span></div></div></Card> : <div className="composer-layout"><div className="compose-main"><Card title="Текст публикации" action={<span className="subtle-label">Один пост — несколько площадок</span>}><Tabs value={variant} onValueChange={v => setVariant(v as Network | 'common')}><TabsList aria-label="Текст для соцсети" className="text-tabs"><TabsTrigger value="common" aria-controls={uid + "-text"} id={uid + "-text-" + "common"}>Общий текст</TabsTrigger>{draft.networks.map(n => <TabsTrigger key={n} value={n} aria-controls={uid + "-text"} id={uid + "-text-" + n}>{networkNames[n]}</TabsTrigger>)}</TabsList></Tabs><div role="tabpanel" tabIndex={0} id={uid + "-text"} aria-labelledby={uid + "-text-" + variant} className="editor-box">{editor}</div></Card><Card title="Медиа" action={<span className="subtle-label">Фото и видео</span>}><div className="media-drop" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }}><Upload size={24}/><p>Перетащи файлы сюда или <button className="inline-link" onClick={() => input.current?.click()}>выбери на компьютере</button></p><small>Для медиатеки: JPG, PNG, WebP, MP4, WebM · до 20 МБ на файл. Форматы публикации указаны у площадок ниже.</small></div>{attached.length > 0 && <div className="attached-media">{attached.map(m => <div key={m.id}>{m.type.startsWith('video/') ? <video src={m.url} muted/> : <img src={m.url} alt={m.name}/>}<button onClick={() => patch({ mediaIds: draft.mediaIds.filter(id => id !== m.id) })} aria-label={`Убрать ${m.name}`}><X size={14}/></button></div>)}</div>}<Button variant="ghost" className="text-link" onClick={() => setPicker(true)}><Plus size={15}/>Из медиатеки</Button></Card><Card title="Публикация"><label className="field-label">Выбери соцсети</label>{targets}<label className="field-label">Когда публикуем</label><Tabs value={publishMode} onValueChange={value => setPublishMode(value as 'now' | 'scheduled')} className="when-line"><TabsList aria-label="Когда публиковать"><TabsTrigger value="now" aria-controls={uid + "-time"} id={uid + "-time-" + "now"}>Сейчас</TabsTrigger><TabsTrigger value="scheduled" aria-controls={uid + "-time"} id={uid + "-time-" + "scheduled"}>Запланировать</TabsTrigger></TabsList></Tabs><div role="tabpanel" tabIndex={0} id={uid + "-time"} aria-labelledby={uid + "-time-" + publishMode}>{publishMode === 'scheduled' ? <>{timing}<p className="mini-note">Московское время · UTC+3. Lentaro сохранит расписание и передаст пост серверному планировщику.</p></> : <p className="mini-note">Публикация начнётся после подтверждения.</p>}</div><div className="composer-actions"><Action secondary onClick={() => submit('draft')} disabled={busy || saving}><Bookmark size={16}/>{draft.id && (draft.status === 'scheduled' || draft.status === 'held') ? 'Снять с расписания и сохранить черновик' : 'Сохранить черновик'}</Action>{publishMode === 'scheduled' ? <Action onClick={() => submit('scheduled')} disabled={cannotSchedule}><Send size={16}/>Запланировать</Action> : <Action onClick={requestSend} disabled={cannotSend}><Send size={16}/>Опубликовать сейчас</Action>}</div></Card></div><aside className="preview-column"><div className="preview-heading"><Eye size={18}/><h2>Предпросмотр</h2><span>В реальном времени</span></div><Tabs value={preview} onValueChange={v => setPreview(v as Network)}><TabsList aria-label="Предпросмотр публикации" className="preview-tabs">{(Object.keys(networkNames) as Network[]).map(n => <TabsTrigger value={n} key={n} aria-controls={uid + "-preview"} id={uid + "-preview-" + n}>{networkNames[n]}</TabsTrigger>)}</TabsList></Tabs><div role="tabpanel" tabIndex={0} id={uid + "-preview"} aria-labelledby={uid + "-preview-" + preview} className={`social-preview ${preview}`}><div className="preview-account"><span className="account-avatar" aria-hidden="true">{previewLabel.slice(0, 1)}</span><div><strong>{previewLabel}</strong><small>{networkNames[preview]}</small></div><SocialIcon network={preview} small/></div><div className="preview-text">{draft.overrides[preview] ?? draft.text ?? ''}{!(draft.overrides[preview] ?? draft.text) && <span className="muted">Здесь появится твой пост…</span>}</div>{attached.map(m => m.type.startsWith('video/') ? <video key={m.id} controls src={m.url} className="preview-media"/> : <img key={m.id} src={m.url} alt={m.name} className="preview-media"/>)}<div className="preview-reactions"><span><Heart size={16}/> —</span><span><MessageCircle size={16}/> —</span><span><Eye size={16}/> —</span><small>{publishMode === 'scheduled' && draft.date && draft.time ? draft.time + ' МСК' : null}</small></div></div>{preview === 'vk' && attached.some(item => item.type.startsWith('video/')) && <p className="mini-note composer-format-note">Это только предпросмотр: видео в VK через Lentaro пока не публикуется.</p>}<div className="preview-note"><Check size={17}/><p>Проверь текст и медиа перед публикацией. Вид поста на площадке может отличаться.</p></div></aside></div>}<Dialog open={picker} onOpenChange={setPicker}><DialogContent><DialogTitle>Выбрать из медиатеки</DialogTitle><DialogDescription>Добавь фото или видео к публикации.</DialogDescription>{media.length ? <div className="media-picker-grid">{media.map(m => <button className={draft.mediaIds.includes(m.id) ? 'active' : ''} key={m.id} onClick={() => patch({ mediaIds: draft.mediaIds.includes(m.id) ? draft.mediaIds.filter(id => id !== m.id) : [...draft.mediaIds, m.id] })}>{m.type.startsWith('video/') ? <video src={m.url} muted/> : <img src={m.url} alt={m.name}/>}<span>{m.name}</span>{draft.mediaIds.includes(m.id) && <Check size={18}/>}</button>)}</div> : <Empty title="Медиатека пока пуста" description="Загрузи первый файл с компьютера."/>}<Action onClick={() => setPicker(false)}>Готово</Action></DialogContent></Dialog></>;
 }
 function FilePen() { return <Bookmark size={17}/>; }

@@ -22,7 +22,7 @@ const moscowDate = new Intl.DateTimeFormat('ru-RU', {
 export default async function BillingPage() {
   if (readM2Features().kind !== 'ENFORCED') notFound();
   const user = await requireOwner();
-  const config = readCheckoutConfig();
+  const config = process.env.LENTARO_BILLING_MODE === 'TEST' ? readCheckoutConfig() : null;
   const db = getDb();
   const mode = process.env.LENTARO_BILLING_MODE;
   const now = new Date();
