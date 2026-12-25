@@ -2,9 +2,14 @@
 // provider request, persists a row or relaxes existing VK publication admission.
 // A future trusted server adapter must run the same owner/account/content and
 // publication-attempt checks under ordered locks; COMMIT the exact CAS proposal
-// before dispatching its effect once. A failed/unknown commit or reloaded
-// *_IN_FLIGHT row MUST NOT create a dispatch intent. This module is not a
-// capability issuer, actual lease/CAS implementation or proven provider parser.
+// before dispatching its effect once. After a KNOWN successful CAS and just
+// before handing off any effect, recheck current flags, exact publication claim,
+// lease/expiry, owner/account/media/content/binding and trusted current A1
+// admission. An A1 HOLD or changed authorization MUST NOT yield an effect;
+// stop/quarantine that committed intent, never restart an in-flight mutation.
+// A failed/unknown commit or reloaded *_IN_FLIGHT row MUST NOT create a dispatch
+// intent. This module is not a capability issuer, actual lease/CAS implementation
+// or proven provider parser.
 
 export const VK_VIDEO_STAGE_POLICY = Object.freeze({
   maxMediaBytes: 20 * 1024 * 1024,
@@ -186,13 +191,13 @@ function validState(value: unknown): value is VkVideoStage {
   if((s.uploadConfirmed || s.readyObserved) && s.video === null) return false;
   if(s.wall !== null && (!s.uploadConfirmed || !s.readyObserved)) return false;
   if(phase === 'PUBLISHED') {
-    return s.revision>=10 && s.readAttempts>=2 && s.wall !== null && safeInt(s.confirmedAtMs) && s.confirmedAtMs === s.updatedAtMs &&
+    return s.revision===6+2*s.readAttempts && s.readAttempts>=2 && s.wall !== null && safeInt(s.confirmedAtMs) && s.confirmedAtMs === s.updatedAtMs &&
       s.confirmedAtMs < s.deadlineAtMs && s.reason === null;
   }
   if(s.confirmedAtMs !== null) return false;
   if(terminal(phase)) {
     if(s.revision<1 || !includes(reasons,s.reason)) return false;
-    return phase !== 'CANCELLED' || (s.video === null && s.wall === null && s.reason === 'CANCEL_REQUESTED');
+    return phase !== 'CANCELLED' || (s.revision===1 && s.readAttempts===0 && s.video === null && s.wall === null && s.reason === 'CANCEL_REQUESTED');
   }
   if(s.updatedAtMs >= s.deadlineAtMs) return false;
   const uncertain=phase==='UPLOAD_UNCERTAIN'||phase==='UPLOAD_UNCERTAIN_READ_IN_FLIGHT';
@@ -204,17 +209,25 @@ function validState(value: unknown): value is VkVideoStage {
   if(phase==='ALLOCATED'||phase==='UPLOAD_IN_FLIGHT')
     return s.revision===(phase==='ALLOCATED'?2:3) && s.readAttempts===0 &&
       s.wall===null && !s.uploadConfirmed && !s.readyObserved;
+  // Upload resolution is revision 4 with zero reads. Every read claim increments
+  // revision and readAttempts; its result or expiry increments only revision.
+  // Wall begin + wall receipt add two revisions. A mere minimum would accept
+  // an unreachable persisted snapshot with a forged matching fence and proof.
+  const readPairs=2*s.readAttempts;
   if(uncertain)
-    return s.revision>=4 && (phase!=='UPLOAD_UNCERTAIN_READ_IN_FLIGHT'||s.readAttempts>=1) &&
+    return s.revision===(phase==='UPLOAD_UNCERTAIN'?4:3)+readPairs &&
+      (phase!=='UPLOAD_UNCERTAIN_READ_IN_FLIGHT'||s.readAttempts>=1) &&
       s.wall===null && !s.uploadConfirmed && !s.readyObserved;
   if(phase==='PROCESSING'||phase==='PROCESSING_READ_IN_FLIGHT')
-    return s.revision>=4 && (phase!=='PROCESSING_READ_IN_FLIGHT'||s.readAttempts>=1) &&
+    return s.revision===(phase==='PROCESSING'?4:3)+readPairs &&
+      (phase!=='PROCESSING_READ_IN_FLIGHT'||s.readAttempts>=1) &&
       s.wall===null && s.uploadConfirmed && !s.readyObserved;
   if(phase==='VIDEO_READY'||phase==='WALL_IN_FLIGHT')
-    return s.revision>=(phase==='VIDEO_READY'?6:7) && s.readAttempts>=1 &&
+    return s.revision===(phase==='VIDEO_READY'?4:5)+readPairs &&
+      s.readAttempts>=1 && s.readAttempts<VK_VIDEO_STAGE_POLICY.maxReads &&
       s.wall===null && s.uploadConfirmed && s.readyObserved;
   return (phase==='WALL_READBACK'||phase==='WALL_READBACK_IN_FLIGHT') && s.wall!==null &&
-    s.revision>=(phase==='WALL_READBACK'?8:9) && s.readAttempts>=(phase==='WALL_READBACK'?1:2);
+    s.revision===(phase==='WALL_READBACK'?6:5)+readPairs && s.readAttempts>=(phase==='WALL_READBACK'?1:2);
 }
 function frozenScope(scope: VkVideoScope): VkVideoScope {
   return Object.freeze({...scope});

@@ -286,3 +286,57 @@ test('corrupt persisted phase, forged receipt, stale clocks and unsupported tran
   const resetPhase={...newState(),revision:9};
   denied(resetPhase,t0+1,begin('BEGIN_ALLOCATION',t0+1));
 });
+
+test('unreachable persisted phase/revision/read count rejects matching fence and authorization, never wall send', () => {
+  const ready=videoReady(), now=ready.updatedAtMs+1;
+  for(const revision of [7,100]) {
+    const corrupt={...ready,revision};
+    const decision=step(corrupt,now,begin('BEGIN_WALL',now),vkVideoStageFence(corrupt));
+    assert.deepEqual(decision,{kind:'DENIED',code:'INVALID_STATE'});
+  }
+  const p=processing(), pv=applied(p,p.nextReadAt,begin('BEGIN_VIDEO_READ',p.nextReadAt),'PROCESSING_READ_IN_FLIGHT','READ_VIDEO').next;
+  const u=uploading(), uncertain=applied(u,t0+4,result('UPLOAD_RESULT',u,{kind:'UNKNOWN'}),'UPLOAD_UNCERTAIN').next;
+  const uv=applied(uncertain,uncertain.nextReadAt,begin('BEGIN_VIDEO_READ',uncertain.nextReadAt),'UPLOAD_UNCERTAIN_READ_IN_FLIGHT','READ_VIDEO').next;
+  const w=wallReadback(), wr=applied(w,w.nextReadAt,begin('BEGIN_WALL_READ',w.nextReadAt),'WALL_READBACK_IN_FLIGHT','READ_WALL').next;
+  for(const state of [newState(),allocating(),allocated(),uploading(),p,pv,uncertain,uv,ready,wallInFlight(),w,wr]){
+    const invalid={...state,revision:state.revision+1};
+    const decision=step(invalid,state.updatedAtMs,{kind:'STOP',reason:'CANCEL_REQUESTED'},vkVideoStageFence(invalid));
+    assert.deepEqual(decision,{kind:'DENIED',code:'INVALID_STATE'},state.phase);
+  }
+  for(const state of [p,pv,uncertain,uv,ready,wallInFlight(),w,wr]){
+    const invalid={...state,readAttempts:state.readAttempts+1};
+    const decision=step(invalid,state.updatedAtMs,{kind:'STOP',reason:'CANCEL_REQUESTED'},vkVideoStageFence(invalid));
+    assert.deepEqual(decision,{kind:'DENIED',code:'INVALID_STATE'},state.phase);
+  }
+});
+
+test('reachable repeated video and wall read leases keep exact revision relation; final impossible receipt shape rejected', () => {
+  const p=processing();
+  assert.equal(p.revision,4+2*p.readAttempts);
+  const a=applied(p,p.nextReadAt,begin('BEGIN_VIDEO_READ',p.nextReadAt),'PROCESSING_READ_IN_FLIGHT','READ_VIDEO').next;
+  assert.equal(a.revision,3+2*a.readAttempts);
+  const b=applied(a,a.lease.untilMs,{kind:'EXPIRE'},'PROCESSING').next;
+  assert.equal(b.revision,4+2*b.readAttempts);
+  const c=applied(b,b.nextReadAt,begin('BEGIN_VIDEO_READ',b.nextReadAt),'PROCESSING_READ_IN_FLIGHT','READ_VIDEO').next;
+  const at=c.updatedAtMs+1;
+  const d=applied(c,at,result('VIDEO_READ_RESULT',c,{kind:'READY',ownerId:signedOwner,videoId,playbackVerified:true},{authorization:auth(at)}),'VIDEO_READY').next;
+  assert.equal(d.revision,4+2*d.readAttempts);
+  const e=applied(d,at+1,begin('BEGIN_WALL',at+1),'WALL_IN_FLIGHT','WALL_POST').next;
+  assert.equal(e.revision,5+2*e.readAttempts);
+  const f=applied(e,at+2,result('WALL_RESULT',e,{kind:'CONFIRMED',ownerId:signedOwner,postId:wallId}),'WALL_READBACK').next;
+  assert.equal(f.revision,6+2*f.readAttempts);
+  const g=applied(f,f.nextReadAt,begin('BEGIN_WALL_READ',f.nextReadAt),'WALL_READBACK_IN_FLIGHT','READ_WALL').next;
+  assert.equal(g.revision,5+2*g.readAttempts);
+  const h=applied(g,g.lease.untilMs,{kind:'EXPIRE'},'WALL_READBACK').next;
+  assert.equal(h.revision,6+2*h.readAttempts);
+  const i=applied(h,h.nextReadAt,begin('BEGIN_WALL_READ',h.nextReadAt),'WALL_READBACK_IN_FLIGHT','READ_WALL').next;
+  const verifiedAt=i.updatedAtMs+1;
+  const published=applied(i,verifiedAt,result('WALL_READ_RESULT',i,{
+    kind:'VERIFIED',ownerId:signedOwner,postId:wallId,fromId:signedOwner,attachmentOwnerId:signedOwner,
+    attachmentVideoId:videoId,exactlyOneExpectedVideo:true,playbackVerified:true,
+  },{authorization:auth(verifiedAt)}),'PUBLISHED').next;
+  assert.equal(published.revision,6+2*published.readAttempts);
+  const impossible={...published,revision:published.revision+1};
+  assert.deepEqual(step(impossible,verifiedAt,{kind:'STOP',reason:'CANCEL_REQUESTED'},vkVideoStageFence(impossible)),
+    {kind:'DENIED',code:'INVALID_STATE'});
+});
