@@ -1,0 +1,2201 @@
+{
+  "inventory_sha256": "674cf59dfb18882ee0b45dc9de9e5949b8e8db11fce7fbb7874979bf0e4da743",
+  "query_sha256": "d4c4d145fc74a8e337d0dff011c8fe85c1e5ddd16d2b6f02cdc9d0284c08994c",
+  "response_sha256": "89011b1a9b9bad719acc5c5df23a86742a77e15d1435b88cdd6d93922a499562",
+  "results": [
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2026-54369",
+          "modified": "2026-12-05T16:47:43.566529Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-54370",
+          "modified": "2026-12-05T16:47:34.893725Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "acl",
+      "version": "2.3.1-3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "adduser",
+      "version": "3.134"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2011-3374",
+          "modified": "2026-12-05T17:03:43.469992Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "apt",
+      "version": "2.6.2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2026-54371",
+          "modified": "2026-12-05T16:47:47.211913Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "attr",
+      "version": "1:2.5.1-4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "audit",
+      "version": "1:3.0.9-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "base-files",
+      "version": "12.4+deb12u15"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "base-passwd",
+      "version": "3.6.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "bash",
+      "version": "5.2.15-2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2026-42250",
+          "modified": "2026-12-05T22:00:10.794720Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "bzip2",
+      "version": "1.0.8-5"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "cdebconf",
+      "version": "0.270"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2016-2781",
+          "modified": "2026-12-05T17:04:38.896096Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2017-18018",
+          "modified": "2026-12-05T17:04:52.072566Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2025-5278",
+          "modified": "2026-12-05T16:48:18.565496Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-56391",
+          "modified": "2026-12-05T17:09:01.278570Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-56392",
+          "modified": "2026-12-05T17:09:01.160146Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "coreutils",
+      "version": "9.1-1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2026-102473",
+          "modified": "2026-12-05T17:07:59.360790Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-102474",
+          "modified": "2026-12-05T17:07:59.224869Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "dash",
+      "version": "0.5.12-2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "db5.3",
+      "version": "5.3.28+dfsg2-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "debconf",
+      "version": "1.5.82"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "debian-archive-keyring",
+      "version": "2023.3+deb12u2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "debianutils",
+      "version": "5.7-0.5~deb12u1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2026-53910",
+          "modified": "2026-12-05T16:47:48.311103Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "diffutils",
+      "version": "1:3.8-4"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2026-91094",
+          "modified": "2026-12-05T16:47:55.687434Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "dpkg",
+      "version": "1.21.23"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "e2fsprogs",
+      "version": "1.47.0-2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "findutils",
+      "version": "4.9.0-4"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2022-27943",
+          "modified": "2026-12-05T17:05:56.413834Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-102010",
+          "modified": "2026-12-22T10:00:07.986225Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-114690",
+          "modified": "2026-12-24T22:00:08.074352Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-114691",
+          "modified": "2026-12-24T22:00:08.086309Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-115456",
+          "modified": "2026-12-17T15:47:35.587255Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-125709",
+          "modified": "2026-12-24T22:00:08.836727Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-95619",
+          "modified": "2026-12-22T10:00:51.602139Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2010-4756",
+          "modified": "2026-12-05T17:03:40.989857Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2018-20796",
+          "modified": "2026-12-05T17:05:04.599516Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2019-1010022",
+          "modified": "2026-12-05T17:05:13.839141Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2019-1010023",
+          "modified": "2026-12-05T17:05:13.698395Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2019-1010024",
+          "modified": "2026-12-05T17:05:13.701791Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2019-1010025",
+          "modified": "2026-12-05T17:05:13.791492Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2019-9192",
+          "modified": "2026-12-05T17:05:24.787402Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-100290",
+          "modified": "2026-12-08T19:00:16.222542Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-121757",
+          "modified": "2026-12-15T10:00:06.098113Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-124024",
+          "modified": "2026-12-08T19:00:10.534757Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-145112",
+          "modified": "2026-12-22T16:00:09.814420Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-146837",
+          "modified": "2026-12-19T09:47:40.443626Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-146838",
+          "modified": "2026-12-22T16:00:09.958347Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-148716",
+          "modified": "2026-12-22T16:00:16.498642Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-18374",
+          "modified": "2026-12-05T17:07:02.699812Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-19499",
+          "modified": "2026-12-05T17:08:38.863880Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-19542",
+          "modified": "2026-12-05T17:07:02.986627Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-5435",
+          "modified": "2026-12-05T17:07:08.774303Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-5450",
+          "modified": "2026-12-05T17:07:08.809431Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-5928",
+          "modified": "2026-12-05T17:09:02.548444Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-6238",
+          "modified": "2026-12-05T17:07:09.832673Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-6368",
+          "modified": "2026-12-05T17:09:04.099595Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-6791",
+          "modified": "2026-12-05T17:09:07.131272Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-77117",
+          "modified": "2026-12-05T17:09:12.183838Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-80489",
+          "modified": "2026-12-05T17:09:13.933415Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-84243",
+          "modified": "2026-12-08T19:00:23.757339Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-8674",
+          "modified": "2026-12-05T17:09:16.464884Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-86805",
+          "modified": "2026-12-05T17:09:16.445858Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-89092",
+          "modified": "2026-12-05T17:09:17.907303Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-95818",
+          "modified": "2026-12-05T17:09:23.123609Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-97399",
+          "modified": "2026-12-05T17:09:23.461472Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "glibc",
+      "version": "2.36-9+deb12u15"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "gmp",
+      "version": "2:6.2.1+dfsg1-1.1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2022-3219",
+          "modified": "2026-12-05T17:05:58.193234Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2025-30258",
+          "modified": "2026-12-05T17:07:40.145157Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2025-68972",
+          "modified": "2026-12-05T17:06:18.195940Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-105712",
+          "modified": "2026-12-05T17:08:00.237551Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-57062",
+          "modified": "2026-12-05T17:09:01.519438Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2011-3389",
+          "modified": "2026-12-09T05:00:27.029403Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-127039",
+          "modified": "2026-12-05T16:47:20.810867Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-127040",
+          "modified": "2026-12-05T16:47:50.097667Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-127231",
+          "modified": "2026-12-05T16:48:03.061312Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-67693",
+          "modified": "2026-12-05T17:09:07.139840Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-88647",
+          "modified": "2026-12-05T17:07:16.640717Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-88648",
+          "modified": "2026-12-05T17:07:16.631393Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-95184",
+          "modified": "2026-12-05T17:04:30.739740Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-95210",
+          "modified": "2026-12-05T17:09:22.819497Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "gnutls28",
+      "version": "3.7.9-2+deb12u7"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "grep",
+      "version": "3.8-5"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2026-41991",
+          "modified": "2026-12-05T16:48:00.037087Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-41992",
+          "modified": "2026-12-05T16:48:01.097509Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "gzip",
+      "version": "1.12-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "hostname",
+      "version": "3.23+nmu1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "init-system-helpers",
+      "version": "1.65.2+deb12u1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libcap-ng",
+      "version": "0.8.3-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libcap2",
+      "version": "1:2.66-4+deb12u3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libffi",
+      "version": "3.4.4-1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2018-6829",
+          "modified": "2026-12-05T16:47:31.946818Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2024-2236",
+          "modified": "2026-12-05T16:47:22.942824Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "libgcrypt20",
+      "version": "1.10.1-3+deb12u1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libgpg-error",
+      "version": "1.46-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libidn2",
+      "version": "2.3.3-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libmd",
+      "version": "1.0.4-2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libseccomp",
+      "version": "2.5.4-1+deb12u1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libselinux",
+      "version": "3.4-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libsemanage",
+      "version": "3.4-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libsepol",
+      "version": "3.4-2.1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2025-13151",
+          "modified": "2026-12-05T16:47:28.111639Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "libtasn1-6",
+      "version": "4.19.0-2+deb12u1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libunistring",
+      "version": "1.0-2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libxcrypt",
+      "version": "1:4.4.33-2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "libzstd",
+      "version": "1.5.4+dfsg2-5+deb12u1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "lz4",
+      "version": "1.9.4-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "mawk",
+      "version": "1.3.4.20200120-3.1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2023-50495",
+          "modified": "2026-12-05T16:47:40.364372Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2025-6141",
+          "modified": "2026-12-05T16:47:25.130613Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2025-69720",
+          "modified": "2026-12-05T16:47:27.707659Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "ncurses",
+      "version": "6.4-4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "nettle",
+      "version": "3.8.1-2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2026-13757",
+          "modified": "2026-12-05T16:48:01.944413Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-18938",
+          "modified": "2026-12-05T17:08:38.660221Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "p11-kit",
+      "version": "0.24.1-2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2024-10041",
+          "modified": "2026-12-05T17:06:41.851713Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2025-8941",
+          "modified": "2026-12-05T16:47:42.236991Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-137898",
+          "modified": "2026-12-05T16:48:18.027306Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-54411",
+          "modified": "2026-12-05T17:09:00.404852Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "pam",
+      "version": "1.5.2-6+deb12u3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "pcre2",
+      "version": "10.42-1+deb12u2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2011-4116",
+          "modified": "2026-12-05T17:03:37.828186Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2023-31486",
+          "modified": "2026-12-05T17:06:27.107345Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-139841",
+          "modified": "2026-12-18T10:00:37.047474Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-139842",
+          "modified": "2026-12-18T10:00:42.525400Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-139843",
+          "modified": "2026-12-18T10:00:42.858974Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-139845",
+          "modified": "2026-12-18T10:00:35.811870Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-148636",
+          "modified": "2026-12-18T09:47:36.205798Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-151128",
+          "modified": "2026-12-18T10:00:52.441043Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-151129",
+          "modified": "2026-12-18T10:00:30.000299Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-15534",
+          "modified": "2026-12-05T17:07:02.271287Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-40558",
+          "modified": "2026-12-18T09:47:38.796263Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-82560",
+          "modified": "2026-12-05T17:09:15.428454Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-9538",
+          "modified": "2026-12-05T17:04:30.809623Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "perl",
+      "version": "5.36.0-7+deb12u4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "sed",
+      "version": "4.9-1+deb12u1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2007-5686",
+          "modified": "2026-12-05T17:03:38.850568Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2024-56433",
+          "modified": "2026-12-05T17:07:31.018566Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "shadow",
+      "version": "1:4.13.1+dfsg1-0+deb12u1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2013-4392",
+          "modified": "2026-12-05T17:04:03.522899Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2023-31437",
+          "modified": "2026-12-05T17:04:33.622044Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2023-31438",
+          "modified": "2026-12-05T17:06:26.973664Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2023-31439",
+          "modified": "2026-12-05T17:06:26.974114Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-15059",
+          "modified": "2026-12-05T17:08:36.038516Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-16742",
+          "modified": "2026-12-05T17:07:02.270457Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "systemd",
+      "version": "252.39-1~deb12u2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "sysvinit",
+      "version": "3.06-4"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2005-2541",
+          "modified": "2026-12-05T16:48:18.125790Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-18477",
+          "modified": "2026-12-23T09:47:26.662409Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-18508",
+          "modified": "2026-12-23T09:47:41.854984Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-5704",
+          "modified": "2026-12-23T09:47:45.950408Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "tar",
+      "version": "1.34+dfsg-1.2+deb12u1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "tzdata",
+      "version": "2026f-0+deb12u1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "usrmerge",
+      "version": "37~deb12u1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2022-0563",
+          "modified": "2026-12-05T16:47:56.121837Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2025-14104",
+          "modified": "2026-12-05T16:47:35.209203Z"
+        },
+        {
+          "id": "DEBIAN-CVE-2026-3184",
+          "modified": "2026-12-05T16:47:52.493934Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "util-linux",
+      "version": "2.38.1-5+deb12u4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "xxhash",
+      "version": "0.8.1-1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "Debian:12",
+      "name": "xz-utils",
+      "version": "5.4.1-1+deb12u2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "DEBIAN-CVE-2023-45853",
+          "modified": "2026-12-10T09:47:37.163598Z"
+        }
+      ],
+      "ecosystem": "Debian:12",
+      "name": "zlib",
+      "version": "1:1.2.13.dfsg-1+deb12u1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@isaacs/cliui",
+      "version": "8.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@isaacs/fs-minipass",
+      "version": "4.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@isaacs/string-locale-compare",
+      "version": "1.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/agent",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/arborist",
+      "version": "8.0.5"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/config",
+      "version": "9.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/fs",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/git",
+      "version": "6.0.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/installed-package-contents",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/map-workspaces",
+      "version": "4.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/metavuln-calculator",
+      "version": "8.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/name-from-folder",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/node-gyp",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/package-json",
+      "version": "6.2.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/promise-spawn",
+      "version": "8.0.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/query",
+      "version": "4.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/redact",
+      "version": "3.2.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@npmcli/run-script",
+      "version": "9.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@pkgjs/parseargs",
+      "version": "0.11.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@sigstore/bundle",
+      "version": "3.1.0"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-jfc7-64v2-mr8c",
+          "modified": "2026-09-10T03:51:08.786207Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "@sigstore/core",
+      "version": "2.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@sigstore/protobuf-specs",
+      "version": "0.4.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@sigstore/sign",
+      "version": "3.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@sigstore/tuf",
+      "version": "3.1.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@sigstore/verify",
+      "version": "2.1.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@tufjs/canonical-json",
+      "version": "2.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "@tufjs/models",
+      "version": "3.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "abbrev",
+      "version": "3.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "agent-base",
+      "version": "7.1.4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ansi-regex",
+      "version": "5.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ansi-regex",
+      "version": "6.2.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ansi-styles",
+      "version": "4.3.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ansi-styles",
+      "version": "6.2.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "aproba",
+      "version": "2.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "archy",
+      "version": "1.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "balanced-match",
+      "version": "1.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "bin-links",
+      "version": "5.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "binary-extensions",
+      "version": "2.3.0"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-3jxr-9vmj-r5cp",
+          "modified": "2026-09-10T03:51:10.092354Z"
+        },
+        {
+          "id": "GHSA-6j4f-fj2g-mc7p",
+          "modified": "2026-09-30T00:00:03.836613Z"
+        },
+        {
+          "id": "GHSA-f886-m6hf-6m8v",
+          "modified": "2026-09-10T03:51:00.342356Z"
+        },
+        {
+          "id": "GHSA-mh99-v99m-4gvg",
+          "modified": "2026-09-10T03:50:12.282849Z"
+        },
+        {
+          "id": "GHSA-q2hr-2g5m-vwhr",
+          "modified": "2026-09-30T00:00:03.849541Z"
+        },
+        {
+          "id": "GHSA-qhr7-859c-m2p7",
+          "modified": "2026-09-30T00:00:04.402763Z"
+        },
+        {
+          "id": "GHSA-rgw5-rvv9-x895",
+          "modified": "2026-09-10T03:51:14.535270Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "brace-expansion",
+      "version": "2.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "cacache",
+      "version": "19.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "chalk",
+      "version": "5.6.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "chownr",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ci-info",
+      "version": "4.4.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "cidr-regex",
+      "version": "4.1.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "cli-columns",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "cmd-shim",
+      "version": "7.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "color-convert",
+      "version": "2.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "color-name",
+      "version": "1.1.4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "common-ancestor-path",
+      "version": "1.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "corepack",
+      "version": "0.37.0"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-ghv9-86vm-4v8m",
+          "modified": "2026-12-01T03:15:04.449598Z"
+        },
+        {
+          "id": "GHSA-m6qr-m48x-3xhh",
+          "modified": "2026-12-04T00:30:03.094090Z"
+        },
+        {
+          "id": "GHSA-w3gc-668g-rf8f",
+          "modified": "2026-12-05T18:47:40.252503Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "cross-spawn",
+      "version": "7.0.6"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "cssesc",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "debug",
+      "version": "4.4.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "diff",
+      "version": "5.2.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "eastasianwidth",
+      "version": "0.2.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "emoji-regex",
+      "version": "8.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "emoji-regex",
+      "version": "9.2.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "encoding",
+      "version": "0.1.13"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "env-paths",
+      "version": "2.2.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "err-code",
+      "version": "2.0.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "exponential-backoff",
+      "version": "3.1.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "fastest-levenshtein",
+      "version": "1.0.16"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "fdir",
+      "version": "6.5.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "foreground-child",
+      "version": "3.3.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "fs-minipass",
+      "version": "3.0.3"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-3g3m-2fjr-6pw4",
+          "modified": "2026-11-30T16:00:17.656153Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "glob",
+      "version": "10.5.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "graceful-fs",
+      "version": "4.2.11"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "hosted-git-info",
+      "version": "8.1.0"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-f27v-pv5m-c5g6",
+          "modified": "2026-12-21T18:30:08.037111Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "http-cache-semantics",
+      "version": "4.2.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "http-proxy-agent",
+      "version": "7.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "https-proxy-agent",
+      "version": "7.0.6"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "iconv-lite",
+      "version": "0.6.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ignore-walk",
+      "version": "7.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "imurmurhash",
+      "version": "0.1.4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ini",
+      "version": "5.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "init-package-json",
+      "version": "7.0.2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-h3mg-xc3c-68pw",
+          "modified": "2026-09-30T00:00:04.407982Z"
+        },
+        {
+          "id": "GHSA-j6r3-76f7-8jcv",
+          "modified": "2026-09-30T00:00:03.843448Z"
+        },
+        {
+          "id": "GHSA-mwp4-54f8-5fhr",
+          "modified": "2026-09-10T03:51:14.478555Z"
+        },
+        {
+          "id": "GHSA-rpw4-54j3-4h4q",
+          "modified": "2026-09-28T21:00:05.359993Z"
+        },
+        {
+          "id": "GHSA-rxp7-6hxx-x8q5",
+          "modified": "2026-10-22T16:30:30.129356Z"
+        },
+        {
+          "id": "GHSA-v2v4-37r5-5v8g",
+          "modified": "2026-09-10T03:50:47.603301Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "ip-address",
+      "version": "10.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ip-regex",
+      "version": "5.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "is-cidr",
+      "version": "5.1.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "is-fullwidth-code-point",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "isexe",
+      "version": "2.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "isexe",
+      "version": "3.1.5"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "jackspeak",
+      "version": "3.4.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "json-parse-even-better-errors",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "json-stringify-nice",
+      "version": "1.1.4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "jsonparse",
+      "version": "1.3.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "just-diff",
+      "version": "6.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "just-diff-apply",
+      "version": "5.5.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmaccess",
+      "version": "9.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmdiff",
+      "version": "7.0.5"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmexec",
+      "version": "9.0.5"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmfund",
+      "version": "6.0.5"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmhook",
+      "version": "11.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmorg",
+      "version": "7.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmpack",
+      "version": "8.0.5"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmpublish",
+      "version": "10.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmsearch",
+      "version": "8.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmteam",
+      "version": "7.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "libnpmversion",
+      "version": "7.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "lru-cache",
+      "version": "10.4.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "make-fetch-happen",
+      "version": "14.0.3"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-c859-jr93-m5j4",
+          "modified": "2026-12-01T18:15:04.042668Z"
+        },
+        {
+          "id": "GHSA-g3hv-75wg-m249",
+          "modified": "2026-11-04T17:01:25.850114Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "minimatch",
+      "version": "9.0.9"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "minipass",
+      "version": "3.3.6"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "minipass",
+      "version": "7.1.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "minipass-collect",
+      "version": "2.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "minipass-fetch",
+      "version": "4.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "minipass-flush",
+      "version": "1.0.5"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "minipass-pipeline",
+      "version": "1.2.4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "minipass-sized",
+      "version": "1.0.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "minizlib",
+      "version": "3.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ms",
+      "version": "2.1.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "mute-stream",
+      "version": "2.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "negotiator",
+      "version": "1.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "node-gyp",
+      "version": "11.5.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "nopt",
+      "version": "8.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "normalize-package-data",
+      "version": "7.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm",
+      "version": "10.9.9"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-audit-report",
+      "version": "6.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-bundled",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-install-checks",
+      "version": "7.1.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-normalize-package-bin",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-package-arg",
+      "version": "12.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-packlist",
+      "version": "9.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-pick-manifest",
+      "version": "10.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-profile",
+      "version": "11.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-registry-fetch",
+      "version": "18.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "npm-user-validate",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "p-map",
+      "version": "7.0.4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "package-json-from-dist",
+      "version": "1.0.1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-w4pp-8pjf-rmxw",
+          "modified": "2026-09-10T03:51:07.162466Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "pacote",
+      "version": "19.0.2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-w4pp-8pjf-rmxw",
+          "modified": "2026-09-10T03:51:07.162466Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "pacote",
+      "version": "20.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "parse-conflict-json",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "path-key",
+      "version": "3.1.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "path-scurry",
+      "version": "1.11.1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-3v7f-55p6-f55p",
+          "modified": "2026-09-10T03:50:36.949634Z"
+        },
+        {
+          "id": "GHSA-c2c7-rcm5-vvqj",
+          "modified": "2026-09-10T03:51:00.292614Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "picomatch",
+      "version": "4.0.3"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-67xj-gfww-g738",
+          "modified": "2026-12-22T19:01:04.736931Z"
+        },
+        {
+          "id": "GHSA-rj75-hqrm-r3gf",
+          "modified": "2026-10-26T14:16:59.921540Z"
+        },
+        {
+          "id": "GHSA-w9m9-85wc-3x92",
+          "modified": "2026-09-10T03:50:47.767644Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "postcss-selector-parser",
+      "version": "7.1.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "proc-log",
+      "version": "5.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "proggy",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "promise-all-reject-late",
+      "version": "1.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "promise-call-limit",
+      "version": "3.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "promise-retry",
+      "version": "2.0.1"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-fc4x-77cm-c82f",
+          "modified": "2026-12-21T23:30:04.365164Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "promzard",
+      "version": "2.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "qrcode-terminal",
+      "version": "0.12.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "read",
+      "version": "4.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "read-cmd-shim",
+      "version": "5.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "read-package-json-fast",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "retry",
+      "version": "0.12.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "safer-buffer",
+      "version": "2.1.2"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-rfgr-cjwv-66j6",
+          "modified": "2026-12-15T21:30:07.545424Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "semver",
+      "version": "7.7.4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "shebang-command",
+      "version": "2.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "shebang-regex",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "signal-exit",
+      "version": "4.1.0"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-52v5-jr5w-gjxr",
+          "modified": "2026-09-10T03:50:12.262541Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "sigstore",
+      "version": "3.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "smart-buffer",
+      "version": "4.2.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "socks",
+      "version": "2.8.7"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "socks-proxy-agent",
+      "version": "8.0.5"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "spdx-correct",
+      "version": "3.2.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "spdx-exceptions",
+      "version": "2.5.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "spdx-expression-parse",
+      "version": "3.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "spdx-expression-parse",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "spdx-license-ids",
+      "version": "3.0.23"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "ssri",
+      "version": "12.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "string-width",
+      "version": "4.2.3"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "string-width",
+      "version": "5.1.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "strip-ansi",
+      "version": "6.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "strip-ansi",
+      "version": "7.2.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "supports-color",
+      "version": "9.4.0"
+    },
+    {
+      "advisories": [
+        {
+          "id": "GHSA-25mm-r35j-6hgm",
+          "modified": "2026-12-01T19:45:12.860725Z"
+        },
+        {
+          "id": "GHSA-343g-5v7x-x325",
+          "modified": "2026-12-07T15:45:09.449093Z"
+        },
+        {
+          "id": "GHSA-3wwj-8j6r-q339",
+          "modified": "2026-12-02T01:45:50.627948Z"
+        },
+        {
+          "id": "GHSA-4pf9-5fpx-xmr6",
+          "modified": "2026-12-02T01:45:49.665652Z"
+        },
+        {
+          "id": "GHSA-5qxq-cgm8-6j7r",
+          "modified": "2026-12-07T15:45:09.446620Z"
+        },
+        {
+          "id": "GHSA-6wwr-g865-f46r",
+          "modified": "2026-12-02T01:45:49.561022Z"
+        },
+        {
+          "id": "GHSA-72fp-85cc-g945",
+          "modified": "2026-12-02T01:45:49.560272Z"
+        },
+        {
+          "id": "GHSA-7c32-79xj-j3jp",
+          "modified": "2026-12-02T01:45:50.015916Z"
+        },
+        {
+          "id": "GHSA-9239-v992-p74f",
+          "modified": "2026-12-05T18:48:25.160105Z"
+        },
+        {
+          "id": "GHSA-98v3-7xjr-fg83",
+          "modified": "2026-12-02T01:45:49.916508Z"
+        },
+        {
+          "id": "GHSA-9hmx-4f52-v64x",
+          "modified": "2026-12-02T18:45:12.088525Z"
+        },
+        {
+          "id": "GHSA-ffhw-4r4q-5cwv",
+          "modified": "2026-12-02T01:45:50.622427Z"
+        },
+        {
+          "id": "GHSA-gvrf-jx37-rjv5",
+          "modified": "2026-12-02T01:45:50.373833Z"
+        },
+        {
+          "id": "GHSA-hqgx-p3r3-2cfg",
+          "modified": "2026-12-02T01:45:49.511568Z"
+        },
+        {
+          "id": "GHSA-jmj2-9c5q-vw73",
+          "modified": "2026-12-02T01:45:50.777856Z"
+        },
+        {
+          "id": "GHSA-mhqm-9wj8-w7r4",
+          "modified": "2026-12-02T01:45:50.782426Z"
+        },
+        {
+          "id": "GHSA-mpg7-vg3p-wc3m",
+          "modified": "2026-12-02T01:45:50.774107Z"
+        },
+        {
+          "id": "GHSA-p96f-8xj2-g85p",
+          "modified": "2026-12-02T01:45:51.026968Z"
+        },
+        {
+          "id": "GHSA-ph3c-p786-j4rp",
+          "modified": "2026-12-02T01:45:51.636926Z"
+        },
+        {
+          "id": "GHSA-qv2w-fc3h-pm27",
+          "modified": "2026-12-02T01:45:51.640327Z"
+        },
+        {
+          "id": "GHSA-rgjp-p5j7-w36x",
+          "modified": "2026-12-02T01:45:31.472509Z"
+        },
+        {
+          "id": "GHSA-wpwg-r92p-fjjh",
+          "modified": "2026-12-02T02:00:05.507557Z"
+        },
+        {
+          "id": "GHSA-xm6h-2993-3ch9",
+          "modified": "2026-12-02T18:45:12.084552Z"
+        }
+      ],
+      "ecosystem": "npm",
+      "name": "tar",
+      "version": "7.5.22"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "text-table",
+      "version": "0.2.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "tiny-relative-date",
+      "version": "1.3.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "tinyglobby",
+      "version": "0.2.15"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "treeverse",
+      "version": "3.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "tuf-js",
+      "version": "3.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "unique-filename",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "unique-slug",
+      "version": "5.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "util-deprecate",
+      "version": "1.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "validate-npm-package-license",
+      "version": "3.0.4"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "validate-npm-package-name",
+      "version": "6.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "walk-up-path",
+      "version": "3.0.1"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "which",
+      "version": "2.0.2"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "which",
+      "version": "5.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "wrap-ansi",
+      "version": "7.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "wrap-ansi",
+      "version": "8.1.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "write-file-atomic",
+      "version": "6.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "yallist",
+      "version": "4.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "yallist",
+      "version": "5.0.0"
+    },
+    {
+      "advisories": [],
+      "ecosystem": "npm",
+      "name": "yarn",
+      "version": "1.22.22"
+    }
+  ],
+  "source": "https://api.osv.dev/v1/querybatch",
+  "status": "PUBLIC_BASE_PACKAGE_OSV_LOOKUP_COMPLETE_SEVERITY_AND_EMBEDDED_COMPONENTS_PENDING",
+  "utc": "2026-12-25T12:20:46.237787+00:00"
+}

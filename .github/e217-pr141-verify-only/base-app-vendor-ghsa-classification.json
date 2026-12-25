@@ -1,0 +1,724 @@
+{
+  "app_static_pairs": [
+    [
+      "cron-parser",
+      "4.9.0"
+    ],
+    [
+      "esbuild",
+      "0.18.20"
+    ],
+    [
+      "esbuild",
+      "0.28.0"
+    ],
+    [
+      "semver",
+      "7.8.5"
+    ]
+  ],
+  "base_pairs": [
+    [
+      "@sigstore/core",
+      "2.0.0"
+    ],
+    [
+      "brace-expansion",
+      "2.0.2"
+    ],
+    [
+      "cross-spawn",
+      "7.0.6"
+    ],
+    [
+      "glob",
+      "10.5.0"
+    ],
+    [
+      "http-cache-semantics",
+      "4.2.0"
+    ],
+    [
+      "ip-address",
+      "10.1.0"
+    ],
+    [
+      "minimatch",
+      "9.0.9"
+    ],
+    [
+      "pacote",
+      "19.0.2"
+    ],
+    [
+      "pacote",
+      "20.0.1"
+    ],
+    [
+      "picomatch",
+      "4.0.3"
+    ],
+    [
+      "postcss-selector-parser",
+      "7.1.1"
+    ],
+    [
+      "promzard",
+      "2.0.0"
+    ],
+    [
+      "semver",
+      "7.7.4"
+    ],
+    [
+      "sigstore",
+      "3.1.0"
+    ],
+    [
+      "tar",
+      "7.5.22"
+    ]
+  ],
+  "classifications": {
+    "GHSA-25mm-r35j-6hgm": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-343g-5v7x-x325": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-3g3m-2fjr-6pw4": {
+      "packages": [
+        [
+          "glob",
+          "10.5.0"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-3jxr-9vmj-r5cp": {
+      "packages": [
+        [
+          "brace-expansion",
+          "2.0.2"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-3v7f-55p6-f55p": {
+      "packages": [
+        [
+          "picomatch",
+          "4.0.3"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-3wwj-8j6r-q339": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-4pf9-5fpx-xmr6": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-52v5-jr5w-gjxr": {
+      "packages": [
+        [
+          "sigstore",
+          "3.1.0"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-5p2g-fcmc-qvqq": {
+      "packages": [
+        [
+          "image-size",
+          "1.2.1"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-5qxq-cgm8-6j7r": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-67mh-4wv8-2f99": {
+      "packages": [
+        [
+          "esbuild",
+          "0.18.20"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-6j4f-fj2g-mc7p": {
+      "packages": [
+        [
+          "brace-expansion",
+          "2.0.2"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-6wwr-g865-f46r": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-72fp-85cc-g945": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-7c32-79xj-j3jp": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-9239-v992-p74f": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-98v3-7xjr-fg83": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-9hmx-4f52-v64x": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-c2c7-rcm5-vvqj": {
+      "packages": [
+        [
+          "picomatch",
+          "4.0.3"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-c859-jr93-m5j4": {
+      "packages": [
+        [
+          "minimatch",
+          "9.0.9"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-ch52-4w7c-c8xp": {
+      "packages": [
+        [
+          "http-cache-semantics",
+          "4.2.0"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": "2026-10-28T21:13:39Z"
+    },
+    "GHSA-f27v-pv5m-c5g6": {
+      "packages": [
+        [
+          "http-cache-semantics",
+          "4.2.0"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-f886-m6hf-6m8v": {
+      "packages": [
+        [
+          "brace-expansion",
+          "2.0.2"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-fc4x-77cm-c82f": {
+      "packages": [
+        [
+          "promzard",
+          "2.0.0"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-fc5q-39xc-vjpf": {
+      "packages": [
+        [
+          "picomatch",
+          "4.0.3"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": "2026-11-18T15:38:56Z"
+    },
+    "GHSA-ffhw-4r4q-5cwv": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-g3hv-75wg-m249": {
+      "packages": [
+        [
+          "minimatch",
+          "9.0.9"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-g7r4-m6w7-qqqr": {
+      "packages": [
+        [
+          "esbuild",
+          "0.28.0"
+        ]
+      ],
+      "severity": "LOW",
+      "withdrawn_at": null
+    },
+    "GHSA-ghv9-86vm-4v8m": {
+      "packages": [
+        [
+          "cross-spawn",
+          "7.0.6"
+        ]
+      ],
+      "severity": "CRITICAL",
+      "withdrawn_at": null
+    },
+    "GHSA-gv7w-rqvm-qjhr": {
+      "packages": [
+        [
+          "esbuild",
+          "0.18.20"
+        ],
+        [
+          "esbuild",
+          "0.28.0"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": "2026-06-17T13:42:24Z"
+    },
+    "GHSA-gvrf-jx37-rjv5": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-h3mg-xc3c-68pw": {
+      "packages": [
+        [
+          "ip-address",
+          "10.1.0"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-hqgx-p3r3-2cfg": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-j6r3-76f7-8jcv": {
+      "packages": [
+        [
+          "ip-address",
+          "10.1.0"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-jfc7-64v2-mr8c": {
+      "packages": [
+        [
+          "@sigstore/core",
+          "2.0.0"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-jmj2-9c5q-vw73": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-m6qr-m48x-3xhh": {
+      "packages": [
+        [
+          "cross-spawn",
+          "7.0.6"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-mh99-v99m-4gvg": {
+      "packages": [
+        [
+          "brace-expansion",
+          "2.0.2"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-mhqm-9wj8-w7r4": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-mpg7-vg3p-wc3m": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-mwp4-54f8-5fhr": {
+      "packages": [
+        [
+          "ip-address",
+          "10.1.0"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-p3hm-x653-5rc6": {
+      "packages": [
+        [
+          "ip-address",
+          "10.1.0"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": "2026-10-22T16:19:28Z"
+    },
+    "GHSA-p96f-8xj2-g85p": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-ph3c-p786-j4rp": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-q2hr-2g5m-vwhr": {
+      "packages": [
+        [
+          "brace-expansion",
+          "2.0.2"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-qhr7-859c-m2p7": {
+      "packages": [
+        [
+          "brace-expansion",
+          "2.0.2"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-qv2w-fc3h-pm27": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-r36q-8586-9vhq": {
+      "packages": [
+        [
+          "cron-parser",
+          "4.9.0"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": "2026-12-21T22:41:15Z"
+    },
+    "GHSA-r9w7-75q6-r884": {
+      "packages": [
+        [
+          "cron-parser",
+          "4.9.0"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-rfgr-cjwv-66j6": {
+      "packages": [
+        [
+          "semver",
+          "7.7.4"
+        ],
+        [
+          "semver",
+          "7.8.5"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-rgjp-p5j7-w36x": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-rgw5-rvv9-x895": {
+      "packages": [
+        [
+          "brace-expansion",
+          "2.0.2"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-rj75-hqrm-r3gf": {
+      "packages": [
+        [
+          "postcss-selector-parser",
+          "7.1.1"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-rpw4-54j3-4h4q": {
+      "packages": [
+        [
+          "ip-address",
+          "10.1.0"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-rxp7-6hxx-x8q5": {
+      "packages": [
+        [
+          "ip-address",
+          "10.1.0"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-v2v4-37r5-5v8g": {
+      "packages": [
+        [
+          "ip-address",
+          "10.1.0"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-w3gc-668g-rf8f": {
+      "packages": [
+        [
+          "cross-spawn",
+          "7.0.6"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-w3rx-r6r6-pgpr": {
+      "packages": [
+        [
+          "image-size",
+          "1.2.1"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-w4pp-8pjf-rmxw": {
+      "packages": [
+        [
+          "pacote",
+          "19.0.2"
+        ],
+        [
+          "pacote",
+          "20.0.1"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-w9m9-85wc-3x92": {
+      "packages": [
+        [
+          "postcss-selector-parser",
+          "7.1.1"
+        ]
+      ],
+      "severity": "MEDIUM",
+      "withdrawn_at": null
+    },
+    "GHSA-wpwg-r92p-fjjh": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    },
+    "GHSA-xm6h-2993-3ch9": {
+      "packages": [
+        [
+          "tar",
+          "7.5.22"
+        ]
+      ],
+      "severity": "HIGH",
+      "withdrawn_at": null
+    }
+  },
+  "raw_sha256": "e9599bb3e6247764cf566de333f99b5553f58e735287cc3976f7db122d8d3742",
+  "status": "HOLD_ACTIVE_OR_UNCLASSIFIED_ADVISORIES",
+  "unclassified": [
+    {
+      "id": "GHSA-67xj-gfww-g738",
+      "reason": "ghsa_range_coverage_unknown"
+    }
+  ]
+}

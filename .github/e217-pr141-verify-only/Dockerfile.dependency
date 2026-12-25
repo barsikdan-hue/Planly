@@ -1,0 +1,13 @@
+# E140 shared dependency supply; input package intentionally incomplete until separately approved bootstrap pin.
+FROM docker.io/library/node@sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6 AS dependencies
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+# Bootstrap bytes+pin must be independently verified BEFORE inclusion, not supplied by an untrusted build arg.
+COPY pnpm-11.25.0.tgz pnpm-11.25.0.sha512 /tmp/pnpm-bootstrap/
+RUN --network=none cd /tmp/pnpm-bootstrap && sha512sum -c pnpm-11.25.0.sha512 && npm install --global --offline /tmp/pnpm-bootstrap/pnpm-11.25.0.tgz && test "$(pnpm --version)" = "11.25.0"
+RUN pnpm fetch --prod --frozen-lockfile --ignore-scripts && test "$(sha256sum pnpm-lock.yaml | cut -d' ' -f1)" = "3e14f212e29e953b83d92592a9e9849e5580d2e160be2f47c482cf79f8fc35e2"
+RUN --network=none pnpm install --prod --offline --frozen-lockfile && test "$(sha256sum pnpm-lock.yaml | cut -d' ' -f1)" = "3e14f212e29e953b83d92592a9e9849e5580d2e160be2f47c482cf79f8fc35e2" && test -f node_modules/drizzle-kit/package.json && test -f node_modules/typescript/package.json && test -f node_modules/.pnpm/pg@8.23.0/node_modules/pg/package.json
+# Export only canonical runtime dependencies. No store, pnpm bootstrap, npm cache or .npmrc in final runtime.
+FROM scratch AS dependency_tree
+COPY --from=dependencies /app/node_modules /app/node_modules
+LABEL ru.lentaro.lineage="NEW_ARTIFACT_RUNTIME_DEPENDENCIES" ru.lentaro.pnpm="11.25.0" ru.lentaro.lock-sha256="3e14f212e29e953b83d92592a9e9849e5580d2e160be2f47c482cf79f8fc35e2"

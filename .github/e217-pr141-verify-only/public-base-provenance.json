@@ -1,0 +1,54 @@
+{
+  "tag": "node:22.24.0-bookworm-slim",
+  "index_sha256": "sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e",
+  "index_bytes": 5218,
+  "linux_amd64_manifest": "sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6",
+  "linux_amd64_manifest_bytes": 1929,
+  "config": {
+    "mediaType": "application/vnd.oci.image.config.v1+json",
+    "digest": "sha256:baccf1d445c2dd8833d26b0ae08d33f408594838fbb2d84c9383063bef3b5405",
+    "size": 6771
+  },
+  "layers": [
+    {
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "digest": "sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200",
+      "size": 28253783
+    },
+    {
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "digest": "sha256:a76610da949385a14f92836dcb9219d93795bf95be19e838f824337ce93202fd",
+      "size": 3309
+    },
+    {
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "digest": "sha256:3a21b1da1e879122821b091554e5218090a8978a64b42721cc9612e65ef243e4",
+      "size": 50003050
+    },
+    {
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "digest": "sha256:9fb583cfce918342f95eb37ced36585d1e619d57753d5866acdebc7b86930e02",
+      "size": 1713042
+    },
+    {
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "digest": "sha256:08f88a020ab2aa499fe1285c8239510cdb62974eefd970cd5acad5a07137210e",
+      "size": 448
+    }
+  ],
+  "verified": "public registry manifest and image config bytes SHA256 verified; Node version metadata confirmed, no layers pulled/runtime executed",
+  "config_verified": {
+    "node_version": "22.24.0",
+    "architecture": "amd64",
+    "os": "linux",
+    "bytes": 6771,
+    "sha256": "sha256:baccf1d445c2dd8833d26b0ae08d33f408594838fbb2d84c9383063bef3b5405",
+    "rootfs_diff_ids": [
+      "sha256:ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2",
+      "sha256:99f00bc7c2597a67034bf4c2cb633d16b26e57cc28d4d0bb1adedb3e4dee4f9b",
+      "sha256:4e527ab06aea0738dc5ac704b2290605e24231efef5e38d6f21e7011a83f701a",
+      "sha256:2d7856975c8fa19ec0093c4f8833e1a7605426d4b90fe85a8457fbf9ff1d9541",
+      "sha256:f716ae56d773779d1aec1d12fdb22e30ab8313f56621184975dc80ff84781e10"
+    ]
+  }
+}

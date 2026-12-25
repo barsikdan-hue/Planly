@@ -1,0 +1,31 @@
+{
+  "artifact_bytes": 10693917,
+  "artifact_id": 17849900516,
+  "artifact_sha256": "58149e8a0e177265e77769fa78ec1687f64c380864fe333c8f5cbe5d8ba94a9f",
+  "base_inventory_sha256": "674cf59dfb18882ee0b45dc9de9e5949b8e8db11fce7fbb7874979bf0e4da743",
+  "branch": "refs/heads/dot/e218-pr141-verify-diagnostic",
+  "diagnostics_only_after_failed_run": 51793286196,
+  "diagnostics_prior_job": 160119385275,
+  "head": "dd497f61858324c0f3f77d4c9c1554e6275c9951",
+  "matrix_sha256": "de6c4e8eca7441340b0106cef892144902c63f10cfb9c8bac053cf5f7a65ee79",
+  "matrix_status": "READ_ONLY_REVIEW_NO_EXECUTABLE_ADMISSION_RELEASE_HOLD",
+  "native_ci_receipt_sha256": "e504bda8aa5dcb2efd2492d4378906febddda196a122e2163130d2320ae31a78",
+  "no_cache_publish": true,
+  "no_deploy": true,
+  "no_upload": true,
+  "owner_push_authorization_required": true,
+  "release_residuals": [
+    "PAM_AUTHORITY_UNDETERMINED_CVE_2025_8941",
+    "GLIBC_POSIX_C_REGEX_UNASSIGNED_CVE_2026_100290",
+    "GLIBC_POSIX_C_REGEX_UNASSIGNED_CVE_2026_145112",
+    "ACTUAL_ACCEPT_ENV_DNS_PRIVILEGE_HOST_ISOLATION_UNVERIFIED",
+    "VENDOR_MITIGATED_NOT_REMOVED"
+  ],
+  "repository": "barsikdan-hue/Planly",
+  "scope_probes": "ISOLATED_ONLY: fixed C.UTF-8 locale env overrides; actual nonroot PID/NNP/cap0, no sensitive host mount/socket/daemon/PAM namespace, Perl absent; accept resolver/privileged RPATH/hardlink/environment/config preflight not tested",
+  "source_receipt_sha256": "2c4bd7867a7b56c78e6929fe0a2f8def1e996f079e3c215f76965d2df9e738d3",
+  "status": "VERIFICATION_ONLY_RELEASE_ADMISSION_HOLD_NO_UPLOAD",
+  "terminal_block_sha256": "f8d02b5f1af67da6a07b9304c42e66624df9f8287d5dc39aef937737520c5381",
+  "tree": "9d85cab59f3e5467703b42aba088b7168532bff0",
+  "workflow_sha256": "ed4f0773a3713a5ac1abd8675c5af07c52a655cf7bdca51138f8c0426ce865c5"
+}

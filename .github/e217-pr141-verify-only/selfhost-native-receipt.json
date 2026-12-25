@@ -1,0 +1,29 @@
+{
+  "compiled_optimizer_disabled_static_public_delivery": "PASS",
+  "conclusion": "success",
+  "head": "dd497f61858324c0f3f77d4c9c1554e6275c9951",
+  "isolated_migrate_worker_http_media_admin_shared_library_steps": "success",
+  "job": 160101528672,
+  "live_telegram_job": "skipped",
+  "log_source": "GitHub workflow job decoded logs, exact three whitelisted proof lines only; no secrets or raw logs",
+  "merged_manager_absence_node_retained": "PASS",
+  "native_runtime_verifier": {
+    "exactNativeSharp": true,
+    "exactPgAlias": true,
+    "mergedGlobalPackageManagersAbsent": true,
+    "status": "RUNTIME_FILES_AND_NATIVE_DEPS_VERIFIED_NOT_ADVISORY_CLEAR",
+    "storeDirectories": 263,
+    "traceFiles": 87,
+    "tracePackageLinks": 53,
+    "traceTargets": 1358,
+    "vendorImageSizePresent": true,
+    "vendorImageSizeSha256": "1d4f421eb59637a19ffe1acda0b34c670b9ceece24777b09433f48110795052d"
+  },
+  "run": 51787684878,
+  "status": "PR141_NATIVE_SELFHOST_GREEN_SCOPE_NOT_NEW_OCI",
+  "timestamps": [
+    "2026-12-25T12:51:49.5717885Z",
+    "2026-12-25T12:53:57.4883883Z",
+    "2026-12-25T12:53:57.8969467Z"
+  ]
+}
