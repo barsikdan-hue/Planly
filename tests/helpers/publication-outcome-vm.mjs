@@ -68,12 +68,14 @@ async function fixture({initial='SCHEDULED',pauseObserver=false,registered=false
   function resolver(){if(blockBeforeStart)ctx.process.env.LENTARO_PUBLICATION_MODE='blocked';return {provider:'TELEGRAM',publish(){senderCalls++;started.resolve();return sender.promise;}};}
   const registry=registered?resolver:never;
   const handoff=async (start,check)=>{if(check&&!await check(memory.db))return null;return {outcome:start().then(value=>({ok:true,value}),error=>({ok:false,error}))};};
-  const deps={'../publication-interlock.ts':interlock,'drizzle-orm':drizzle,'../../../db/index.ts':{getDb:()=>memory.db},'../../../db/schema.ts':schema,
+  // This existing B13A fixture is Telegram-only with no staged rows.
+  const legacyGuard={legacyStagePresent:async()=>false,lockLegacyVkStageFree:never};
+  const deps={'../vk-video/legacy-stage-guard.ts':legacyGuard,'../publication-interlock.ts':interlock,'drizzle-orm':drizzle,'../../../db/index.ts':{getDb:()=>memory.db},'../../../db/schema.ts':schema,
     '../connectors/registry.ts':{resolveConnector:registry},'../storage.ts':{readMediaObjectBytes:never},'../auth/access.ts':{beginOwnerProviderHandoff:(_id,start,check)=>handoff(start,check),hasOwnerProviderAccess:async()=>owner},
     '../social-connections/publication-authorization.ts':{observePublicationAuthorization:async()=>{authorizationReads++;return personalAccess?{fixture:true}:null;},beginVerifiedProviderHandoff:(_observed,_input,start,_now,check)=>handoff(start,check),markObservedConnectionError:async()=>{authWrites++;}},
     '../auth/manual-access.ts':{hasCurrentManualAccess:async()=>{accessReads++;return manualAccess;}},'../vk/agent-access.ts':{beginVkAgentHandoff:never,vkAgentConnectionsEnabled:()=>false},'../auth/account-config.ts':{readM2Features:()=>({kind:'M2'})},'../billing/access.ts':{BillingWriteDenied:class extends Error{},requireBillingWrite:async()=>{billingChecks++;}}};
   const process=(await load('lib/server/scheduler/processor.ts',deps)).namespace.processPublication;
-  const retry=(await load('lib/server/scheduler/retry.ts',{'../publication-interlock.ts':interlock,'drizzle-orm':drizzle,'../../../db/index.ts':{getDb:()=>memory.db},'../../../db/schema.ts':{posts,postTargets,publications},'../planner-slots.ts':{lockOwnerSchedule:async()=>{}}})).namespace.prepareTemporaryPublicationRetry;
+  const retry=(await load('lib/server/scheduler/retry.ts',{'../vk-video/legacy-stage-guard.ts':legacyGuard,'../publication-interlock.ts':interlock,'drizzle-orm':drizzle,'../../../db/index.ts':{getDb:()=>memory.db},'../../../db/schema.ts':{posts,postTargets,publications},'../planner-slots.ts':{lockOwnerSchedule:async()=>{}}})).namespace.prepareTemporaryPublicationRetry;
   return {...memory,sender,started,run:()=>process(id,registered?undefined:resolver,deadline),retry:()=>retry(id,5,[100],0,deadline),block:()=>{ctx.process.env.LENTARO_PUBLICATION_MODE='blocked';},counts:()=>({senderCalls,authWrites,billingChecks,accessReads,authorizationReads,accountWrites:memory.writes.filter(w=>w==='account').length})};
 }
 

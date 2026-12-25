@@ -12,6 +12,7 @@ import { beginVkAgentHandoff, vkAgentConnectionsEnabled } from '../vk/agent-acce
 import { readM2Features } from '../auth/account-config.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
 import { BillingWriteDenied, requireBillingWrite } from '../billing/access.ts';
+import { legacyStagePresent, lockLegacyVkStageFree } from '../vk-video/legacy-stage-guard.ts';
 
 export type ProcessPublicationResult = {
   status: typeof publications.$inferSelect.status;
@@ -84,6 +85,25 @@ async function readPublication(publicationId: string, db: PublicationDb = getDb(
   return row;
 }
 
+// The existing stage repository can only insert an owned VK publication.
+// Also fence a malformed legacy sibling whose actual destination is VK.
+// Non-VK legacy senders retain their original claim/observer CAS semantics;
+// the initial FK-based presence check still rejects existing malformed history.
+function needsVkStageFence(row: Awaited<ReturnType<typeof readPublication>>): boolean {
+  return row.publication.provider === 'VK' || row.account.provider === 'VK';
+}
+
+async function preclaimWrite<T>(
+  row: Awaited<ReturnType<typeof readPublication>>,
+  write: (db: PublicationDb) => Promise<T>,
+): Promise<T | null> {
+  if (!needsVkStageFence(row)) return write(getDb());
+  return getDb().transaction(async tx => {
+    if (!await lockLegacyVkStageFree(tx, row.publication)) return null;
+    return write(tx);
+  });
+}
+
 async function readScopedMedia(row: Awaited<ReturnType<typeof readPublication>>, db: PublicationDb = getDb()) {
   const { publication, post, target, account } = row;
   if (publication.userId !== post.userId || publication.userId !== account.userId ||
@@ -97,12 +117,16 @@ async function readScopedMedia(row: Awaited<ReturnType<typeof readPublication>>,
 }
 
 async function markScopeFailure(
-  publicationId: string,
+  initial: Awaited<ReturnType<typeof readPublication>>,
   claimedAttempt?: number,
   dueBy?: Date,
 ): Promise<ProcessPublicationResult> {
+  const publicationId = initial.publication.id;
   if (claimedAttempt === undefined) {
     return getDb().transaction(async tx => {
+      if (needsVkStageFence(initial) && !await lockLegacyVkStageFree(tx, initial.publication)) {
+        return { status: (await readPublication(publicationId, tx)).publication.status, skipped: true };
+      }
       // Ordinary Post edits hold this row through attachment replacement.
       // Re-read the graph under the lock, rather than diagnosing stale media.
       await tx.select({ id: publications.id }).from(publications)
@@ -135,8 +159,9 @@ async function markScopeFailure(
   return { status: latest.publication.status, skipped: true };
 }
 
-async function markAccessExpired(publicationId: string, claimedAttempt?: number, dueBy?: Date): Promise<ProcessPublicationResult> {
-  const [failed] = await getDb().update(publications).set({
+async function markAccessExpired(initial: Awaited<ReturnType<typeof readPublication>>, claimedAttempt?: number, dueBy?: Date): Promise<ProcessPublicationResult> {
+  const publicationId = initial.publication.id;
+  const write = async (db: PublicationDb) => db.update(publications).set({
     status: 'FAILED', normalizedErrorType: 'PERMANENT', providerErrorCode: 'ACCESS_EXPIRED',
     providerErrorMessage: 'Срок доступа истёк. После продления проверьте публикацию перед повторной отправкой.',
     nextRetryAt: null, updatedAt: new Date(),
@@ -144,7 +169,8 @@ async function markAccessExpired(publicationId: string, claimedAttempt?: number,
     ? and(inArray(publications.status, ['SCHEDULED', 'QUEUED']), dueConditions(dueBy))
     : and(eq(publications.status, 'PUBLISHING'), eq(publications.attemptCount, claimedAttempt)),
   )).returning({ id: publications.id });
-  if (failed) return { status: 'FAILED', errorType: 'PERMANENT' };
+  const failed = claimedAttempt === undefined ? await preclaimWrite(initial, write) : await write(getDb());
+  if (failed?.[0]) return { status: 'FAILED', errorType: 'PERMANENT' };
   const latest = await readPublication(publicationId);
   return { status: latest.publication.status, skipped: true };
 }
@@ -155,7 +181,7 @@ async function markAccessExpired(publicationId: string, claimedAttempt?: number,
 // attempt/confirmed status can be relabelled by this stale observation.
 async function markObservedAmbiguity(initial: Awaited<ReturnType<typeof readPublication>>): Promise<ProcessPublicationResult> {
   const { publication: observed, publishedAtReceipt } = initial;
-  const [failed] = await getDb().update(publications).set({
+  const failed = await preclaimWrite(initial, async db => db.update(publications).set({
     status: 'FAILED', normalizedErrorType: 'PERMANENT',
     providerErrorCode: 'AMBIGUOUS_DELIVERY',
     providerErrorMessage: 'Previous delivery outcome is unknown; refusing a blind retry.',
@@ -167,8 +193,8 @@ async function markObservedAmbiguity(initial: Awaited<ReturnType<typeof readPubl
     observed.providerUrl === null ? isNull(publications.providerUrl) : eq(publications.providerUrl, observed.providerUrl),
     observed.analyticsDestinationId === null ? isNull(publications.analyticsDestinationId) : eq(publications.analyticsDestinationId, observed.analyticsDestinationId),
     sql`extract(epoch from ${publications.publishedAt})::text is not distinct from ${publishedAtReceipt}::text`,
-  )).returning({ id: publications.id });
-  if (failed) return { status: 'FAILED', errorType: 'PERMANENT' };
+  )).returning({ id: publications.id }));
+  if (failed?.[0]) return { status: 'FAILED', errorType: 'PERMANENT' };
   return { status: (await readPublication(observed.id)).publication.status, skipped: true };
 }
 
@@ -238,6 +264,9 @@ export async function processPublication(
       initial.publication.status === 'REQUIRES_RECONNECT' || initial.publication.status === 'BILLING_HOLD') {
     return { status: initial.publication.status, skipped: true };
   }
+  if (await legacyStagePresent(getDb(), initial.publication.userId, initial.publication.postId, initial.publication.postTargetId)) {
+    return { status: initial.publication.status, skipped: true };
+  }
   if (initial.publication.status === 'PUBLISHING') {
     return markObservedAmbiguity(initial);
   }
@@ -245,16 +274,18 @@ export async function processPublication(
   if (!isDue(initial.publication, dueBy)) {
     return skippedPublication(initial.publication, dueBy);
   }
-  if (await readScopedMedia(initial) === null) return markScopeFailure(publicationId, undefined, dueBy);
+  if (await readScopedMedia(initial) === null) return markScopeFailure(initial, undefined, dueBy);
   const billingEnabled = readM2Features().kind !== 'LEGACY';
   if (billingEnabled) {
     const admitted = await getDb().transaction(async tx => {
+      if (needsVkStageFence(initial) && !await lockLegacyVkStageFree(tx, initial.publication)) return null;
       await tx.select({ id: users.id }).from(users).where(eq(users.id, initial.publication.userId)).for('update');
       return admitBillingHandoff(tx, initial.publication, undefined, dueBy);
     });
+    if (admitted === null) return { status: (await readPublication(publicationId)).publication.status, skipped: true };
     if (!admitted) return skippedPublication((await readPublication(publicationId)).publication, dueBy);
   }
-  if (!await hasCurrentManualAccess(initial.publication.userId)) return markAccessExpired(publicationId, undefined, dueBy);
+  if (!await hasCurrentManualAccess(initial.publication.userId)) return markAccessExpired(initial, undefined, dueBy);
 
   // Registered USER transport needs its own immutable proof pointer before claim.
   // Existing configured OWNER and injected transport semantics remain separate.
@@ -264,14 +295,17 @@ export async function processPublication(
   const personalVk = registered && !ownerAccess && initial.publication.provider === 'VK' && vkAgentConnectionsEnabled();
   if(registered && !ownerAccess && !personalVk)observed=(await observePublicationAuthorization(initial.publication.userId,initial.account.id,initial.publication))??undefined;
   if(registered && !ownerAccess && !personalVk && !observed) {
-    await getDb().update(publications).set({status:'REQUIRES_RECONNECT',normalizedErrorType:'AUTH',providerErrorCode:'PERSONAL_PROVIDER_SETUP_REQUIRED',providerErrorMessage:'Personal provider setup is required.',nextRetryAt:null,updatedAt:new Date()})
-      .where(and(eq(publications.id,publicationId),inArray(publications.status,['SCHEDULED','QUEUED']),dueConditions(dueBy)));
+    const changed = await preclaimWrite(initial, async db => {
+      await db.update(publications).set({status:'REQUIRES_RECONNECT',normalizedErrorType:'AUTH',providerErrorCode:'PERSONAL_PROVIDER_SETUP_REQUIRED',providerErrorMessage:'Personal provider setup is required.',nextRetryAt:null,updatedAt:new Date()})
+        .where(and(eq(publications.id,publicationId),inArray(publications.status,['SCHEDULED','QUEUED']),dueConditions(dueBy)));
+      return true;
+    });
     const latest=await readPublication(publicationId);
-    return skippedPublication(latest.publication, dueBy);
+    return changed === null ? { status: latest.publication.status, skipped: true } : skippedPublication(latest.publication, dueBy);
   }
 
   const now = new Date();
-  const [claimed] = await getDb().update(publications).set({
+  const claim = await preclaimWrite(initial, async db => db.update(publications).set({
     status: 'PUBLISHING',
     attemptCount: sql`${publications.attemptCount} + 1`,
     lastAttemptAt: now,
@@ -283,8 +317,9 @@ export async function processPublication(
     eq(publications.id, publicationId),
     inArray(publications.status, ['SCHEDULED', 'QUEUED']),
     dueConditions(dueBy),
-  )).returning({ id: publications.id, attemptCount: publications.attemptCount });
-
+  )).returning({ id: publications.id, attemptCount: publications.attemptCount }));
+  if (claim === null) return { status: (await readPublication(publicationId)).publication.status, skipped: true };
+  const [claimed] = claim;
   if (!claimed) {
     const latest = await readPublication(publicationId);
     return skippedPublication(latest.publication, dueBy);
@@ -318,7 +353,7 @@ export async function processPublication(
   let handedOff = false;
   try {
     const scopedMedia = await readScopedMedia(row);
-    if (scopedMedia === null) return await markScopeFailure(publicationId, claimed.attemptCount);
+    if (scopedMedia === null) return await markScopeFailure(row, claimed.attemptCount);
     if (row.publication.provider === 'VK') {
       const {socialBindingRevision: revision, socialBindingDestinationId: destinationId} = row.publication;
       if (revision === null || !destinationId || revision !== row.account.bindingRevision || destinationId !== row.account.providerAccountId) {
@@ -370,7 +405,7 @@ export async function processPublication(
           ? await beginVerifiedProviderHandoff(observed, input, start, Date.now, checkBilling)
           : await beginOwnerProviderHandoff(row.publication.userId, start, checkBilling);
       if(!started) {
-        if (!await hasCurrentManualAccess(row.publication.userId)) return markAccessExpired(publicationId, claimed.attemptCount);
+        if (!await hasCurrentManualAccess(row.publication.userId)) return markAccessExpired(row, claimed.attemptCount);
         await getDb().update(publications).set({status:'REQUIRES_RECONNECT',normalizedErrorType:'AUTH',providerErrorCode:'PERSONAL_PROVIDER_SETUP_REQUIRED',providerErrorMessage:'Personal provider setup is required.',nextRetryAt:null,updatedAt:new Date()})
           .where(and(eq(publications.id,publicationId),eq(publications.status,'PUBLISHING'),eq(publications.attemptCount,claimed.attemptCount)));
         const latest=await readPublication(publicationId);
