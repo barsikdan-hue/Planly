@@ -52,7 +52,7 @@ async function fixture({mode='healthy'}={}){
   const interlock={'publicationBlocked':()=>state.blocked};
   const redis=await load('lib/server/scheduler/redis.ts',{'ioredis':{default:FakeRedis},'../env.ts':{getRedisEnv:()=>({REDIS_URL:'fixture-only'})}});
   const queue=await load('lib/server/scheduler/queue.ts',{'../publication-interlock.ts':interlock,'bullmq':{Queue:FakeQueue},'./redis.ts':redis});
-  const deletionTable={id:'fixture-task-id'},schema={publications:{},accountDeletionTasks:deletionTable,billingEntitlements:{},billingInvoices:{},mediaAssets:{},mediaUploadIntents:{},userInvitations:{},users:{}};
+  const deletionTable={id:'fixture-task-id'},schema={publications:{},vkVideoPublicationStages:{},accountDeletionTasks:deletionTable,billingEntitlements:{},billingInvoices:{},mediaAssets:{},mediaUploadIntents:{},userInvitations:{},users:{}};
   const db={select:()=>({from:t=>{assert.equal(t,deletionTable);return {limit:async()=>state.deletionTasks.map(task=>({...task}))};}}),delete:t=>{assert.equal(t,deletionTable);return {where:async()=>{state.deletionCompletions++;state.deletionTasks=[];}};}};
   // B13C imports its keyset operators from the same reconciliation module.
   // This B13B seam exercises queue changes, not periodic DB queries: any

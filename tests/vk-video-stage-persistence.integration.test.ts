@@ -157,15 +157,14 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
       ()=>bounded(tx=>tx.delete(users).where(eq(users.id,g.userId))),
     ]){await expectFk(action);assert.deepEqual(await stage(g),allocated);assert.deepEqual(await rowsFor(g),initialGraph);}
     // The existing application deletion primitive rejects active/ambiguous
-    // visible statuses before staged cleanup. Then simulate a safe-visible
-    // status in disposable fixture only to prove prior task/invite writes roll
-    // back when the parent DELETE hits the restrictive stage FK.
+    // visible statuses. A safe-looking publication status must still give a
+    // typed lifecycle conflict, not a raw foreign-key failure/HTTP 500.
     const inviter=randomUUID();independentUsers.push(inviter);
     await bounded(tx=>tx.insert(users).values({id:inviter,email:inviter+'@example.test',displayName:'Synthetic fixture admin',role:'ADMIN',accessState:'ACTIVE',authInitialized:true}));
-    const prepareFixtureDeletion=()=>bounded(async tx=>{
+    const prepareFixtureDeletion=(owner=g)=>bounded(async tx=>{
       await tx.select({id:users.id}).from(users).where(eq(users.id,inviter)).for('update');
-      await tx.select({id:users.id}).from(users).where(eq(users.id,g.userId)).for('update');
-      return prepareAccountDeletion(tx,g.userId,g.email);
+      await tx.select({id:users.id}).from(users).where(eq(users.id,owner.userId)).for('update');
+      return prepareAccountDeletion(tx,owner.userId,owner.email);
     });
     await assert.rejects(prepareFixtureDeletion(),AccountDeletionConflictError);
     await bounded(tx=>tx.update(publications).set({status:'FAILED',providerErrorCode:'AMBIGUOUS_DELIVERY'}).where(eq(publications.id,g.publicationId)));
@@ -178,10 +177,21 @@ test('A3 storage-only native fixture: one winner, exact immutable facts, stale/c
     const inviteBefore=await db.select().from(userInvitations).where(eq(userInvitations.id,g.inviteId));
     const userBefore=await db.select().from(users).where(eq(users.id,g.userId));
     const taskBefore=await db.select().from(accountDeletionTasks).where(eq(accountDeletionTasks.userId,g.userId));
-    await expectFk(prepareFixtureDeletion);
+    await assert.rejects(prepareFixtureDeletion(),error=>error instanceof AccountDeletionConflictError && /VK/.test(error.message));
     assert.deepEqual(await db.select().from(userInvitations).where(eq(userInvitations.id,g.inviteId)),inviteBefore);
     assert.deepEqual(await db.select().from(users).where(eq(users.id,g.userId)),userBefore);
     assert.deepEqual(await db.select().from(accountDeletionTasks).where(eq(accountDeletionTasks.userId,g.userId)),taskBefore);
+    assert.deepEqual(await stage(g),allocated);
+
+    // Another account with a similar visible FAILED row and no stage may be
+    // deleted while the protected stage remains. Do not execute its cleanup.
+    const other=await seed();
+    await bounded(tx=>tx.update(publications).set({status:'FAILED',providerErrorCode:null}).where(eq(publications.id,other.publicationId)));
+    const deleted=await prepareFixtureDeletion(other);
+    assert.equal(deleted.cleanupPending,true);
+    assert.equal((await db.select({id:users.id}).from(users).where(eq(users.id,other.userId))).length,0);
+    const [queued]=await db.select().from(accountDeletionTasks).where(eq(accountDeletionTasks.id,deleted.deletionId));
+    assert.deepEqual(queued.publicationIds,[other.publicationId]);
     assert.deepEqual(await stage(g),allocated);
 
     // Prior rollback vs deliberately lost known-commit acknowledgement. Test

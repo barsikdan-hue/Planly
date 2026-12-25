@@ -11,7 +11,7 @@ import { z } from 'zod';
 const never=()=>{throw new Error('Unexpected non-fixture operation');};
 const source=path=>readFile(new URL('../../'+path,import.meta.url),'utf8');
 const table=name=>new Proxy({name},{get:(_,key)=>key==='name'?name:key==='then'?undefined:{table:name,key}});
-const schema=Object.fromEntries(['users','sessions','passwordResetTokens','accountActionTokens','accountMailOutbox','accountEmailVerifications','billingEntitlements','billingInvoices','accountDeletionTasks','mediaUploadIntents','publications','mediaAssets','userInvitations','loginRateLimits','adminAuditEvents'].map(name=>[name,table(name)]));
+const schema=Object.fromEntries(['users','sessions','passwordResetTokens','accountActionTokens','accountMailOutbox','accountEmailVerifications','billingEntitlements','billingInvoices','accountDeletionTasks','mediaUploadIntents','publications','vkVideoPublicationStages','mediaAssets','userInvitations','loginRateLimits','adminAuditEvents'].map(name=>[name,table(name)]));
 const actor='synthetic-admin',target='synthetic-agent',targetEmail='agent@example.test',ownerEmail='owner@example.test';
 const marker='SYNTHETIC_PRIVATE_ERROR_MARKER';
 const eq=(a,b)=>row=>row[a.key]===b;
@@ -26,6 +26,13 @@ const inArray=(a,vs)=>row=>vs.includes(row[a.key]);
 const desc=a=>a, count=()=>({count:true});
 function sql(chunks,...values){
   const text=chunks.join('?');
+  if(values[0]===schema.vkVideoPublicationStages){
+    const [stage,pub,stagePublication,pubId,pubUser,requestedUser]=values;
+    assert.equal(stage,schema.vkVideoPublicationStages);assert.equal(pub,schema.publications);
+    assert.deepEqual([stagePublication.table,stagePublication.key,pubId.table,pubId.key,pubUser.table,pubUser.key],
+      ['vkVideoPublicationStages','publicationId','publications','id','publications','userId']);
+    return {stageOwner:requestedUser};
+  }
   if(/exists \(select 1/.test(text))return {answer:false};
   if(/\+\s*1/.test(text))return {increment:values[0].key};
   if(/lower\(/.test(text)){
@@ -45,7 +52,7 @@ async function fixture(){
   data.sessions.push({userId:target,id:'fixture-session'});
   let failAudit=false,transactions=0,external=0,legal=true;
   const rows=t=>{assert.ok(Object.hasOwn(data,t.name));return data[t.name];};
-  const view=(r,shape)=>shape?Object.fromEntries(Object.entries(shape).map(([field,column])=>[field,Object.hasOwn(column,'answer')?column.answer:column.count?1:r[column.key]])):{...r};
+  const view=(r,shape)=>shape?Object.fromEntries(Object.entries(shape).map(([field,column])=>[field,Object.hasOwn(column,'answer')?column.answer:column.stageOwner!==undefined?data.publications.some(p=>p.userId===column.stageOwner&&data.vkVideoPublicationStages.some(s=>s.publicationId===p.id)):column.count?1:r[column.key]])):{...r};
   const tx={
     select(shape){let target,predicate=()=>true,limit;return {from(t){target=t;return this;},where(p){predicate=p;return this;},limit(n){limit=n;return this;},orderBy(){return this;},for(kind){assert.equal(kind,'update');return this;},then(ok,bad){return Promise.resolve().then(()=>rows(target).filter(predicate).slice(0,limit??Infinity).map(r=>view(r,shape))).then(ok,bad);}};},
     update(t){return {set(values){return {async where(predicate){for(const row of rows(t).filter(predicate))for(const [key,value] of Object.entries(values)){if(value?.increment)row[key]++;else row[key]=value;}}};}};},
@@ -123,6 +130,23 @@ test('real admin lifecycle route wires all existing actions and truthful outcome
   const journal=JSON.stringify(f.data.adminAuditEvents);
   assert.ok(!journal.includes(resetBody.resetToken)&&!journal.includes(targetEmail)&&!journal.includes(deletedBody.deletionId));
   assert.deepEqual(f.counts(),{transactions:8,external:0});
+});
+test('delete returns a safe 409 only for owned retained VK history, without cleanup, success audit or external action',async()=>{
+  for(const own of [true,false]){
+    const f=await fixture(),other='unrelated-synthetic-user';
+    f.data.publications.push({id:'sensitive-publication',userId:own?target:other,status:'FAILED',providerErrorCode:null});
+    // Copied scope alone never identifies the holder; follow the publication FK.
+    f.data.vkVideoPublicationStages.push({publicationId:'sensitive-publication',userId:own?other:target});
+    const before=structuredClone(f.data);
+    const response=await f.change({action:'delete',confirmedEmail:targetEmail});
+    assert.equal(response.status,own?409:200);
+    if(own){
+      const body=await response.json();assert.match(body.error,/VK/);
+      assert.ok(!body.error.includes(targetEmail)&&!body.error.includes('sensitive-publication'));
+      assert.deepEqual(f.data,before);checkEvents(f,[]);
+    }else{checkEvents(f,[['USER_DELETE','CLEANUP_PENDING']]);}
+    assert.equal(f.counts().external,0);
+  }
 });
 test('existing invite create/revoke routes record only stable internal ID refs; expiry normalization and no-change distinguished',async()=>{
   const f=await fixture();

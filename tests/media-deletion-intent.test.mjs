@@ -20,6 +20,8 @@ const table = (name, keys) => Object.fromEntries([['name', name], ...keys.map(ke
 const schema = {
   users: table('users', ['id']),
   billingInvoices: table('billingInvoices', ['userId']),
+  publications: table('publications', ['id','userId']),
+  vkVideoPublicationStages: table('vkVideoPublicationStages', ['publicationId']),
   billingEntitlements: table('billingEntitlements', ['userId']),
   mediaAssets: table('assets', ['id', 'userId', 'storageKey', 'createdAt']),
   mediaUploadIntents: table('intents', ['id', 'userId', 'storageKey', 'cleanupReady']),

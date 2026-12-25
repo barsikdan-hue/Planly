@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
 import { accountDeletionTasks, billingEntitlements, billingInvoices, mediaAssets, mediaUploadIntents,
-  publications, userInvitations, users } from '../../../db/schema.ts';
+  publications, userInvitations, users, vkVideoPublicationStages } from '../../../db/schema.ts';
 import type { AuthTransaction } from './admin.ts';
 import { getObjectStorage, type ObjectStorage } from '../storage.ts';
 import { removePublicationJobConfirmed } from '../scheduler/queue.ts';
@@ -10,11 +10,15 @@ import { removePublicationJobConfirmed } from '../scheduler/queue.ts';
 export class AccountDeletionConflictError extends Error {}
 // Caller holds ADMIN then eligible target USER locks and has confirmed its email.
 export async function prepareAccountDeletion(tx: AuthTransaction, userId: string, email: string) {
-  const [billing] = await tx.select({ retained: sql<boolean>`
+  // The target USER lock is already held, as it is by the stage writer.
+  // Read authoritative publication ownership, not the stage's copied scope.
+  const [history] = await tx.select({ retained: sql<boolean>`
     exists (select 1 from ${billingInvoices} where ${billingInvoices.userId} = ${userId})
     or exists (select 1 from ${billingEntitlements} where ${billingEntitlements.userId} = ${userId})
-  ` }).from(users).where(eq(users.id, userId));
-  if (billing?.retained) {
+  `, retainedVkStage: sql<boolean>`exists (select 1 from ${vkVideoPublicationStages}
+    inner join ${publications} on ${vkVideoPublicationStages.publicationId} = ${publications.id}
+    where ${publications.userId} = ${userId})` }).from(users).where(eq(users.id, userId));
+  if (history?.retained) {
     throw new AccountDeletionConflictError('У аккаунта есть платёжные записи. Для удаления нужна отдельная обработка платёжной истории.');
   }
   const [upload] = await tx.select({ id: mediaUploadIntents.id }).from(mediaUploadIntents).where(eq(mediaUploadIntents.userId, userId)).limit(1);
@@ -23,6 +27,9 @@ export async function prepareAccountDeletion(tx: AuthTransaction, userId: string
     eq(publications.status, 'PUBLISHING'), and(eq(publications.status, 'FAILED'), eq(publications.providerErrorCode, 'AMBIGUOUS_DELIVERY')),
   ))).limit(1);
   if (unsafe) throw new AccountDeletionConflictError('Сначала подтвердите результат выполняющейся или неопределённой публикации.');
+  if (history?.retainedVkStage) {
+    throw new AccountDeletionConflictError('Удаление остановлено: для видео в VK сохранена история отправки. Перед удалением нужна сверка.');
+  }
   const assets = await tx.select({ key: mediaAssets.storageKey }).from(mediaAssets).where(eq(mediaAssets.userId, userId)).for('update');
   const storageKeys = [...new Set(assets.map(asset => asset.key))];
   if (storageKeys.length) {
