@@ -2,6 +2,7 @@
 // Real Drizzle SQL compilation, no network/DB connector, no credentials.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
@@ -48,7 +49,7 @@ function fixture({ mode='TEST', features='ENFORCED', actor='admin', actorRole='A
   const scope=fs.existsSync(new URL(scopePath,root))?load(scopePath,scopeImports):{};
   const manualPath='lib/manual-access.ts';
   const manual=load(manualPath,{});
-  const service=load('lib/server/auth/user-management.ts',{'drizzle-orm':orm,zod,'../../../db/schema.ts':schema,'./account-config.ts':config,'../env.ts':{getOwnerEmail:()=>ownerEmail},'./managed-user-scope.ts':scope,'../../manual-access.ts':manual,'./access.ts':{ForbiddenError:class extends Error{},rejectIdentityPayload:()=>{},setUserAccessStateInTransaction:async(_tx,id,accessState)=>{state.writes++;rows.find(r=>r.id===id).accessState=accessState;}},'./admin.ts':{withAdmin:(_r,action)=>action(tx,actor)},'./owner.ts':{UnauthorizedError:class extends Error{}},'./password-reset.ts':{issuePasswordReset:never},'./account-deletion.ts':{AccountDeletionConflictError:class extends Error{},prepareAccountDeletion:never}},{LENTARO_BILLING_MODE:mode});
+  const service=load('lib/server/auth/user-management.ts',{'node:crypto':{randomUUID},'drizzle-orm':orm,zod,'../../../db/schema.ts':schema,'./account-config.ts':config,'../env.ts':{getOwnerEmail:()=>ownerEmail},'./managed-user-scope.ts':scope,'../../manual-access.ts':manual,'./access.ts':{ForbiddenError:class extends Error{},rejectIdentityPayload:()=>{},setUserAccessStateInTransaction:async(_tx,id,accessState)=>{state.writes++;rows.find(r=>r.id===id).accessState=accessState;}},'./admin.ts':{withAdmin:(_r,action)=>action(tx,actor)},'./admin-audit.ts':{withAuditedAdmin:async(_r,id,action)=>{assert.match(id,/^[a-f0-9-]{36}$/);const {result,event}=await action(tx,actor);assert.equal(event.subjectId,'agent');return result;}},'./owner.ts':{UnauthorizedError:class extends Error{}},'./password-reset.ts':{issuePasswordReset:never},'./account-deletion.ts':{AccountDeletionConflictError:class extends Error{},prepareAccountDeletion:never}},{LENTARO_BILLING_MODE:mode});
   const api=load('app/api/admin/users/[id]/route.ts',{'../../../../../lib/server/auth/user-management.ts':service});
   const listApi=load('app/api/admin/users/route.ts',{'../../../../lib/server/auth/user-management.ts':service});
   const page=load('app/admin/users/[id]/page.tsx',{'drizzle-orm':orm,'next/navigation':{redirect:path=>{throw new Error('redirect:'+path);}},'../../../../db/index':{getDb:()=>tx},'../../../../db/schema':schema,'../../../../lib/server/auth/next-owner':{requireOwner:async()=>({id:actor})},'../../../../lib/server/auth/managed-user-scope':scope,'../../../../lib/server/auth/managed-user-scope.ts':scope,'../../../../components/planner/managed-user-posts':{ManagedUserPosts:()=>null},'react/jsx-runtime':jsx,'../users.css':{}});

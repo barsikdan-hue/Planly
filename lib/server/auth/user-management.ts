@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import { z, ZodError } from 'zod';
 import { users, accountDeletionTasks, accountEmailVerifications, billingEntitlements, billingInvoices } from '../../../db/schema.ts';
@@ -5,6 +6,8 @@ import { readM2Features } from './account-config.ts';
 import { getOwnerEmail } from '../env.ts';
 import { ForbiddenError, rejectIdentityPayload, setUserAccessStateInTransaction } from './access.ts';
 import { withAdmin, type AuthTransaction } from './admin.ts';
+import { withAuditedAdmin } from './admin-audit.ts';
+import type { AdminAuditAction, AdminAuditMutationOutcome } from '../../contracts/admin-audit.ts';
 import { manageableUser } from './managed-user-scope.ts';
 import { hasManualAccess } from '../../manual-access.ts';
 import { UnauthorizedError } from './owner.ts';
@@ -75,8 +78,13 @@ export async function listManagedUsers(request: Request) {
   });
 }
 
+type ManagedUserMutationResult =
+  | Awaited<ReturnType<typeof prepareAccountDeletion>>
+  | ({ user: ManagedIdentity } & Awaited<ReturnType<typeof issuePasswordReset>>)
+  | { user: Awaited<ReturnType<typeof managedUserViews>>[number] };
+
 export async function changeManagedUserAccess(request: Request, id: string) {
-  return withAdmin(request, async (tx, actorId) => {
+  return withAuditedAdmin<ManagedUserMutationResult>(request, randomUUID(), async (tx, actorId) => {
     const body: unknown = await request.json();
     rejectIdentityPayload(body);
     const input = managedUserActionSchema.parse(body);
@@ -90,19 +98,32 @@ export async function changeManagedUserAccess(request: Request, id: string) {
       if (existing && (existing.role === 'ADMIN' || existing.email.trim().toLowerCase() === getOwnerEmail())) throw new ForbiddenError();
       throw new UserNotFoundError();
     }
+    const eventBase = { subjectId: target.id, reason: 'OWNER_REQUEST' as const };
     if (action === 'delete') {
       if (input.confirmedEmail !== target.email.trim().toLowerCase()) throw new ForbiddenError();
-      return prepareAccountDeletion(tx, target.id, target.email);
+      // This transaction records the durable cleanup intent, not physical cleanup.
+      const result = await prepareAccountDeletion(tx, target.id, target.email);
+      return { result, event: { ...eventBase, action: 'USER_DELETE', outcome: 'CLEANUP_PENDING' } };
     }
-    if (action === 'reset-password') return { user: target, ...await issuePasswordReset(tx, target.id) };
+    if (action === 'reset-password') {
+      // Issuing a capability is not consuming it or changing the password.
+      const result = { user: target, ...await issuePasswordReset(tx, target.id) };
+      return { result, event: { ...eventBase, action: 'USER_RESET_PASSWORD', outcome: 'DB_COMMITTED' } };
+    }
+    let auditAction: AdminAuditAction;
+    let outcome: AdminAuditMutationOutcome = 'DB_COMMITTED';
     if (action === 'expire' || action === 'unlimited') {
+      auditAction = action === 'expire' ? 'USER_SET_EXPIRY' : 'USER_UNLIMITED';
       await tx.update(users).set({ accessExpiresAt: action === 'expire' ? new Date(input.expiresAt) : null, updatedAt: new Date() }).where(eq(users.id, target.id));
     } else {
-      await setUserAccessStateInTransaction(tx, target.id, action === 'block' ? 'BLOCKED' : 'ACTIVE');
+      auditAction = action === 'block' ? 'USER_BLOCK' : 'USER_RESTORE';
+      const accessState = action === 'block' ? 'BLOCKED' : 'ACTIVE';
+      if (target.accessState === accessState) outcome = 'NO_CHANGE';
+      await setUserAccessStateInTransaction(tx, target.id, accessState);
     }
     const [user] = await tx.select(identityColumns).from(users).where(eq(users.id, target.id));
     const [view] = await managedUserViews(tx, [user]);
-    return { user: view };
+    return { result: { user: view }, event: { ...eventBase, action: auditAction, outcome } };
   });
 }
 

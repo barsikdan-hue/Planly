@@ -5,6 +5,7 @@ import { getOwnerEmail } from '../env.ts';
 import { loginRateLimits, userInvitations, users } from '../../../db/schema.ts';
 import { rejectIdentityPayload, rejectIdentitySelectors, requireSameOriginMutation } from './access.ts';
 import { withAdmin } from './admin.ts';
+import { withAuditedAdmin } from './admin-audit.ts';
 import { hashOwnerPassword } from './password.ts';
 import { createSessionInTransaction } from './session.ts';
 import { z } from 'zod';
@@ -29,7 +30,7 @@ async function existingEmail(tx:Transaction,email:string) {
   return (await tx.select({id:users.id}).from(users).where(sql`lower(${users.email}) = ${email}`).limit(1)).length>0;
 }
 export async function createInvitation(request:Request) {
-  return withAdmin(request,async(tx,userId)=>{
+  return withAuditedAdmin(request,randomUUID(),async(tx,userId)=>{
     if (!legalDocuments()) throw new InvitationError(503);
     const body:unknown=await request.json();
     rejectIdentityPayload(body);const {email}=invitationCreateSchema.parse(body);
@@ -41,7 +42,7 @@ export async function createInvitation(request:Request) {
     if(pending)throw new InvitationError(409);
     const token=randomBytes(32).toString('base64url'),id=randomUUID(),expiresAt=new Date(now.getTime()+INVITE_TTL);
     await tx.insert(userInvitations).values({id,email,createdBy:userId,tokenHash:tokenHash(token),expiresAt});
-    return {id,email,expiresAt,token};
+    return {result:{id,email,expiresAt,token},event:{action:'INVITATION_CREATE',subjectId:id,reason:'INVITE_MANAGEMENT',outcome:'DB_COMMITTED'}};
   });
 }
 export async function listInvitations(request:Request) {
@@ -51,11 +52,14 @@ export async function listInvitations(request:Request) {
   });
 }
 export async function revokeInvitation(request:Request,id:string) {
-  return withAdmin(request,async tx=>{
+  return withAuditedAdmin(request,randomUUID(),async tx=>{
     const [invitation]=await tx.select().from(userInvitations).where(eq(userInvitations.id,id)).for('update');
     if(!invitation)throw new InvitationError(404);
-    if(invitation.status==='PENDING')await tx.update(userInvitations).set({status:invitation.expiresAt.getTime()<=Date.now()?'EXPIRED':'REVOKED'}).where(eq(userInvitations.id,id));
-    return {ok:true};
+    const changed=invitation.status==='PENDING';
+    // The existing revoke action normalizes expired PENDING invitations to
+    // EXPIRED. DB_COMMITTED records that change, not a successful link revoke.
+    if(changed)await tx.update(userInvitations).set({status:invitation.expiresAt.getTime()<=Date.now()?'EXPIRED':'REVOKED'}).where(eq(userInvitations.id,invitation.id));
+    return {result:{ok:true},event:{action:'INVITATION_REVOKE',subjectId:invitation.id,reason:'INVITE_MANAGEMENT',outcome:changed?'DB_COMMITTED':'NO_CHANGE'}};
   });
 }
 export async function inspectInvitation(token:string) {
