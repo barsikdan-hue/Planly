@@ -61,7 +61,7 @@ async function fixture({ owner = 'owner', media = [], mediaLookup, posts = [], l
   addEventListener() {}, removeEventListener() {} };
   globalThis.document = { hidden: false };
   const snapshot = { profile: { id: owner, displayName: 'Owner' }, posts, media: [...media], libraryItems,
-    socialAccounts: [{ id: 'tg', provider: 'telegram', enabled: true, connectionStatus: 'CONNECTED', providerAccountId: '-100123' }] };
+    socialAccounts: [{ id: 'tg', provider: 'telegram', displayName: 'Fixture Telegram', enabled: true, connectionStatus: 'CONNECTED', providerAccountId: '-100123' }] };
   globalThis.fetch = async (url, init) => {
     if (url === '/api/bootstrap') return Response.json(snapshot);
     if (url === '/api/media' && (!init?.method || init.method === 'GET')) return Response.json(mediaLookup ?? snapshot.media);
@@ -196,7 +196,15 @@ for (const intent of ['draft', 'scheduled', 'now']) {
   test(`previously enabled child ${intent} action cannot bypass a pending upload`, async () => {
     const value = await fixture(); await validSchedule(value);
     if (intent === 'scheduled') { value.props.onPublishModeChange('scheduled'); await value.settle(); }
-    const captured = action(value, intent === 'draft' ? 'Сохранить черновик' : intent === 'now' ? 'Опубликовать сейчас' : 'Запланировать');
+    let captured = action(value, intent === 'draft' ? 'Сохранить черновик' : intent === 'now' ? 'Опубликовать сейчас' : 'Запланировать');
+    if (intent === 'now') {
+      captured.props.onClick(); await value.settle();
+      assert.equal(value.postRequests.length, 0, 'opening confirmation never submits');
+      const dialog = find(value.tree, node => node.props?.open === true && text(node).includes('Отправить пост сейчас?'));
+      assert.ok(dialog && text(dialog).includes('Fixture Telegram (-100123)'), 'confirmed target is identifiable');
+      captured = find(dialog, node => typeof node.props?.onClick === 'function' && text(node) === 'Отправить сейчас');
+      assert.ok(captured, 'test the final submit, not merely the dialog opener');
+    }
     assert.equal(captured.props.disabled, false);
     value.begin(); await value.settle(); captured.props.onClick(); await value.settle();
     assert.equal(value.postRequests.length, 0); assert.equal(value.pending, undefined);

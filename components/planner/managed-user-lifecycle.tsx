@@ -26,15 +26,16 @@ export function ManagedUserLifecycle({ user, onChanged, onDeleted }: { user: Use
       if (!response.ok) throw new Error(result.error || 'Не удалось подтвердить действие. Обновите список перед повтором.');
       if (result.resetToken) { setResetLink(`${window.location.origin}/reset-password#token=${encodeURIComponent(result.resetToken)}`); setNotice('Одноразовая ссылка действует 30 минут. Передайте её агенту безопасным способом.'); }
       else if (result.deleted) { setNotice('Доступ и записи удалены. Очистка файлов и очереди продолжается до подтверждённого завершения.'); setDeleting(false); onDeleted(); }
-      else { setNotice('Срок доступа обновлён. Блокировка пользователя не изменена.'); if (result.user) onChanged(result.user); }
+      else { setNotice('Ручной срок доступа обновлён. Блокировка и оплаченный период не изменены.'); if (result.user) onChanged(result.user); }
     } catch (failure) { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Результат неизвестен. Обновите список перед повтором.'); }
     finally { inFlight.current = false; if (!controller.signal.aborted) setBusy(false); }
   }
   return <section aria-label={`Доступ ${user.email}`}>
-    <p>{user.accessExpiresAt ? `Доступ до ${new Date(user.accessExpiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК` : 'Бессрочный доступ'}</p>
-    <label>Продлить до (МСК)<input aria-label={`Срок доступа ${user.email} (МСК)`} type="datetime-local" value={until} disabled={busy} onChange={event => setUntil(event.target.value)} /></label>
+    <p>{user.accessExpiresAt ? `Ручной срок доступа: до ${new Date(user.accessExpiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК` : 'Ручной срок доступа: без ограничения по дате'}</p>
+    <p>Ручной срок не меняет оплаченный период и не снимает блокировку.</p>
+    <label>Изменить срок (МСК)<input aria-label={`Срок доступа ${user.email} (МСК)`} type="datetime-local" value={until} disabled={busy} onChange={event => setUntil(event.target.value)} /></label>
     <button type="button" disabled={busy || !until} onClick={() => { if (until) void mutate({ action: 'expire', expiresAt: new Date(`${until}:00+03:00`).toISOString() }); }}>Сохранить срок</button>
-    <button type="button" disabled={busy} onClick={() => mutate({ action: 'unlimited' })}>Бессрочный доступ</button>
+    <button type="button" disabled={busy} onClick={() => mutate({ action: 'unlimited' })}>Снять ограничение по дате</button>
     <button type="button" disabled={busy} onClick={() => mutate({ action: 'reset-password' })}>Сбросить пароль</button>
     {resetLink && <label>Ссылка сброса<input aria-label="Одноразовая ссылка сброса" readOnly value={resetLink} /></label>}
     <button type="button" disabled={busy} onClick={() => { setDeleting(true); setConfirmation(''); }}>Удалить агента</button>
