@@ -99,7 +99,7 @@ function SummaryCards({ data }: { data: DashboardData }) {
         <p>Новых учётных записей за месяц: <strong>{displayCount(data.createdThisMonth)}</strong></p><p>Сохранившиеся аккаунты в текущей базе, включая заблокированных.</p>
       </Kpi>
       <Kpi name="paid" label="Платные подписки" value={displayCount(data.paid)}>
-        <BillingBadge mode={data.mode} /><p>Учтённые действующие оплаченные периоды (пользователи).</p><p>Доля: нет данных — нет сопоставимой базы пользователей по режиму.</p>
+        <BillingBadge mode={data.mode} /><p>Учтённые действующие оплаченные периоды (пользователи).</p><p>Оплаченный период не гарантирует доступ: блокировка аккаунта и подтверждение почты проверяются отдельно.</p><p>Доля: нет данных — нет сопоставимой базы пользователей по режиму.</p>
       </Kpi>
       <Kpi name="gross" label="Поступления за месяц" value={displayKopeks(data.gross)}>
         <BillingBadge mode={data.mode} /><p>Валовые подтверждённые поступления по данным Lentaro.</p><p>Подтверждённых записей: {displayCount(data.receipts)}. Не чистая выручка и не MRR.</p>
@@ -126,6 +126,7 @@ function WeeklyChart({ data }: { data: DashboardData }) {
       </ol>
     </figure>
     <p className="admin-dashboard-note">История всех неудачных попыток: нет данных. Текущие ошибки могут исчезнуть из ряда после успешного повтора. Одна цель = одна площадка. Записанный результат не означает независимую проверку доставки.</p>
+    <p className="admin-dashboard-note">Цели с записью успешного исхода (справочно): <strong>{displayCount(data.recordedReceipts)}</strong></p>
     {data.undated > 0 && <p className="admin-dashboard-note">Текущих ошибок без даты попытки: {displayCount(data.undated)} (не входят в график).</p>}
   </section>;
 }
@@ -143,7 +144,6 @@ function Diagnostics({ data }: { data: DashboardData }) {
         <div><dt>Наступило время отправки</dt><dd>{displayCount(data.dueNow)}</dd></div>
         <div><dt>Ожидают ≥ {displayCount(data.overdueThreshold)} мин</dt><dd>{displayCount(data.overdue)}</dd></div>
       </>}
-      <div><dt>Записанные результаты в БД</dt><dd>{displayCount(data.recordedReceipts)}</dd></div>
     </dl>
     <p className="admin-dashboard-note">Категории могут пересекаться; не складывай показатели. Это снимок базы, не проверка работы очереди, сервера или соцсетей.</p>
   </section>;
@@ -156,9 +156,9 @@ const directions = [
   { id: 'billing', title: 'Подписки и платежи', description: 'Сроки и учтённые оплаты по агентам. Общий реестр и сверка пока недоступны.', status: 'Частично', href: '/admin/users', action: 'Посмотреть по агентам' },
   { id: 'publications', title: 'Публикации', description: 'Расписание и публикации отдельного агента. Общая очередь и ручной повтор недоступны.', status: 'Частично', href: '/admin/users', action: 'Выбрать агента' },
   { id: 'analytics', title: 'Аналитика', description: 'Сводка и недельный снимок. Конверсия: нет данных. Удержание: нет данных. История активности недоступна.', status: 'Сводка', href: '#admin-kpis', action: 'К показателям' },
-  { id: 'promos', title: 'Промокоды и пробный период', description: 'Условия скидок и триалов ещё не утверждены.', status: 'После запуска' },
+  { id: 'promos', title: 'Промокоды и пробный период', description: 'Условия скидок и триалов ещё не утверждены.', status: 'Не утверждено' },
   { id: 'features', title: 'Управление функциями', description: 'Статус защитной паузы виден в сводке. Переключателей режима здесь нет.', status: 'Только просмотр', href: '#admin-publications', action: 'К статусу отправки' },
-  { id: 'notifications', title: 'Уведомления', description: 'Алерты о сбоях и настройки уведомлений пока не доступны.', status: 'После запуска' },
+  { id: 'notifications', title: 'Уведомления', description: 'Алерты о сбоях и настройки уведомлений пока не доступны.', status: 'Не подключено' },
   { id: 'system', title: 'Состояние системы', description: 'Сводка не проверяет работоспособность сервера, очереди и интеграций. Телеметрия пока недоступна.', status: 'Нет данных' },
   { id: 'audit', title: 'Журнал действий', description: 'Просмотр записей журнала ожидает подключения. Пока недоступен.', status: 'Ожидает подключения' },
 ] as const;
