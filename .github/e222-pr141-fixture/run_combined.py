@@ -7,7 +7,7 @@ temporary fixture images never enter the candidate application archive.
 """
 import base64,hashlib,io,json,os,re,secrets,signal,stat,subprocess,sys,tarfile,threading,time
 from pathlib import Path
-from fixture_engine import Plan,ImagePin,Hold,need,HEAD,OLD_HEAD,PROOF_SHA,META_SHA,verify_prefix
+from fixture_engine import Plan,ImagePin,Hold,need,HEAD,OLD_HEAD,PROOF_SHA,META_SHA,verify_prefix,PG,REDIS
 from fixture_adapter import strict_json
 from fixture_operator import run_native_fixture,_git
 from fixture_storage import storage_recipe,inspect_fixture_oci,storage_image_pin
@@ -15,10 +15,20 @@ D=Path(__file__).resolve().parent
 E219=D.parent/'e217-pr141-verify-only'
 TREE='9d85cab59f3e5467703b42aba088b7168532bff0'
 RECIPE='8f56dfffbc5a78a208b7db8d39f5415703c361b4'
-BRANCH='refs/heads/dot/e222-pr141-fixture-kernel'
+BRANCH='refs/heads/dot/e224-pr141-combined-diagnostic-hold'
 REPO='barsikdan-hue/Planly'
 WORKFLOW=D.parent/'workflows'/'e222-pr141-fixture-disabled.yml'
 GIB=1<<30;MIB=1<<20
+# Exactly three reviewed canonical Docker Hub digest references. Moby 29.9.3
+# ErrImageDoesNotExist uses FamiliarString, not the original fully qualified
+# spelling. Query the exact familiar alias ONLY for absence (including after
+# removal); all canonical pull, inspect, create, bind and remove pins stay.
+KIT_REF='docker.io/moby/buildkit@sha256:8733a13224e377fe2559853a728b8fe73f07aa810a159bfd8120b0e83750c483'
+PINNED_ABSENCE_REFS={KIT_REF:'moby/buildkit@'+KIT_REF.split('@')[1],PG.ref:'postgres@'+PG.manifest,REDIS.ref:'redis@'+REDIS.manifest}
+STAGE_CODES=frozenset(('PREFLIGHT','TYPED_IMPORT_PREFLIGHT','SOURCE_INPUT','APP_DEPENDENCY','APP_RUNTIME','E219_EXACT_RUNTIME_SMOKE','STORAGE_FIXTURE_BUILD','PINNED_FIXTURE_IMAGES','NATIVE_SYNTHETIC_FIXTURE','OWNED_IMAGE_CLEANUP','EXACT_ARCHIVE_FINAL_RESCAN','EXACT_ARCHIVE_HANDOFF_INPUT'))
+FIXTURE_FAILURE_PHASES=frozenset(('FIXTURE_NETWORK','FIXTURE_VOLUMES','FIXTURE_DEPENDENCIES','FIXTURE_NETWORK_PROBE','FIXTURE_STORAGE_INIT','FIXTURE_MARKERS','FIXTURE_PREFIX26','FIXTURE_MIGRATION28','FIXTURE_WEB_TEST','FIXTURE_WEB_TEST_REMOVED','FIXTURE_CLEAN_WEB','FIXTURE_WORKER_CREATED','FIXTURE_CLEANUP','FIXTURE_NOT_STARTED','FIXTURE_RESULT_UNKNOWN'))
+PHASE_CODES=frozenset(('STAGE_ENTRY','BUILDER_OBJECT_ABSENCE','BUILDKIT_IMAGE_ABSENCE','BUILDKIT_PULL','BUILDKIT_DESCRIPTOR_INSPECT','BUILDKIT_PLATFORM_INSPECT','BUILDKIT_IDENTITY','BUILDER_CREATE','BUILDER_BOOTSTRAP','BUILDER_BIND','BUILDER_IMAGE_BIND','NAMED_CONTEXT','BUILD_EXPORT','ARCHIVE_EXPORT_ADMISSION','OCI_SCAN','DEPENDENCY_ARCHIVE_DISPOSAL','BUILDER_RECHECK','BUILDER_CLEANUP','LOAD_CAPACITY','STORAGE_RECIPE','DEPENDENCY_IMAGE_ABSENCE','DEPENDENCY_PULL','DEPENDENCY_BIND','STORAGE_IMAGE_LOAD','APP_IMAGE_LOAD','FIXTURE_IMAGE_READBACK','FINAL_RESCAN','OUTPUT_HANDOFF'))|FIXTURE_FAILURE_PHASES
+LOCAL_HOLD_CODES=frozenset(('BUILDER_PREEXISTS','PINNED_ABSENCE_REFERENCE','BUILDKIT_PIN','BUILDER_IMAGE','BUILDER_OWNERSHIP','BUILDER_CLEANUP','IMAGE_ARCHIVE_FILE','STORAGE_IMAGE_BIND','OFFICIAL_DEP_BIND','APP_FINAL_PIN','APP_FINAL_RESCAN_PARITY','RESOURCE_OR_DEADLINE','FILE_CAP','SENTINEL','APP_PREEXISTS','DEPENDENCY_CAP','BUILDER_RECHECK','APP_ARCHIVE_CAP','APP_LOAD_CAPACITY','E219_SMOKE','STORAGE_CAPACITY','STORAGE_PREEXISTS','STORAGE_BUILDER_RECHECK','DEPENDENCY_IMAGE_PREEXISTS','STORAGE_TAG_PREEXISTS','APP_ARCHIVE_RELOAD','NATIVE_FIXTURE_HOLD','FIXTURE_IMAGE_CLEANUP','APP_FINAL_RESCAN','TEST_ONLY_UPLOAD_WINDOW','OUTPUT_SCOPE','OUTPUT_ARCHIVE_PIN','OUTPUT_RECEIPT_CAP','OUTPUT_EXACT_SET','DIAGNOSTIC_STAGE','DIAGNOSTIC_PHASE'))
 RESIDUALS=['PAM_AUTHORITY_UNDETERMINED_CVE_2025_8941','GLIBC_POSIX_C_REGEX_UNASSIGNED_CVE_2026_100290','GLIBC_POSIX_C_REGEX_UNASSIGNED_CVE_2026_145112','ACTUAL_ACCEPT_ENV_DNS_PRIVILEGE_HOST_ISOLATION_UNVERIFIED','VENDOR_MITIGATED_NOT_REMOVED']
 ADMISSION_KEYS={'status','head','tree','verified_recipe','source_artifact_id','source_artifact_sha256','official_fixture_metadata_sha256','prefix_source_proof_sha256','release_matrix_sha256','launch_allowed','artifact_upload_allowed','owner_approval','named_residuals_accepted','public_artifact_approved','one_free_launch_approved','test_only_window_approved','test_only_window_expiry_epoch','upload_step_present','native_verified','release_clearance','no_production','branch','repository','payload_manifest_sha256','workflow_sha256','scope','named_residuals','artifact_visibility','owner_approval_receipt_sha256','owner_approval_epoch','owner_approval_expiry_epoch','fresh_quota_receipt_sha256','quota_observed_epoch'}
 def h(b):return hashlib.sha256(b).hexdigest()
@@ -121,14 +131,29 @@ def _recipe():
     # parameter here is this independently guarded first-created branch.
     e.verification_admission.verify_evidence();e.files_manifest()
     return e
-def _builder(e,eng):
-    need(eng.absent('container',e.BC) and e.ensure_absent_volume(eng),'BUILDER_PREEXISTS')
-    if eng.absent('image',e.KIT):eng.call(['image','pull','--platform','linux/amd64',e.KIT],seconds=100,cap=16384)
-    k=eng.vals(['image','inspect'],['.Descriptor'],e.KIT)[0];ki=eng.vals(['image','inspect','--platform','linux/amd64'],['.Os','.Architecture','.Id'],e.KIT)
-    need(k['digest']==e.KIT.split('@')[1] and ki[:2]==['linux','amd64'] and re.fullmatch('sha256:[0-9a-f]{64}',ki[2]),'BUILDKIT_PIN')
-    eng.call(['buildx','create','--name',e.BUILDER,'--driver','docker-container','--driver-opt','image='+e.KIT,'--driver-opt','memory=4g,memory-swap=4g,cpu-period=100000,cpu-quota=150000,restart-policy=no'],seconds=15)
-    eng.call(['buildx','inspect','--bootstrap',e.BUILDER],seconds=100,cap=16384)
-    cid=e.bind_builder(eng);need(eng.vals(['container','inspect'],['.Image'],cid)==[ki[2]],'BUILDER_IMAGE')
+def pinned_image_absent(eng,ref):
+    need(type(ref) is str and ref in PINNED_ABSENCE_REFS,'PINNED_ABSENCE_REFERENCE')
+    return eng.absent('image',PINNED_ABSENCE_REFS[ref])
+def failure_receipt(stage,phase,ex,diag):
+    # The original E218/E219 immutable classifier already emits only finite
+    # typed reason/hint codes and bounded child byte counts. Never stringify
+    # an arbitrary error. These additional codes are exact coordinator literals.
+    if type(ex) is Hold and len(ex.args)==1 and type(ex.args[0]) is str and ex.args[0] in LOCAL_HOLD_CODES:
+        fields={'reason':ex.args[0]}
+    else:fields=diag.failure(ex)
+    return {'status':'HOLD_NO_ARTIFACT','stage':stage if type(stage) is str and stage in STAGE_CODES else 'UNKNOWN_STAGE','phase':phase if type(phase) is str and phase in PHASE_CODES else 'UNKNOWN_PHASE','release_clearance':False,'no_deploy':True,**fields}
+def _builder(e,eng,mark=lambda _:None):
+    mark('BUILDER_OBJECT_ABSENCE');need(eng.absent('container',e.BC) and e.ensure_absent_volume(eng),'BUILDER_PREEXISTS')
+    mark('BUILDKIT_IMAGE_ABSENCE');need(e.KIT==KIT_REF,'BUILDKIT_PIN')
+    if pinned_image_absent(eng,e.KIT):
+        mark('BUILDKIT_PULL');eng.call(['image','pull','--platform','linux/amd64',e.KIT],seconds=100,cap=16384)
+    mark('BUILDKIT_DESCRIPTOR_INSPECT');k=eng.vals(['image','inspect'],['.Descriptor'],e.KIT)[0]
+    mark('BUILDKIT_PLATFORM_INSPECT');ki=eng.vals(['image','inspect','--platform','linux/amd64'],['.Os','.Architecture','.Id'],e.KIT)
+    mark('BUILDKIT_IDENTITY');need(k['digest']==e.KIT.split('@')[1] and ki[:2]==['linux','amd64'] and re.fullmatch('sha256:[0-9a-f]{64}',ki[2]),'BUILDKIT_PIN')
+    mark('BUILDER_CREATE');eng.call(['buildx','create','--name',e.BUILDER,'--driver','docker-container','--driver-opt','image='+e.KIT,'--driver-opt','memory=4g,memory-swap=4g,cpu-period=100000,cpu-quota=150000,restart-policy=no'],seconds=15)
+    mark('BUILDER_BOOTSTRAP');eng.call(['buildx','inspect','--bootstrap',e.BUILDER],seconds=100,cap=16384)
+    mark('BUILDER_BIND');cid=e.bind_builder(eng)
+    mark('BUILDER_IMAGE_BIND');need(eng.vals(['container','inspect'],['.Image'],cid)==[ki[2]],'BUILDER_IMAGE')
     return cid
 def _rm_builder(e,eng,cid):
     need(e.bind_builder(eng,cid)==cid,'BUILDER_OWNERSHIP')
@@ -154,7 +179,6 @@ def do_run(repo,a,wf):
     import resource
     os.umask(0o077)
     e=_recipe()
-    from fixture_engine import PG,REDIS
     from engine import Engine
     from runtime_bindings import image_binding
     old_branch=e.BRANCH;e.BRANCH=BRANCH
@@ -166,7 +190,13 @@ def do_run(repo,a,wf):
     need(remaining>=18*60,'JOB_REMAINING_BUDGET')
     end=time.monotonic()+remaining;work_end=end-120
     eng=None;builder=None;watch=None;stop=threading.Event()
-    status='PREFLIGHT';loaded=[];fixture_owned_clean=False;arc=None
+    status='PREFLIGHT';phase='STAGE_ENTRY';loaded=[];fixture_owned_clean=False;arc=None
+    def stage(name):
+        nonlocal status,phase
+        need(name in STAGE_CODES,'DIAGNOSTIC_STAGE');status=name;phase='STAGE_ENTRY'
+    def mark(name):
+        nonlocal phase
+        need(name in PHASE_CODES,'DIAGNOSTIC_PHASE');phase=name
     def alarm(*_):raise Hold('RESOURCE_OR_DEADLINE')
     signal.signal(signal.SIGUSR1,alarm);signal.signal(signal.SIGALRM,alarm);signal.alarm(int(end-10-time.monotonic()))
     try:
@@ -184,70 +214,75 @@ def do_run(repo,a,wf):
         watch=threading.Thread(target=monitor,daemon=True);watch.start()
         soft,hard=resource.getrlimit(resource.RLIMIT_FSIZE);need(hard==resource.RLIM_INFINITY or hard>=GIB,'FILE_CAP')
         resource.setrlimit(resource.RLIMIT_FSIZE,(min(soft,GIB) if soft!=resource.RLIM_INFINITY else GIB,hard))
-        status='TYPED_IMPORT_PREFLIGHT';need(e.sentinel(eng,w) is True,'SENTINEL')
-        status='SOURCE_INPUT';src,app,rt,dep=e.prepare_inputs.prepare(repo,w/'source.zip',w,e.pnpm())
+        stage('TYPED_IMPORT_PREFLIGHT');need(e.sentinel(eng,w) is True,'SENTINEL')
+        stage('SOURCE_INPUT');src,app,rt,dep=e.prepare_inputs.prepare(repo,w/'source.zip',w,e.pnpm())
         pr={'head':HEAD,'tree':TREE,'checkout':e.MERGE,'build_id':e.BID,'app_manifest':app}
         need(eng.absent('image',e.TAG),'APP_PREEXISTS')
-        status='APP_DEPENDENCY';builder=_builder(e,eng);e.named_context(eng,w)
-        da=w/'dependency.oci.tar';layout=w/'dependency-layout';e.build(eng,dep,da,e.DEPTAG,seconds=450,diagnostic_kind='dependency')
-        need(da.stat().st_size<=e.DEP_CAP,'DEPENDENCY_CAP')
-        dre,_=e.ac.scan(da,e.DEPTAG,layout=layout);da.unlink()
-        status='APP_RUNTIME';need(e.bind_builder(eng,builder)==builder,'BUILDER_RECHECK')
-        arc=w/'pr141.oci.tar';e.build(eng,rt,arc,e.TAG,'oci-layout://'+str(layout)+'@'+dre['selected']['digest'],seconds=240,diagnostic_kind='runtime')
-        need(arc.stat().st_size<=e.CAP,'APP_ARCHIVE_CAP')
-        apprec,cfg=e.ac.scan(arc,e.TAG,pr=pr,dependency_graph=dre)
-        _rm_builder(e,eng,builder);builder=None
-        need(e.native(owned)['free']>=4*GIB+2*apprec['archive_bytes']+2*apprec['expanded_bytes']+256*MIB,'APP_LOAD_CAPACITY')
-        status='E219_EXACT_RUNTIME_SMOKE';p={}
+        stage('APP_DEPENDENCY');builder=_builder(e,eng,mark);mark('NAMED_CONTEXT');e.named_context(eng,w)
+        da=w/'dependency.oci.tar';layout=w/'dependency-layout';mark('BUILD_EXPORT');e.build(eng,dep,da,e.DEPTAG,seconds=450,diagnostic_kind='dependency')
+        mark('ARCHIVE_EXPORT_ADMISSION');need(da.stat().st_size<=e.DEP_CAP,'DEPENDENCY_CAP')
+        mark('OCI_SCAN');dre,_=e.ac.scan(da,e.DEPTAG,layout=layout);mark('DEPENDENCY_ARCHIVE_DISPOSAL');da.unlink()
+        stage('APP_RUNTIME');mark('BUILDER_RECHECK');need(e.bind_builder(eng,builder)==builder,'BUILDER_RECHECK')
+        arc=w/'pr141.oci.tar';mark('BUILD_EXPORT');e.build(eng,rt,arc,e.TAG,'oci-layout://'+str(layout)+'@'+dre['selected']['digest'],seconds=240,diagnostic_kind='runtime')
+        mark('ARCHIVE_EXPORT_ADMISSION');need(arc.stat().st_size<=e.CAP,'APP_ARCHIVE_CAP')
+        mark('OCI_SCAN');apprec,cfg=e.ac.scan(arc,e.TAG,pr=pr,dependency_graph=dre)
+        mark('BUILDER_CLEANUP');_rm_builder(e,eng,builder);builder=None
+        mark('LOAD_CAPACITY');need(e.native(owned)['free']>=4*GIB+2*apprec['archive_bytes']+2*apprec['expanded_bytes']+256*MIB,'APP_LOAD_CAPACITY')
+        stage('E219_EXACT_RUNTIME_SMOKE');p={}
         smoke=e.guarded_exercise(eng,arc,e.TAG,pr,apprec,cfg,p,end-60)
         need(smoke==e.smoke_expected(pr) and p['runtime_cleanup']=='OWNED_OBJECTS_ABSENT','E219_SMOKE')
         # Separate sequential source-only MinIO fixture build. It never uses
         # application context, credentials, data or the app scanner allowlist.
-        status='STORAGE_FIXTURE_BUILD'
+        stage('STORAGE_FIXTURE_BUILD')
         q=e.native(owned);need(q['free']>=12*GIB and q['memory']>=5*GIB and q['inodes']>=400000,'STORAGE_CAPACITY')
         nonce=secrets.token_hex(16);stag='localhost/lentaro-e222-storage:'+nonce
         need(eng.absent('image',stag),'STORAGE_PREEXISTS')
-        source=subprocess.check_output(['git','-C',str(repo),'show',HEAD+':docker/storage.Dockerfile'],stderr=subprocess.DEVNULL,timeout=10)
+        mark('STORAGE_RECIPE');source=subprocess.check_output(['git','-C',str(repo),'show',HEAD+':docker/storage.Dockerfile'],stderr=subprocess.DEVNULL,timeout=10)
         recipe=storage_recipe(source);st=w/'storage-context.tar';storage_arc=w/'storage-fixture.oci.tar'
         with tarfile.open(st,'x') as t:
             m=tarfile.TarInfo('Dockerfile');m.size=len(recipe);m.uid=m.gid=m.mtime=0;m.mode=0o644;t.addfile(m,io.BytesIO(recipe))
-        builder=_builder(e,eng)
+        builder=_builder(e,eng,mark)
+        mark('BUILD_EXPORT')
         with st.open('rb') as f:
             eng.call(['buildx','build','--builder',e.BUILDER,'--platform','linux/amd64','--provenance=false','--sbom=false','--progress=quiet','--tag',stag,'--output','type=oci,oci-mediatypes=true,compression=gzip,dest='+str(storage_arc),'-'],fd=f,seconds=420,cap=16384)
-        need(e.bind_builder(eng,builder)==builder,'STORAGE_BUILDER_RECHECK')
-        sr=inspect_fixture_oci(storage_arc,stag);sp=storage_image_pin(sr,stag)
-        _rm_builder(e,eng,builder);builder=None
-        status='PINNED_FIXTURE_IMAGES'
+        mark('BUILDER_RECHECK');need(e.bind_builder(eng,builder)==builder,'STORAGE_BUILDER_RECHECK')
+        mark('OCI_SCAN');sr=inspect_fixture_oci(storage_arc,stag);sp=storage_image_pin(sr,stag)
+        mark('BUILDER_CLEANUP');_rm_builder(e,eng,builder);builder=None
+        stage('PINNED_FIXTURE_IMAGES')
         for pin in (PG,REDIS):
-            need(eng.absent('image',pin.ref),'DEPENDENCY_IMAGE_PREEXISTS')
-            eng.call(['image','pull','--platform','linux/amd64',pin.ref],seconds=100,cap=16384)
-            _official_bind(eng,pin);loaded.append(('dependency',pin))
-        need(eng.absent('image',stag),'STORAGE_TAG_PREEXISTS')
+            mark('DEPENDENCY_IMAGE_ABSENCE');need(pinned_image_absent(eng,pin.ref),'DEPENDENCY_IMAGE_PREEXISTS')
+            mark('DEPENDENCY_PULL');eng.call(['image','pull','--platform','linux/amd64',pin.ref],seconds=100,cap=16384)
+            mark('DEPENDENCY_BIND');_official_bind(eng,pin);loaded.append(('dependency',pin))
+        mark('STORAGE_IMAGE_LOAD');need(eng.absent('image',stag),'STORAGE_TAG_PREEXISTS')
         _image_load(eng,storage_arc);_storage_bind(eng,sr,sp);loaded.append(('storage',sp))
-        need(e.ac.sha(arc)==apprec['archive_sha256'] and eng.absent('image',e.TAG),'APP_ARCHIVE_RELOAD')
+        mark('APP_IMAGE_LOAD');need(e.ac.sha(arc)==apprec['archive_sha256'] and eng.absent('image',e.TAG),'APP_ARCHIVE_RELOAD')
         _image_load(eng,arc);image_binding(eng,e.TAG,apprec,cfg)
         ap=ImagePin(e.TAG,apprec['root_descriptor']['digest'],apprec['selected']['digest'],apprec['config']['digest']);loaded.append(('app',ap))
         plan=Plan(nonce,str(temp/('lentaro-e222-fixture-'+nonce)),ap,sp)
         # Separate finite adapter over the same independently validated daemon.
         # E219 BoundEngine and its allowlist are never modified.
         adapter_engine=Engine(eng.tmp,end,eng.host,eng.cli);adapter_engine.deadline=end-15
-        status='NATIVE_SYNTHETIC_FIXTURE'
+        stage('NATIVE_SYNTHETIC_FIXTURE')
         fixture=run_native_fixture(repo,adapter_engine,plan,docker_root=eng.vals(['info'],['.DockerRootDir'])[0],
             authority=authority,resource_ok=resource_ok,work_end=work_end-60,cleanup_end=work_end+30)
         fixture_owned_clean=fixture.get('owned_cleanup') is True
+        if fixture.get('status')!='NATIVE_SYNTHETIC_FIXTURE_VERIFIED_RELEASE_HOLD':
+            name=fixture.get('stage');code='FIXTURE_'+name if type(name) is str else 'FIXTURE_RESULT_UNKNOWN'
+            mark(code if code in FIXTURE_FAILURE_PHASES else 'FIXTURE_RESULT_UNKNOWN')
         need(fixture.get('status')=='NATIVE_SYNTHETIC_FIXTURE_VERIFIED_RELEASE_HOLD' and fixture_owned_clean and fixture.get('release_clearance') is False,'NATIVE_FIXTURE_HOLD')
-        status='OWNED_IMAGE_CLEANUP';eng.deadline=end-20
+        stage('OWNED_IMAGE_CLEANUP');mark('FIXTURE_IMAGE_READBACK');eng.deadline=end-20
         for kind,pin in reversed(loaded):
             if kind=='app':image_binding(eng,e.TAG,apprec,cfg)
             elif kind=='storage':_storage_bind(eng,sr,sp)
             else:_official_bind(eng,pin)
             eng.call(['image','rm','--no-prune',pin.ref],seconds=15)
-            need(eng.absent('image',pin.ref),'FIXTURE_IMAGE_CLEANUP')
+            absent=pinned_image_absent(eng,pin.ref) if kind=='dependency' else eng.absent('image',pin.ref)
+            need(absent,'FIXTURE_IMAGE_CLEANUP')
         loaded.clear()
-        status='EXACT_ARCHIVE_FINAL_RESCAN'
+        stage('EXACT_ARCHIVE_FINAL_RESCAN');mark('FINAL_RESCAN')
         need(final_rescan(e,arc,pr,dre,apprec,cfg) is True,'APP_FINAL_RESCAN')
         need(int(time.time())+180<=min(a['owner_approval_expiry_epoch'],a['test_only_window_expiry_epoch']),'TEST_ONLY_UPLOAD_WINDOW')
-        status='EXACT_ARCHIVE_HANDOFF_INPUT'
+        stage('EXACT_ARCHIVE_HANDOFF_INPUT');mark('OUTPUT_HANDOFF')
         # This path is only reached when owner_gate confirmed a separately
         # reviewed enabled public artifact step. No network upload here.
         out=temp/'lentaro-e222-output';out.mkdir(mode=0o700)
@@ -263,8 +298,8 @@ def do_run(repo,a,wf):
         os.chmod(final,0o400);os.chmod(out/'receipt.json',0o400)
         report({'status':receipt['status'],'archive_bytes':receipt['archive_bytes'],'archive_sha256':receipt['archive_sha256'],'fixture_verified':True,'release_clearance':False,'no_deploy':True})
         return 0
-    except BaseException:
-        report({'status':'HOLD_NO_ARTIFACT','stage':status,'release_clearance':False,'no_deploy':True})
+    except BaseException as ex:
+        report(failure_receipt(status,phase,ex,e.diagnostics))
         return 2
     finally:
         e.BRANCH=old_branch;stop.set()

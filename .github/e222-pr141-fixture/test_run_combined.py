@@ -49,4 +49,69 @@ class Admission(unittest.TestCase):
    scan.reset_mock();arc.write_bytes(b'mutated')
    with self.assertRaisesRegex(Hold,'APP_FINAL_PIN'):final_rescan(e,arc,{}, {},r,cfg)
    scan.assert_not_called()
+# Exact E219 Engine.absent parser, fake transport only. The official Moby
+# v29.9.3 missing-image response familiarizes Docker Hub references.
+import ast,inspect,json,sys
+from fixture_engine import PG,REDIS
+E219=Path(__file__).resolve().parents[1]/'e217-pr141-verify-only'
+sys.path.insert(0,str(E219))
+import diagnostics
+from engine import Engine
+KIT=next(ast.literal_eval(n.value) for n in ast.parse((E219/'run.py').read_text()).body if isinstance(n,ast.Assign) and [t.id for t in n.targets if isinstance(t,ast.Name)]==['KIT'])
+KNOWN={KIT:KIT.removeprefix('docker.io/'),PG.ref:PG.ref.removeprefix('docker.io/library/'),REDIS.ref:REDIS.ref.removeprefix('docker.io/library/')}
+class DiagnosticRegression(unittest.TestCase):
+ def fake_engine(self,missing=True,override=None):
+  eng=Engine.__new__(Engine)
+  def call(args,**kw):
+   if args[:2]==['container','inspect']:return 1,b'',('Error response from daemon: No such container: '+args[-1]+'\n').encode()
+   if args[:2]==['image','inspect']:
+    if not missing:return 0,b'present\n',b''
+    familiar=KNOWN.get(args[-1],args[-1]);msg=override if override is not None else 'Error response from daemon: No such image: '+familiar+'\n'
+    return 1,b'',msg.encode()
+   return 0,b'',b''
+  eng.call=Mock(side_effect=call);eng.vals=Mock(side_effect=lambda prefix,expr,obj=None: ([{'digest':KIT.split('@')[1]}] if expr==['.Descriptor'] else ['linux','amd64','sha256:'+'1'*64] if expr==['.Os','.Architecture','.Id'] else ['sha256:'+'1'*64]))
+  return eng
+ def test_known_absence_exact_moby_familiar_reference(self):
+  # On the failed source the effective path was Engine.absent on full ref.
+  # Test the actual absent parser at the same boundary, no Docker invocation.
+  absent=getattr(combined,'pinned_image_absent',lambda eng,ref:eng.absent('image',ref))
+  for ref,familiar in KNOWN.items():
+   eng=self.fake_engine();self.assertTrue(absent(eng,ref));eng.call.assert_called_once_with(['image','inspect','--format','{{.Id}}',familiar],allowed=(0,1))
+   eng=self.fake_engine(missing=False);self.assertFalse(absent(eng,ref))
+   for msg in ('Error response from daemon: No such image: '+familiar+'-foreign\n','Error response from daemon: No such image: '+ref+'\n','Error response from daemon: No such image: foreign@sha256:'+'0'*64+'\n'):
+    eng=self.fake_engine(override=msg)
+    with self.assertRaises(diagnostics.v.Hold):absent(eng,ref)
+  eng=self.fake_engine()
+  with self.assertRaises(Hold):absent(eng,'docker.io/other@sha256:'+'2'*64)
+  eng.call.assert_not_called()
+ def test_builder_real_absence_parser_reaches_exact_canonical_pull_and_bind(self):
+  e=SimpleNamespace(KIT=KIT,BC='buildx_buildkit_test0',BUILDER='test',ensure_absent_volume=lambda _:True,bind_builder=lambda _: 'f'*64)
+  eng=self.fake_engine();ph=[]
+  args=(e,eng,ph.append) if 'mark' in inspect.signature(combined._builder).parameters else (e,eng)
+  self.assertEqual(combined._builder(*args),'f'*64)
+  self.assertIn(['image','inspect','--format','{{.Id}}',KNOWN[KIT]],[r.args[0] for r in eng.call.call_args_list]);self.assertIn(['image','pull','--platform','linux/amd64',KIT],[r.args[0] for r in eng.call.call_args_list]);self.assertIn(['buildx','create','--name','test','--driver','docker-container','--driver-opt','image='+KIT,'--driver-opt','memory=4g,memory-swap=4g,cpu-period=100000,cpu-quota=150000,restart-policy=no'],[r.args[0] for r in eng.call.call_args_list])
+  self.assertEqual(ph,['BUILDER_OBJECT_ABSENCE','BUILDKIT_IMAGE_ABSENCE','BUILDKIT_PULL','BUILDKIT_DESCRIPTOR_INSPECT','BUILDKIT_PLATFORM_INSPECT','BUILDKIT_IDENTITY','BUILDER_CREATE','BUILDER_BOOTSTRAP','BUILDER_BIND','BUILDER_IMAGE_BIND'])
+  eng.vals.assert_any_call(['image','inspect'],['.Descriptor'],KIT);eng.vals.assert_any_call(['image','inspect','--platform','linux/amd64'],['.Os','.Architecture','.Id'],KIT);eng.vals.assert_any_call(['container','inspect'],['.Image'],'f'*64)
+  wrong=self.fake_engine();wrong.vals.side_effect=None;wrong.vals.return_value=[{'digest':'sha256:'+'0'*64}];wrong.vals.side_effect=[[{'digest':'sha256:'+'0'*64}],['linux','amd64','sha256:'+'1'*64]]
+  with self.assertRaisesRegex(Hold,'BUILDKIT_PIN'):combined._builder(e,wrong,lambda _:None)
+  self.assertFalse(any(r.args[0][:2]==['buildx','create'] for r in wrong.call.call_args_list))
+  eng=self.fake_engine(missing=False);ph=[];args=(e,eng,ph.append) if 'mark' in inspect.signature(combined._builder).parameters else (e,eng);self.assertEqual(combined._builder(*args),'f'*64);self.assertNotIn(['image','pull','--platform','linux/amd64',KIT],[r.args[0] for r in eng.call.call_args_list])
+ def actual_catch(self,ex,stage='APP_DEPENDENCY',phase='BUILDKIT_IMAGE_ABSENCE'):
+  # Execute only the actual coordinator's error receipt statements, not its
+  # native orchestration. This tests the same catch body before/after fix.
+  body=ast.parse(Path(combined.__file__).read_text());run=next(n for n in body.body if isinstance(n,ast.FunctionDef) and n.name=='do_run')
+  catch=next(h for n in run.body if isinstance(n,ast.Try) for h in n.handlers if isinstance(h.type,ast.Name) and h.type.id=='BaseException')
+  out=[];scope=dict(vars(combined));scope.update(ex=ex,status=stage,phase=phase,e=SimpleNamespace(diagnostics=diagnostics),report=out.append)
+  exec(compile(ast.Module(body=[n for n in catch.body if not isinstance(n,ast.Return)],type_ignores=[]),'<actual-catch-only>','exec'),scope)
+  self.assertEqual(len(out),1);return out[0]
+ def test_actual_diagnostic_catch_classifies_only_predeclared_reason_and_phase(self):
+  q=self.actual_catch(diagnostics.v.Hold('absence_unverified'));self.assertEqual(q['status'],'HOLD_NO_ARTIFACT');self.assertEqual(q.get('phase'),'BUILDKIT_IMAGE_ABSENCE');self.assertEqual(q.get('reason'),'absence_unverified');self.assertIs(q['release_clearance'],False)
+  q=self.actual_catch(Hold('BUILDKIT_PIN'),phase='BUILDKIT_IDENTITY');self.assertEqual(q.get('reason'),'BUILDKIT_PIN')
+  q=self.actual_catch(diagnostics.BuildCommandHold('dependency',1,b'private-synthetic-value',b'ERR_PNPM_FETCH_private-synthetic-value'),phase='BUILD_EXPORT');self.assertEqual(q.get('reason'),'docker_buildx_failed');self.assertIn('PNPM_NETWORK_ERROR',q.get('bounded_hints',[]));self.assertNotIn('private-synthetic-value',json.dumps(q))
+  q=self.actual_catch(SystemExit('HOLD: credential signature found (redacted)'),phase='OCI_SCAN');self.assertEqual(q.get('reason'),'RAW_CREDENTIAL_SIGNATURE_FOUND_REDACTED')
+  class Unprintable(Exception):
+   def __str__(self):raise AssertionError('raw exception rendered')
+   def __repr__(self):raise AssertionError('raw exception rendered')
+  for exc in (Unprintable('private-synthetic-value'),Hold('private-synthetic-value'),SystemExit('private-synthetic-value')):
+   q=self.actual_catch(exc,'private-synthetic-value','private-synthetic-value');self.assertNotIn('private-synthetic-value',json.dumps(q));self.assertEqual(q.get('stage'),'UNKNOWN_STAGE');self.assertEqual(q.get('phase'),'UNKNOWN_PHASE')
 if __name__=='__main__':unittest.main(verbosity=2)

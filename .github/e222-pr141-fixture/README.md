@@ -1,6 +1,6 @@
-# E222/E223 combined fixture candidate - DISABLED
+# E224 combined fixture correction after E223 HOLD - DISABLED
 
-The original E219 exact verification-only recipe is copied byte-for-byte, not a retained image. PR141 exact source dd497f61858324c0f3f77d4c9c1554e6275c9951. All product/ordinary CI paths unchanged. This branch is local, not pushed. No native daemon, container, PG/Redis, provider, GitHub workflow, artifact upload, VPS or real data has been touched. No release clearance.
+The original E219 exact verification-only recipe is copied byte-for-byte, not a retained image. PR141 exact source dd497f61858324c0f3f77d4c9c1554e6275c9951. All product/ordinary CI paths unchanged. This successor branch is local, not pushed. Its ancestor E223 run 51821130113/job160208101732 consumed the separately authorized one free attempt and stopped APP_DEPENDENCY before any verified image export, fixture, or upload. Exact exception was redacted/lost; deterministic missing-digest familiar-name guard defect established from actual empty daemon, official Docker29.9.3 source and offline actual parser RED. Only the exact three pinned Docker Hub absence probes use their reviewed familiar aliases; canonical pull/bind/remove, strict Engine.absent and all scanner/runtime gates unchanged. Added finite nested phase diagnostics using the immutable E219 bounded classifier, never raw errors. The consumed approval is NOT reused: disabled job, all false launch/owner/quota fields, no new run, no VPS/provider/production; native success and release clearance remain HOLD.
 
 ## Complete source candidate and boundary
 

@@ -2,13 +2,13 @@ name: E222 PR141 combined guarded fixture (DISABLED until exact owner approval)
 'on':
   push:
     branches:
-      - dot/e222-pr141-fixture-kernel
+      - dot/e224-pr141-combined-diagnostic-hold
 permissions:
   contents: read
   actions: read
 jobs:
   assemble:
-    if: github.repository == 'barsikdan-hue/Planly' && github.event.repository.private == false && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.ref == 'refs/heads/dot/e222-pr141-fixture-kernel'
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
