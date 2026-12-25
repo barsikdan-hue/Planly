@@ -1,10 +1,9 @@
 // Called only inside the freshly built Linux runtime image. No external I/O or services.
 // Exact filesystem/trace/native dependency admission, NOT a vulnerability scanner.
-'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
-const crypto = require('node:crypto');
-const { createRequire } = require('node:module');
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 
 const ROOT = fs.realpathSync(process.cwd());
 const STORE = path.join(ROOT, 'node_modules/.pnpm');

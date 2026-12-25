@@ -42,6 +42,6 @@ COPY --from=build --chown=node:node /app/drizzle ./drizzle
 USER node
 # Verify actual traced files, symlink/peer targets and native dependency admission.
 # The build-stage verification script is mounted read-only and not shipped.
-RUN --network=none --mount=type=bind,from=build,source=/app/scripts/verify-runtime-dependencies.cjs,target=/tmp/verify-runtime-dependencies.cjs,ro node /tmp/verify-runtime-dependencies.cjs
+RUN --network=none --mount=type=bind,from=build,source=/app/scripts/verify-runtime-dependencies.mjs,target=/tmp/verify-runtime-dependencies.mjs,ro node /tmp/verify-runtime-dependencies.mjs
 EXPOSE 3000
 CMD ["node", "node_modules/next/dist/bin/next", "start", "-H", "0.0.0.0"]

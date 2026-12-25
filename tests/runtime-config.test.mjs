@@ -50,7 +50,13 @@ test('runtime dependency install is independent, frozen and keeps migration tool
   assert.match(build, /^RUN pnpm build$/m);
   assert.match(runtime, /^COPY --from=production-dependencies --chown=node:node \/app\/node_modules \.\/node_modules$/m);
   assert.doesNotMatch(runtime, /COPY --from=build[^\n]*node_modules/);
-  assert.match(runtime, /^RUN --network=none --mount=type=bind,from=build,[^\n]*verify-runtime-dependencies\.cjs$/m);
+  assert.match(runtime, /^RUN --network=none --mount=type=bind,from=build,source=\/app\/scripts\/verify-runtime-dependencies\.mjs,target=\/tmp\/verify-runtime-dependencies\.mjs,ro node \/tmp\/verify-runtime-dependencies\.mjs$/m);
+  const verifier = await readFile(new URL('../scripts/verify-runtime-dependencies.mjs', import.meta.url), 'utf8');
+  for (const [binding, module] of [['fs','fs'], ['path','path'], ['crypto','crypto']]) {
+    assert.ok(verifier.includes(`import ${binding} from 'node:${module}';`));
+  }
+  assert.ok(verifier.includes("import { createRequire } from 'node:module';"));
+  assert.doesNotMatch(verifier, /\brequire\s*\(/);
   for (const [name, version] of [['drizzle-kit', '0.31.10'], ['typescript', '5.9.3']]) {
     assert.equal(pkg.dependencies[name], version);
     assert.equal(pkg.devDependencies[name], undefined);
