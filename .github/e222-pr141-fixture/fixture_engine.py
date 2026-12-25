@@ -172,6 +172,7 @@ def check_container(p,x,role,cid,nid,expected_env):
         need(host['NetworkMode']==p.network and host['Privileged'] is False and host['RestartPolicy']['Name']=='no' and not any(host.get(k) for k in ('CapAdd','Binds','Devices','DeviceRequests','VolumesFrom','PortBindings','PublishAllPorts','PidMode','UTSMode','ExtraHosts')),'CONTAINER_SCOPE')
         need(host['Dns']==['127.0.0.1'] and host['DnsSearch']==['.'] and not host['DnsOptions'] and host['NanoCpus']==1000000000 and host['IpcMode']==('none' if role in APP_ROLES else 'private') and host['CgroupnsMode']=='private' and host['PidsLimit']==180 and host['Memory']==GIB and host['MemorySwap']==GIB,'CONTAINER_LIMITS')
         need(host['SecurityOpt'] in (['no-new-privileges'],['no-new-privileges:true'],['no-new-privileges=true']),'CONTAINER_NNP')
+        validate_fixture_env(role,expected_env,p.nonce)
         need(type(expected_env) is dict and type(c['Env']) is list and all(type(v) is str and '=' in v for v in c['Env']),'CONTAINER_ENV')
         pairs=[v.split('=',1) for v in c['Env']];env=dict(pairs)
         need(len(env)==len(pairs) and all(env.get(k)==v for k,v in expected_env.items()),'CONTAINER_ENV')
@@ -229,6 +230,27 @@ def fixture_env(role,db,s3_key,s3_secret,session,tick,owner_hash,nonce,*,marker=
                  PLANLY_MULTIUSER_BASE_URL='http://localhost:3000',PLANLY_MULTIUSER_HTTP_TEST='isolated-ci')
     else:need(marker is None,'MARKER_SCOPE')
     return e
+
+def validate_fixture_env(role,e,nonce):
+    """Reconstruct the only allowed synthetic mapping, not caller policy."""
+    try:
+        need(type(e) is dict and role in ROLES and all(type(k) is str and type(v) is str for k,v in e.items()),'SYNTHETIC_ENV')
+        if role=='postgres':
+            need(set(e)=={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD'} and e['POSTGRES_USER']==e['POSTGRES_DB']=='planly' and is_id(e['POSTGRES_PASSWORD']),'POSTGRES_ENV')
+        elif role=='redis':need(e=={},'REDIS_ENV')
+        elif role=='storage':
+            need(set(e)=={'MINIO_ROOT_USER','MINIO_ROOT_PASSWORD'} and re.fullmatch('[a-f0-9]{32}',e['MINIO_ROOT_USER']) and is_id(e['MINIO_ROOT_PASSWORD']),'STORAGE_ENV')
+        elif role=='storage-init':
+            need(set(e)=={'MC_HOST_local','S3_BUCKET'} and e['S3_BUCKET']=='planly-media' and re.fullmatch(r'http://[a-f0-9]{32}:[a-f0-9]{64}@storage:9000',e['MC_HOST_local']),'STORAGE_INIT_ENV')
+        else:
+            db=re.fullmatch(r'postgresql://planly:([a-f0-9]{64})@postgres:5432/planly',e['DATABASE_URL'])
+            need(db is not None,'SYNTHETIC_DB_URL')
+            marker=e.get('PLANLY_TEST_FIXTURE_ID') if role in ('web-test','migrate26') else None
+            expected=fixture_env(role,db[1],e['S3_ACCESS_KEY_ID'],e['S3_SECRET_ACCESS_KEY'],e['SESSION_SECRET'],e['SCHEDULER_TICK_SECRET'],e['OWNER_PASSWORD_HASH'],nonce,marker=marker)
+            need(e==expected,'SYNTHETIC_ENV_EXACT')
+        return True
+    except Hold:raise
+    except (KeyError,TypeError,ValueError,AttributeError):raise Hold('SYNTHETIC_ENV_SHAPE') from None
 
 def fixture_source_files():
     return ('drizzle/meta/_journal.json','tests/helpers/disposable-fixture.mjs','docker/storage.Dockerfile')
@@ -312,6 +334,7 @@ class FixtureLifecycle:
         self._work();self._network()
         need(self.volumes==set(DEP_DEST) and role not in self.containers,'CONTAINER_CREATE_ADMISSION')
         for r in self.volumes:check_volume(self.p,self._observe('volume',self.p.volume(r)),r)
+        validate_fixture_env(role,expected_env,self.p.nonce)
         need(type(expected_env) is dict and self._observe('container',self.p.container(role)) is None,'CONTAINER_PREEXISTS')
         # Actual image/load binding, env file contents and stage RO input hashes
         # must be checked by the reviewed native adapter BEFORE this call.

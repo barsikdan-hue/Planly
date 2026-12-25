@@ -110,6 +110,11 @@ class Ownership(unittest.TestCase):
             with self.assertRaises(Hold):check_container(self.p,x,'web',CID,NID,expected_env('web'))
         x=container(self.p,'web');x['Config']['Env']=[v for v in x['Config']['Env'] if not v.startswith('DATABASE_URL=')]+['DATABASE_URL=postgresql://other']
         with self.assertRaises(Hold):check_container(self.p,x,'web',CID,NID,expected_env('web'))
+    def test_untrusted_expected_env_is_not_authority(self):
+        for change in ({'TELEGRAM_BOT_TOKEN':'synthetic'}, {'DATABASE_URL':'postgresql://planly:'+'4'*64+'@production:5432/planly'}, {'S3_ENDPOINT':'http://172.17.0.1:9000'}, {'PLANLY_TEST_FIXTURE_ID':'f'*64}):
+            x=container(self.p,'web');e=expected_env('web')|change
+            x['Config']['Env']=[k+'='+v for k,v in ({'PATH':'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NODE_VERSION':'22.24.0','YARN_VERSION':'1.22.22'}|e).items()]
+            with self.assertRaises(Hold):check_container(self.p,x,'web',CID,NID,e)
     def test_b10_marker_only_in_fixture_profiles(self):
         for role in ('web-test','migrate26'):
             e=expected_env(role); self.assertEqual(e['PLANLY_TEST_FIXTURE_ID'],'9'*64)
