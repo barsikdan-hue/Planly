@@ -202,7 +202,7 @@ const directions = [
   { id: 'features', title: 'Управление функциями', description: 'Статус защитной паузы виден в сводке. Переключателей режима здесь нет.', status: 'Только просмотр', href: '#admin-publications', action: 'К статусу отправки' },
   { id: 'notifications', title: 'Уведомления', description: 'Алерты о сбоях и настройки уведомлений пока не доступны.', status: 'Не подключено' },
   { id: 'system', title: 'Состояние системы', description: 'Последний подтверждённый ответ сводки и БД. Redis, обработчик, сервер и соцсети не проверяются.', status: 'Частично', href: '#admin-system-status', action: 'К состоянию' },
-  { id: 'audit', title: 'Журнал действий', description: 'Просмотр записей журнала ожидает подключения. Пока недоступен.', status: 'Ожидает подключения' },
+  { id: 'audit', title: 'Журнал действий', description: 'Записанные административные операции и их исходы. Только просмотр.', status: 'Только просмотр', href: '/admin/audit', action: 'Открыть журнал' },
 ] as const;
 function Directions({ snapshotAvailable }: { snapshotAvailable: boolean }) {
   return <section className="admin-dashboard-section" aria-labelledby="admin-directions-heading">

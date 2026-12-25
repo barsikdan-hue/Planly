@@ -55,7 +55,7 @@ const valid = (mode = 'TEST') => ({
   asOf:'2026-12-25T09:00:00.000Z',timeZone:'Europe/Moscow',monthStartMoscow:'2026-12-01',
   users:{scope:'CURRENT_DATABASE_UNCLASSIFIED',registered:7,createdThisMonth:2,newAccountBasis:'CURRENT_INITIALIZED_USER_ROWS_BY_CREATED_AT',liveRegistered:null},
   billing:{scope:'CURRENT_DATABASE_SELECTED_BILLING_MODE',status:'LOCAL_LEDGER_ONLY',mode,recordedActivePaidUsers:1,confirmedReceiptCount:2,grossConfirmedKopeks:'123456',currency:'RUB',paidSharePercent:null,paidShareReason:'MODE_SPECIFIC_USER_DENOMINATOR_UNAVAILABLE',refunds:null,netReceipts:null,providerReconciled:false,mrr:null},
-  publications:{scope:'CURRENT_DATABASE_UNCLASSIFIED',dispatchBlocked:false,currentFailedTargets:1,ambiguousTargets:2,scopeAnomalyTargets:1,reconnectTargets:3,billingHoldTargets:0,publishingTargets:0,unresolvedPublishingTargets:4,recordedReceiptTargets:12,diagnosticsNonAdditive:true,dueNowPendingTargets:2,overduePendingTargets:1,duePendingWhileBlocked:null,overdueThresholdMinutes:15,undatedCurrentFailedTargets:0,historyBasis:'CURRENT_TARGET_SNAPSHOT_INDEPENDENT_EARLIEST_VALID_RECEIPT_AND_LATEST_CURRENT_FAILURE_ATTEMPT',history:Array.from({length:7},(_,i)=>({dayMoscow:`2026-12-${19+i}`,recordedSuccessfulTargets:i,currentFailedTargetsByLastAttempt:i===6?1:0,historicalFailedTargets:null})),externallyVerified:false},
+  publications:{scope:'CURRENT_DATABASE_UNCLASSIFIED',dispatchBlocked:false,currentFailedTargets:1,ambiguousTargets:2,scopeAnomalyTargets:1,reconnectTargets:3,billingHoldTargets:0,publishingTargets:0,unresolvedPublishingTargets:4,recordedReceiptTargets:24,diagnosticsNonAdditive:true,dueNowPendingTargets:2,overduePendingTargets:1,duePendingWhileBlocked:null,overdueThresholdMinutes:15,undatedCurrentFailedTargets:0,historyBasis:'CURRENT_TARGET_SNAPSHOT_INDEPENDENT_EARLIEST_VALID_RECEIPT_AND_LATEST_CURRENT_FAILURE_ATTEMPT',history:Array.from({length:7},(_,i)=>({dayMoscow:`2026-12-${19+i}`,recordedSuccessfulTargets:i,currentFailedTargetsByLastAttempt:i===6?1:0,historicalFailedTargets:null})),externallyVerified:false},
   analytics:{conversion:null,retention:null},
 });
 function init(respond) {
@@ -81,7 +81,7 @@ test('admin entry loads actual read-only TEST snapshot, four KPI, seven factual 
   assert.match(cardText('errors'),/1/);assert.match(cardText('errors'),/Неоднозначный исход/);assert.match(cardText('errors'),/Переподключение/);
   const days=all(tree(),n=>n.props?.['data-dashboard-day']);assert.equal(days.length,7);assert.equal(days[0].props['data-dashboard-day'],'2026-12-19');assert.equal(days[6].props['data-dashboard-day'],'2026-12-25');
   assert.match(visible(days[6]),/6/);assert.match(visible(days[6]),/1/);
-  const body=visible(tree());assert.match(body,/История всех неудачных попыток: нет данных/);assert.match(body,/Конверсия: нет данных/);assert.match(body,/Удержание: нет данных/);assert.match(body,/Незавершённая отправка 4/);assert.match(body,/Цели с записью успешного исхода \(справочно\): 12/);
+  const body=visible(tree());assert.match(body,/История всех неудачных попыток: нет данных/);assert.match(body,/Конверсия: нет данных/);assert.match(body,/Удержание: нет данных/);assert.match(body,/Незавершённая отправка 4/);assert.match(body,/Цели с записью успешного исхода \(справочно\): 24/);
   const status=one(n=>n.props?.['data-admin-system-status']);
   assert.equal(status.props['data-status-sample'],'FRESH');
   const statusText=visible(status);
@@ -94,9 +94,15 @@ test('admin entry loads actual read-only TEST snapshot, four KPI, seven factual 
   assert.match(statusText,/150 секунд не универсальный предел/);
   assert.doesNotMatch(statusText,/Система исправна|Всё работает|Работает без сбоев/);
   assert.match(visible(one(n=>n.props?.['aria-labelledby']==='admin-attention-heading')), /В TEST запрет отправки не был активен.*проверь настройки/i);
-  const allowed=new Set(['/admin/users','/admin/invitations','/admin/help','#admin-publications','#admin-kpis','#admin-system-status']);
+  const allowed=new Set(['/admin/users','/admin/invitations','/admin/help','/admin/audit','#admin-publications','#admin-kpis','#admin-system-status']);
   assert.ok(all(tree(),n=>n.type==='a').every(n=>allowed.has(n.props.href)));
-  for(const name of ['promos','notifications','audit'])assert.equal(all(directions().find(n=>n.props['data-admin-direction']===name),n=>n.type==='a').length,0);
+  for(const name of ['promos','notifications'])assert.equal(all(directions().find(n=>n.props['data-admin-direction']===name),n=>n.type==='a').length,0);
+  const audit=all(directions().find(n=>n.props['data-admin-direction']==='audit'),n=>n.type==='a');
+  assert.equal(audit.length,1);assert.equal(audit[0].props.href,'/admin/audit');assert.match(visible(audit[0]),/Открыть журнал/);
+  // All-time recorded targets include the seven-day subset; each target's
+  // earliest valid receipt contributes to only one calendar day.
+  const snapshot=valid().publications;
+  assert.ok(snapshot.history.reduce((sum,day)=>sum+day.recordedSuccessfulTargets,0)<=snapshot.recordedReceiptTargets);
   assert.match(visible(directions().find(n=>n.props['data-admin-direction']==='promos')), /Не утверждено/);
   assert.match(visible(directions().find(n=>n.props['data-admin-direction']==='notifications')), /Не подключено/);
   assert.doesNotMatch(visible(one(n=>n.props?.['aria-labelledby']==='admin-attention-heading')), /Цели с записью успешного исхода/);
@@ -138,9 +144,17 @@ test('a refresh clears stale metrics and 403 / 401 / 503 / malformed responses d
   }
 });
 
-test('owner-only page renders the dashboard and existing admin tabs preserve navigation',()=>{
+test('owner-only pages render dashboard/journal behind the existing admin layout and preserve navigation',()=>{
   const page=readFileSync(new URL('../app/admin/page.tsx',import.meta.url),'utf8');
   const tabs=readFileSync(new URL('../components/planner/admin-tabs.tsx',import.meta.url),'utf8');
+  const layout=readFileSync(new URL('../app/admin/layout.tsx',import.meta.url),'utf8');
+  const auditPage=readFileSync(new URL('../app/admin/audit/page.tsx',import.meta.url),'utf8');
+  const auditApi=readFileSync(new URL('../app/api/admin/audit/route.ts',import.meta.url),'utf8');
+  const auditService=readFileSync(new URL('../lib/server/auth/admin-audit.ts',import.meta.url),'utf8');
+  assert.match(layout,/await requireOwner\(\)/);assert.match(layout,/role !== 'ADMIN'/);assert.match(layout,/accessState !== 'ACTIVE'/);
+  assert.match(auditPage,/<AdminAuditJournal\s*\/>/);
+  assert.match(auditApi,/await listAdminAudit\(request\)/);
+  assert.match(auditService,/function listAdminAudit[\s\S]*?return withAdmin\(request,/);
   assert.match(page,/await requireOwner\(\)/);assert.match(page,/role !== 'ADMIN'/);assert.match(page,/accessState !== 'ACTIVE'/);assert.match(page,/<AdminDashboard\s*\/>/);
   for(const href of ['/admin','/admin/users','/admin/invitations','/admin/help'])assert.ok(tabs.includes(`href: '${href}'`));
 });
