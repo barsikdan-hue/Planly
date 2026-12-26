@@ -1,0 +1,18 @@
+{
+  "status": "DISABLED_PENDING_SEPARATE_OWNER_APPROVAL_AND_NATIVE_REVIEW",
+  "branch": "refs/heads/dot/e227-lean-resource-hold",
+  "owner_approval": false,
+  "public_free_quota_verified": false,
+  "one_cycle_only": true,
+  "synthetic_only": true,
+  "no_deploy": true,
+  "no_upload": true,
+  "no_old_image": true,
+  "no_real_data": true,
+  "owner_approval_epoch": null,
+  "owner_expiry_epoch": null,
+  "quota_epoch": null,
+  "owner_receipt_sha256": null,
+  "quota_receipt_sha256": null,
+  "workflow_sha256": null
+}

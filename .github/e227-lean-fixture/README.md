@@ -1,0 +1,21 @@
+# E227 — LOCAL DISABLED, lean resource experiment only
+
+## Purpose and exact scope
+
+The E226 resource probe confirmed that the current accept VPS cannot safely run the E225 fixture's 1 GiB-per-role profile. E227 investigates **only** the lean migration lane, PG512 MiB + one migrator512 MiB, swap disabled, 0.5 CPU each, reserved 1.5 GiB system memory. Total planned floor 2.5 GiB; historical actual available 2,877,591,552 bytes leaves about 184 MiB *before* other variation. This is not a VPS admission.
+
+Use the already verified **unchanged** E225 public app OCI (run 51831796148, artifact 17867181007, expiry 2026-12-26 18:59:04 UTC). ZIP, receipt, OCI, root/selected/config/layers and loaded runtime identity are pinned. No app build, app upload, MinIO build, Redis, worker, web, VK, provider, source data, actual accept, or old PR127 image. Only exact official PostgreSQL image pulled to a fresh isolated GitHub-hosted Docker daemon; no existing input from the owner's computer or VPS. The E225 product source and migration proof are inherited unchanged at exact reviewed parent c21e2f5.
+
+The synthetic database receives the first 26 exact migrations via a disposable read-only bind over `/app/drizzle`; then seeds fake rows and uses the actual candidate migration CLI again with the original immutable 28 migrations. PG remains in network-none, one fresh idle synthetic app container shares only that PG namespace, receives a generated synthetic database secret, executes `node node_modules/drizzle-kit/bin.cjs migrate`, and stays alive just long enough for exact cgroup peak readback. The idle wrapper adds conservative overhead; **not** a production application invocation. Prior and later journals, 37→38 public table inventory, old 306-column digest over all 37 old tables, added nullable reservation UUID and new empty audit table are checked. Synthetic media metadata is not a file and proves nothing about storage. Only owned disposable resources can be removed; ambiguous ownership/monitor failure gives HOLD.
+
+## Measurements, deliberately limited
+
+Both roles must have Docker memory/combined swap limits512MiB and actual cgroup v2 memory.max512MiB, swap.max0, zero oom and oom_kill events. Fresh migrator cgroups give exact kernel peak for each phase; PG peak is cumulative across its retained lifetime, not a phase-reset measurement. During/before/after migration, read only aggregate `du` allocated PGDATA/WAL bytes from the owned synthetic PG container. Values are sampled peaks, not hard storage quotas; PGDATA contains WAL, do not double count. No `pg_dump`, old data volume, real restore, hard scratch cap, realistic row cardinality, clean-host recovery, RTO/RPO, or capacity proof for future actual data is claimed. Native host isolation/commands/fixture behavior remain unverified until separately approved native test.
+
+## Required approval / review gates
+
+- Workflow is literally `if: ${{ false }}` and admission.json false. Local pure tests only. No commit/push or GitHub launch from this preparation.
+- Independent code review must validate the exact synthetic migration fixture and safety boundaries, Docker/cgroup/FD metadata availability, pinned official image binding, migration schema and sample parsing against the native environment; pure tests do not establish native compatibility.
+- One fresh owner-approved free public GitHub run with current quota, no paid billing, exact workflow SHA, owner/quota receipt SHA, expiry, branch-created one-shot and no reruns. Entry gate ≤180s quota age at initial job admission; native stage must remain within that same authorized job and window.
+- If E225 artifact expires or any size/hash/source/metadata/identity differs, HOLD, never substitute/rebuild automatically. No artifact upload at end; finite synthetic receipt only.
+- Before any real coherent accept backup/restore, separately verify actual post-quiesce resources, scratch/WAL bounds (this tiny synthetic fixture is not a hard aggregate maximum), original storage restore and old **exact PR127** native cap/runtime compatibility with synthetic data. Old 512MiB runtime is unproven; do not lower or launch it blindly. Success of this lane cannot clear accept or release.

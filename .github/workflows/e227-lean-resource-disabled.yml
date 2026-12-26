@@ -1,0 +1,67 @@
+name: E227 exact E225 artifact lean PG resource proof (DISABLED)
+'on':
+  push:
+    branches:
+      - dot/e227-lean-resource-hold
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lean:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Checkout reviewed branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - name: Verify explicit admission and pure contract tests
+        shell: bash
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          export E227_JOB_START_EPOCH="$(date +%s)"
+          printf 'E227_JOB_START_EPOCH=%s\n' "$E227_JOB_START_EPOCH" >> "$GITHUB_ENV"
+          python3 -B .github/e227-lean-fixture/native.py --preflight
+          python3 -B .github/e227-lean-fixture/test_contract.py
+      - name: Read exact already-verified public E225 artifact only
+        shell: bash
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          w="$RUNNER_TEMP/lentaro-e227-input"
+          mkdir -m 700 "$w"
+          gh api --method GET repos/barsikdan-hue/Planly/actions/artifacts/17867181007 > "$w/artifact.json"
+          gh api --method GET repos/barsikdan-hue/Planly/actions/runs/51831796148 > "$w/run.json"
+          PYTHONPATH=.github/e227-lean-fixture python3 -B -c 'from contract import *; import sys,time; p=Path(sys.argv[1]); validate_api(json.loads((p/"artifact.json").read_bytes()),json.loads((p/"run.json").read_bytes()),time.time())' "$w"
+          (ulimit -f 225000; gh api --method GET repos/barsikdan-hue/Planly/actions/artifacts/17867181007/zip > "$w/artifact.zip")
+          test "$(stat -c %s "$w/artifact.zip")" = 230376271
+          printf '%s  %s\n' 373723371d7e7742c09c1563eebfa3e54474670881a472c821184e4f20369241 "$w/artifact.zip" | sha256sum --check --status
+      - name: Pinned dedicated disposable Docker (no app build)
+        id: daemon
+        uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833
+        timeout-minutes: 4
+        with:
+          version: v29.9.3
+          channel: stable
+          rootless: false
+          context: lentaro-e227-private
+          set-host: true
+          runtime-basedir: ${{ runner.temp }}/lentaro-e227-daemon
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+      - name: Lean synthetic PG / exact shipped migration (no restore or release)
+        shell: bash
+        timeout-minutes: 10
+        env:
+          LENTARO_DOCKER_SOCK: ${{ steps.daemon.outputs.sock }}
+        run: |
+          set -euo pipefail
+          python3 -B .github/e227-lean-fixture/native.py --run
+      # No upload-artifact, no old image, no real data, no production or accept.
