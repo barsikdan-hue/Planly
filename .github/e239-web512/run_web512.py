@@ -57,6 +57,13 @@ def memory_check(role,r):
     need(r['max']==CAPS[role] and r['swap_max']==0 and r['current']<=r['peak']<=r['max'] and r['oom']==r['oom_kill']==r['max_events']==0,'WEB_CGROUP_RESOURCE')
     if role=='web':need(r['peak']<=WEB_PEAK,'WEB_PEAK_LIMIT')
 
+def host_fields(role):
+    need(role in ROLES,'WEB_NEW_ROLE')
+    keys=('Memory','MemorySwap','NanoCpus','NetworkMode','RestartPolicy.Name','Privileged','PortBindings','ReadonlyRootfs','CapDrop','SecurityOpt','Binds','Devices','DeviceRequests','CapAdd','VolumesFrom','PublishAllPorts','PidMode','CgroupnsMode','Tmpfs','IpcMode','PidsLimit','UTSMode','ExtraHosts')
+    # Docker's optional Init wire field may be absent on dependencies that
+    # never request --init. Only app roles explicitly set it and prove true.
+    return keys if role=='redis' else keys+('Init',)
+
 def extended_row(pid,cid):
     # E228 checks cgroup mount identity and file FDs; only one extra bounded
     # counter from the same exact path/mount, never reset memory.peak/events.
@@ -121,7 +128,7 @@ class Fixture:
         return v
     def inspect(self,r):
         v=self.identity(r);cid=v[0]
-        keys=('Memory','MemorySwap','NanoCpus','NetworkMode','RestartPolicy.Name','Privileged','PortBindings','ReadonlyRootfs','CapDrop','SecurityOpt','Binds','Devices','DeviceRequests','CapAdd','VolumesFrom','PublishAllPorts','PidMode','CgroupnsMode','Tmpfs','IpcMode','PidsLimit','UTSMode','ExtraHosts','Init')
+        keys=host_fields(r)
         conf=('User','Entrypoint','Cmd','Env')
         vals=self.eng.vals(['container','inspect'],['.HostConfig.'+k for k in keys]+['.Config.'+k for k in conf]+['.Mounts'],cid)
         h=dict(zip(keys,vals[:len(keys)]));cfg=dict(zip(conf,vals[len(keys):-1]));mounts=vals[-1]
@@ -150,8 +157,11 @@ class Fixture:
         need(self.identity(r)[8]=='created','WEB_CREATE_STATE');self.uncertain=False
         need(self.inspect(r)[8]=='created','WEB_CREATE_CONFIG')
     def start(self,r):
-        need(self.inspect(r)[8]=='created','WEB_START_STATE');self.call(['container','start',self.cids[r]])
-        v=self.inspect(r);need(v[5] is True and v[8]=='running' and v[6]>1,'WEB_RUNNING')
+        need(not self.uncertain and self.inspect(r)[8]=='created','WEB_START_STATE')
+        self.uncertain=True
+        self.call(['container','start',self.cids[r]])
+        v=self.inspect(r);need(v[0]==self.cids[r] and v[5] is True and v[8]=='running' and type(v[6]) is int and v[6]>1,'WEB_RUNNING')
+        self.uncertain=False
         # Native shared namespace, both processes independently checked; no host ports.
         pg=self.l.container('postgres');a,ae=self.call(['container','exec',self.l.cids['postgres'],'sh','-ec',e228.PG_NS_SCRIPT])
         cmd=['sh','-ec',e228.PG_NS_SCRIPT] if r=='redis' else ['node','-e',e228.APP_NS_SCRIPT]

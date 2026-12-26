@@ -1,6 +1,8 @@
 """Pure local tests, never invoke Docker/network/native operations."""
 import json, unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 import run_web512 as op
 
 class ProofGate(unittest.TestCase):
@@ -14,6 +16,31 @@ class ProofGate(unittest.TestCase):
     def test_synthetic_env_no_duplicate(self):
         self.assertEqual(op.envmap(['A=x','B=y']),{'A':'x','B':'y'})
         with self.assertRaises(op.c.Hold):op.envmap(['A=x','A=y'])
+    def test_optional_redis_init_projection(self):
+        self.assertNotIn('Init',op.host_fields('redis'))
+        self.assertEqual(op.host_fields('web'),op.host_fields('redis')+('Init',))
+        self.assertEqual(op.host_fields('client'),op.host_fields('web'))
+    def test_start_uncertain_until_authoritative_readback(self):
+        cid='1'*64;created=[cid,None,None,None,None,False,0,None,'created']
+        running=[cid,None,None,None,None,True,21,'time','running']
+        def fake(after,fail):
+            x=SimpleNamespace(uncertain=False,cids={'redis':cid},inspect=Mock(side_effect=[created,after]))
+            def start(args):
+                self.assertEqual(args,['container','start',cid]);self.assertTrue(x.uncertain)
+                if fail:raise op.c.Hold('unknown_start')
+            x.call=Mock(side_effect=start)
+            # Stop after the state gate, before any namespace checks.
+            x.l=SimpleNamespace(container=Mock(side_effect=RuntimeError('namespace_boundary')))
+            return x
+        x=fake(running,True)
+        with self.assertRaises(op.c.Hold):op.Fixture.start(x,'redis')
+        self.assertTrue(x.uncertain)
+        x=fake(created,False)
+        with self.assertRaises(op.c.Hold):op.Fixture.start(x,'redis')
+        self.assertTrue(x.uncertain)
+        x=fake(running,False)
+        with self.assertRaises(RuntimeError):op.Fixture.start(x,'redis')
+        self.assertFalse(x.uncertain)
     def test_admission_fails_closed(self):
         a=json.loads((op.D/'admission.json').read_bytes())
         # Local disabled copy is expected; an explicitly admitted later copy
