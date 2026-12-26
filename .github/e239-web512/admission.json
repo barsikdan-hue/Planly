@@ -1,7 +1,7 @@
 {
   "status": "DISABLED_LOCAL_ONLY",
-  "branch": "refs/heads/dot/e239-web512-native-hold",
-  "owner_approval_epoch": 1798288692,
+  "branch": "refs/heads/dot/e239-web512-tmpfs-hold",
+  "owner_approval_epoch": 0,
   "owner_approval_receipt_sha256": "",
   "owner_expiry_epoch": 0,
   "quota_epoch": 0,

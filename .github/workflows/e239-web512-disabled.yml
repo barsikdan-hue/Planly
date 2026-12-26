@@ -1,14 +1,14 @@
-name: E239 exact E225 OCI ordinary text-only web 512MiB (DISABLED)
+name: E239-R exact E225 OCI ordinary text-only web 512MiB (DISABLED)
 'on':
   push:
     branches:
-      - dot/e239-web512-native-hold
+      - dot/e239-web512-tmpfs-hold
 permissions:
   contents: read
   actions: read
 jobs:
   web512:
-    if: github.repository == 'barsikdan-hue/Planly' && github.event.repository.private == false && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.ref == 'refs/heads/dot/e239-web512-native-hold'
+    if: github.repository == 'barsikdan-hue/Planly' && github.event.repository.private == false && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.ref == 'refs/heads/dot/e239-web512-tmpfs-hold'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:

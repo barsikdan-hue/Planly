@@ -12,8 +12,11 @@ import native as e228
 
 need = c.need
 MIB, GIB = c.MIB, c.GIB
-BRANCH = 'refs/heads/dot/e239-web512-native-hold'
-OWNER_EPOCH = 1798288692
+BRANCH = 'refs/heads/dot/e239-web512-tmpfs-hold'
+# E239 run 51950257593 consumed its one-shot approval. This disabled
+# correction can only be admitted with a separately approved newer receipt.
+PREVIOUS_OWNER_EPOCH = 1798288692
+PREVIOUS_OWNER_RECEIPT = 'df9be60f658eb23adac5eed1652f06d088ac8b4dcf9c549a218072cac90e400d'
 WF = D.parent/'workflows'/'e239-web512-disabled.yml'
 CAPS = {'redis':256*MIB, 'web':512*MIB, 'client':256*MIB}
 WEB_PEAK = 460*MIB
@@ -22,13 +25,13 @@ ROLES = ('redis','web','client')
 APP = e228.APP_TAG
 LAB, ROLE = 'io.lentaro.e239.owner','io.lentaro.e239.role'
 TMP = {'/tmp':'rw,nosuid,nodev,size=67108864','/app/.next/cache':'rw,nosuid,nodev,size=33554432,uid=1000,gid=1000'}
-WEB_REASONS = frozenset('''WEB_ENV WEB_CGROUP_SHAPE WEB_CGROUP_RESOURCE WEB_PEAK_LIMIT WEB_VOLUME WEB_VOLUME_CREATE WEB_OWNED_CONTAINER WEB_ISOLATION WEB_REDIS_CONFIG WEB_APP_CONFIG WEB_APP_COMMAND WEB_RESTART_OR_OOM WEB_NEW_ROLE WEB_CREATE_ID WEB_CREATE_STATE WEB_CREATE_CONFIG WEB_START_STATE WEB_RUNNING WEB_NAMESPACE_PROCESS WEB_NAMESPACE_DRIFT WEB_RESERVE WEB_SAMPLE_RUNNING WEB_SAMPLE_DRIFT WEB_MONITOR_JOIN WEB_REDIS_RUNNING WEB_REDIS_COMMAND WEB_RESOURCE_OR_IDENTITY_HOLD WEB_READY_TIMEOUT WEB_HTTP_RESULT WEB_DB_RESULT WEB_QUEUE_RESULT WEB_CLEAN_STOP WEB_CLEAN_REMOVE WEB_CLEAN_VOLUME WEB_CLEAN_IMAGE WEB_INITIAL_CAPACITY WEB_WARM_WINDOW'''.split())
+WEB_REASONS = frozenset('''WEB_ENV WEB_CGROUP_SHAPE WEB_CGROUP_RESOURCE WEB_PEAK_LIMIT WEB_VOLUME WEB_VOLUME_CREATE WEB_OWNED_CONTAINER WEB_ISOLATION WEB_REDIS_CONFIG WEB_APP_CONFIG WEB_APP_COMMAND WEB_RESTART_OR_OOM WEB_NEW_ROLE WEB_CREATE_ID WEB_CREATE_STATE WEB_CREATE_CONFIG WEB_START_STATE WEB_RUNNING WEB_NAMESPACE_PROCESS WEB_NAMESPACE_DRIFT WEB_RESERVE WEB_SAMPLE_RUNNING WEB_SAMPLE_DRIFT WEB_MONITOR_JOIN WEB_REDIS_RUNNING WEB_REDIS_COMMAND WEB_RESOURCE_OR_IDENTITY_HOLD WEB_READY_TIMEOUT WEB_HTTP_RESULT WEB_DB_RESULT WEB_QUEUE_RESULT WEB_CLEAN_STOP WEB_CLEAN_REMOVE WEB_CLEAN_VOLUME WEB_CLEAN_IMAGE WEB_INITIAL_CAPACITY WEB_WARM_WINDOW WEB_INSPECT_COMMAND WEB_INSPECT_JSON WEB_INSPECT_SHAPE WEB_INSPECT_MANDATORY WEB_INSPECT_REDIS_OPTIONAL'''.split())
 
 def authority(a, entry):
     need(a.get('status')=='EXPLICIT_ONE_FREE_WEB512_APPROVED','DISABLED_OWNER_GATE')
     need(all(a.get(k) is True for k in ('owner_approval','public_free_quota_verified','one_cycle_only','synthetic_only','no_deploy','no_build','no_upload','no_real_data')),'APPROVAL_SCOPE')
-    need(a.get('branch')==BRANCH and a.get('owner_approval_epoch')==OWNER_EPOCH,'APPROVAL_SCOPE')
-    need(all(type(a.get(k)) is int for k in ('owner_expiry_epoch','quota_epoch')) and OWNER_EPOCH<=entry<=a['owner_expiry_epoch']<=min(OWNER_EPOCH+3600,c.epoch(c.EXPIRY)) and 0<=entry-a['quota_epoch']<=180,'APPROVAL_EXPIRED')
+    need(a.get('branch')==BRANCH and a.get('owner_approval_receipt_sha256')!=PREVIOUS_OWNER_RECEIPT,'APPROVAL_SCOPE')
+    need(all(type(a.get(k)) is int for k in ('owner_approval_epoch','owner_expiry_epoch','quota_epoch')) and PREVIOUS_OWNER_EPOCH<a['owner_approval_epoch']<=entry<=a['owner_expiry_epoch']<=min(a['owner_approval_epoch']+3600,c.epoch(c.EXPIRY)) and 0<=entry-a['quota_epoch']<=180,'APPROVAL_EXPIRED')
     for k in ('owner_approval_receipt_sha256','quota_receipt_sha256'):
         need(re.fullmatch('[0-9a-f]{64}',a.get(k) or '') is not None,'APPROVAL_RECEIPT_PIN')
     for k,p in (('workflow_sha256',WF),('operator_sha256',Path(__file__)),('client_sha256',D/'http_client.mjs')):
@@ -59,10 +62,36 @@ def memory_check(role,r):
 
 def host_fields(role):
     need(role in ROLES,'WEB_NEW_ROLE')
-    keys=('Memory','MemorySwap','NanoCpus','NetworkMode','RestartPolicy.Name','Privileged','PortBindings','ReadonlyRootfs','CapDrop','SecurityOpt','Binds','Devices','DeviceRequests','CapAdd','VolumesFrom','PublishAllPorts','PidMode','CgroupnsMode','Tmpfs','IpcMode','PidsLimit','UTSMode','ExtraHosts')
-    # Docker's optional Init wire field may be absent on dependencies that
-    # never request --init. Only app roles explicitly set it and prove true.
-    return keys if role=='redis' else keys+('Init',)
+    keys=('Memory','MemorySwap','NanoCpus','NetworkMode','RestartPolicy.Name','Privileged','PortBindings','ReadonlyRootfs','CapDrop','SecurityOpt','Binds','Devices','DeviceRequests','CapAdd','VolumesFrom','PublishAllPorts','PidMode','CgroupnsMode','IpcMode','PidsLimit','UTSMode','ExtraHosts')
+    # Docker API 1.56 Moby 70efc0e hostconfig.go:451,475: Tmpfs/Init
+    # are omitempty. Redis asks for neither, web/client explicitly ask both.
+    return keys if role=='redis' else keys+('Tmpfs','Init')
+
+def project_inspect(raw,err,role,cid):
+    """Bounded singleton raw inspect. No Go typed/raw template fallback,
+    no printing or retention of the response, especially synthetic env."""
+    need(type(raw) is bytes and 0<len(raw)<=65536 and not err,'WEB_INSPECT_JSON')
+    def pairs(xs):
+        d=dict(xs);need(len(d)==len(xs),'WEB_INSPECT_JSON');return d
+    def invalid(_):raise c.Hold('WEB_INSPECT_JSON')
+    try:j=json.loads(raw.decode('utf-8'),object_pairs_hook=pairs,parse_constant=invalid)
+    except (ValueError,TypeError,UnicodeError,RecursionError):raise c.Hold('WEB_INSPECT_JSON') from None
+    need(type(j) is list and len(j)==1 and type(j[0]) is dict and j[0].get('Id')==cid,'WEB_INSPECT_SHAPE')
+    row=j[0];host=row.get('HostConfig');conf=row.get('Config');mounts=row.get('Mounts')
+    need(type(host) is dict and type(conf) is dict and type(mounts) is list and all(type(m) is dict for m in mounts),'WEB_INSPECT_SHAPE')
+    h={};cfg={}
+    for k in host_fields(role):
+        if k=='RestartPolicy.Name':
+            restart=host.get('RestartPolicy');need(type(restart) is dict and 'Name' in restart,'WEB_INSPECT_MANDATORY');h[k]=restart['Name']
+        else:
+            need(k in host,'WEB_INSPECT_MANDATORY');h[k]=host[k]
+    for k in ('User','Entrypoint','Cmd','Env'):
+        need(k in conf,'WEB_INSPECT_MANDATORY');cfg[k]=conf[k]
+    if role=='redis':
+        # Absent/empty means no tmpfs; no implicit permission to add a mount
+        # or a custom init. Mandatory web/client fields never default.
+        need((host.get('Tmpfs') is None or host.get('Tmpfs')=={}) and (host.get('Init') is None or host.get('Init') is False),'WEB_INSPECT_REDIS_OPTIONAL')
+    return h,cfg,mounts
 
 def extended_row(pid,cid):
     # E228 checks cgroup mount identity and file FDs; only one extra bounded
@@ -128,10 +157,11 @@ class Fixture:
         return v
     def inspect(self,r):
         v=self.identity(r);cid=v[0]
-        keys=host_fields(r)
-        conf=('User','Entrypoint','Cmd','Env')
-        vals=self.eng.vals(['container','inspect'],['.HostConfig.'+k for k in keys]+['.Config.'+k for k in conf]+['.Mounts'],cid)
-        h=dict(zip(keys,vals[:len(keys)]));cfg=dict(zip(conf,vals[len(keys):-1]));mounts=vals[-1]
+        # Actual CLI 5457199 inspector.go:167-185,205-228: format json
+        # returns a raw API array, avoiding the mixed NanoCPUs/NanoCpus
+        # typed/raw fallback and optional-key failures of run 51950257593.
+        rc,raw,err=self.eng.call(['container','inspect','--format','json',cid],allowed=(0,1),seconds=8,cap=65536)
+        need(rc==0,'WEB_INSPECT_COMMAND');h,cfg,mounts=project_inspect(raw,err,r,cid)
         need(h['Memory']==h['MemorySwap']==CAPS[r] and h['NanoCpus']==(1000000000 if r=='web' else 500000000) and h['NetworkMode']=='container:'+self.l.cids['postgres'] and h['RestartPolicy.Name']=='no' and h['Privileged'] is False and not any(h[k] for k in ('PortBindings','Binds','Devices','DeviceRequests','CapAdd','VolumesFrom','PublishAllPorts','PidMode','UTSMode','ExtraHosts')) and h['CgroupnsMode']=='private' and h['PidsLimit']==180 and set(h['SecurityOpt'] or []) in ({'no-new-privileges'},{'no-new-privileges:true'},{'no-new-privileges=true'}),'WEB_ISOLATION')
         actual={(m.get('Type'),m.get('Name'),m.get('Source'),m.get('Destination'),m.get('RW')) for m in mounts if m.get('Type')!='tmpfs'}
         if r=='redis':

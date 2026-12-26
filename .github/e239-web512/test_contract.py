@@ -18,8 +18,27 @@ class ProofGate(unittest.TestCase):
         with self.assertRaises(op.c.Hold):op.envmap(['A=x','A=y'])
     def test_optional_redis_init_projection(self):
         self.assertNotIn('Init',op.host_fields('redis'))
-        self.assertEqual(op.host_fields('web'),op.host_fields('redis')+('Init',))
+        self.assertNotIn('Tmpfs',op.host_fields('redis'))
+        self.assertEqual(op.host_fields('web'),op.host_fields('redis')+('Tmpfs','Init'))
         self.assertEqual(op.host_fields('client'),op.host_fields('web'))
+    def test_exact_raw_redis_missing_optional_and_mandatory(self):
+        cid='1'*64
+        h={k:None for k in op.host_fields('redis') if k!='RestartPolicy.Name'}
+        h.update(Memory=256*op.MIB,MemorySwap=256*op.MIB,NanoCpus=500000000,RestartPolicy={'Name':'no'})
+        row={'Id':cid,'HostConfig':h,'Config':{'User':'','Entrypoint':['entrypoint'],'Cmd':['redis-server'],'Env':['A=x']},'Mounts':[{'Type':'volume'}]}
+        def verify(role,r=row):return op.project_inspect(json.dumps([r]).encode(),b'',role,cid)
+        got,_,_=verify('redis')
+        self.assertEqual(got['NanoCpus'],500000000)
+        for field in ('MemorySwap','NanoCpus','RestartPolicy','PidsLimit'):
+            changed={k:v for k,v in h.items() if k!=field}
+            with self.subTest(field=field),self.assertRaises(op.c.Hold):verify('redis',{**row,'HostConfig':changed})
+        for optional in ({'Tmpfs':{'/unexpected':'rw'}},{'Init':True}):
+            with self.assertRaises(op.c.Hold):verify('redis',{**row,'HostConfig':{**h,**optional}})
+        for optional in ({'Tmpfs':{}},{'Init':True}):
+            with self.assertRaises(op.c.Hold):verify('web',{**row,'HostConfig':{**h,**optional}})
+        verify('web',{**row,'HostConfig':{**h,'Tmpfs':{},'Init':True}})
+        with self.assertRaises(op.c.Hold):verify('redis',{**row,'Id':'2'*64})
+        with self.assertRaises(op.c.Hold):op.project_inspect(b'[{"Id":"x","Id":"y"}]',b'','redis',cid)
     def test_start_uncertain_until_authoritative_readback(self):
         cid='1'*64;created=[cid,None,None,None,None,False,0,None,'created']
         running=[cid,None,None,None,None,True,21,'time','running']
@@ -46,16 +65,18 @@ class ProofGate(unittest.TestCase):
         # Local disabled copy is expected; an explicitly admitted later copy
         # must still reject any changed scope, expired quota or unpinned file.
         bad={**a,'status':'DISABLED_LOCAL_ONLY'}
-        with self.assertRaises(op.c.Hold):op.authority(bad,op.OWNER_EPOCH)
+        entry=op.PREVIOUS_OWNER_EPOCH+1
+        with self.assertRaises(op.c.Hold):op.authority(bad,entry)
         p=op.WF.read_bytes().replace(b'\r\n',b'\n')
         good={**a,'status':'EXPLICIT_ONE_FREE_WEB512_APPROVED','owner_approval':True,
-              'public_free_quota_verified':True,'owner_expiry_epoch':op.OWNER_EPOCH+1800,
-              'quota_epoch':op.OWNER_EPOCH,'owner_approval_receipt_sha256':'a'*64,
+              'public_free_quota_verified':True,'owner_approval_epoch':entry,'owner_expiry_epoch':entry+1800,
+              'quota_epoch':entry,'owner_approval_receipt_sha256':'a'*64,
               'quota_receipt_sha256':'b'*64,'workflow_sha256':op.c.sha(p),
               'operator_sha256':op.c.sha(Path(op.__file__).read_bytes().replace(b'\r\n',b'\n')),
               'client_sha256':op.c.sha((op.D/'http_client.mjs').read_bytes().replace(b'\r\n',b'\n'))}
-        op.authority(good,op.OWNER_EPOCH)
-        for delta in ({'no_upload':False},{'operator_sha256':'c'*64},{'quota_epoch':op.OWNER_EPOCH-181}):
-            with self.assertRaises(op.c.Hold):op.authority({**good,**delta},op.OWNER_EPOCH)
+        op.authority(good,entry)
+        for delta in ({'no_upload':False},{'operator_sha256':'c'*64},{'quota_epoch':entry-181},
+                      {'owner_approval_epoch':op.PREVIOUS_OWNER_EPOCH},{'owner_approval_receipt_sha256':op.PREVIOUS_OWNER_RECEIPT}):
+            with self.assertRaises(op.c.Hold):op.authority({**good,**delta},entry)
 
 if __name__=='__main__':unittest.main()
