@@ -1,14 +1,14 @@
-name: E227 exact E225 artifact lean PG resource proof (DISABLED)
+name: E228 exact E225 artifact lean PG portable disk and diagnostics (DISABLED)
 'on':
   push:
     branches:
-      - dot/e227-lean-resource-hold
+      - dot/e228-lean-du-diagnostics-hold
 permissions:
   contents: read
   actions: read
 jobs:
   lean:
-    if: github.repository == 'barsikdan-hue/Planly' && github.event.repository.private == false && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.ref == 'refs/heads/dot/e227-lean-resource-hold'
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -28,6 +28,7 @@ jobs:
           printf 'E227_JOB_START_EPOCH=%s\n' "$E227_JOB_START_EPOCH" >> "$GITHUB_ENV"
           python3 -B .github/e227-lean-fixture/native.py --preflight
           python3 -B .github/e227-lean-fixture/test_contract.py
+          python3 -B .github/e227-lean-fixture/test_e228_diagnostics.py
       - name: Read exact already-verified public E225 artifact only
         shell: bash
         timeout-minutes: 3

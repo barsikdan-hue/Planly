@@ -4,7 +4,7 @@ Only PG + migration process, not app/runtime/media/restore/release qualification
 import datetime as dt, hashlib, json, os, re, stat, tarfile, zipfile
 from pathlib import Path
 
-REPO='barsikdan-hue/Planly'; BRANCH='refs/heads/dot/e227-lean-resource-hold'
+REPO='barsikdan-hue/Planly'; BRANCH='refs/heads/dot/e228-lean-du-diagnostics-hold'
 RUN=51831796148; ARTIFACT=17867181007; EXPIRY='2026-12-26T18:59:04Z'
 E225_HEAD='c21e2f5ae1870ac442202c05cce5e7306aab3646'
 HEAD='dd497f61858324c0f3f77d4c9c1554e6275c9951'; TREE='9d85cab59f3e5467703b42aba088b7168532bff0'

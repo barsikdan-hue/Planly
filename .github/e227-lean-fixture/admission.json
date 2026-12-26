@@ -1,18 +1,18 @@
 {
-  "branch": "refs/heads/dot/e227-lean-resource-hold",
+  "branch": "refs/heads/dot/e228-lean-du-diagnostics-hold",
   "no_deploy": true,
   "no_old_image": true,
   "no_real_data": true,
   "no_upload": true,
   "one_cycle_only": true,
-  "owner_approval": true,
-  "owner_approval_epoch": 1798263069,
-  "owner_expiry_epoch": 1798266669,
-  "owner_receipt_sha256": "c10b5fa830bc14294244224e3dacf1ff6528c846f37fccd21f4b348dfbbab99e",
-  "public_free_quota_verified": true,
-  "quota_epoch": 1798264370,
-  "quota_receipt_sha256": "4c075f69dec9e527d1fc6c311305a730572448316af2e386ebd2ee90d5147980",
-  "status": "EXPLICIT_ONE_FREE_NATIVE_CYCLE_APPROVED",
+  "owner_approval": false,
+  "owner_approval_epoch": null,
+  "owner_expiry_epoch": null,
+  "owner_receipt_sha256": null,
+  "public_free_quota_verified": false,
+  "quota_epoch": null,
+  "quota_receipt_sha256": null,
+  "status": "DISABLED_PENDING_SEPARATE_OWNER_APPROVAL_AND_NATIVE_REVIEW",
   "synthetic_only": true,
-  "workflow_sha256": "dec10f3f35259333fa8298ae9cb1310efdf7106a6473b93e1a34cda7993b5373"
+  "workflow_sha256": null
 }

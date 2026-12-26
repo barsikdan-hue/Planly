@@ -1,4 +1,6 @@
-# E227 — LOCAL DISABLED, lean resource experiment only
+# E228 — LOCAL DISABLED, E227 narrow portability correction and diagnostics
+
+E227 actual run 51905710221 / job 160479202480, head `aa16381f85efbd808dc21ddc6b7f57764be63d7a`, ended `NATIVE_LEAN_HOLD`, `failed_phase=PREFIX26`, `owned_cleanup=true`. No native subphase or OOM evidence was emitted; past exact failure cause remains unproven. Independent source review established a real incompatibility: the pinned PostgreSQL17-Alpine image uses BusyBox `du`, which does not implement GNU `-B1`. E228 uses explicit `/bin/busybox du -x -s -k` and strictly bounds the allocated KiB result, converting to bytes with conservative upward KiB rounding. This fixes a deterministic defect on the sampling path without claiming that it was the earlier failure. More precise finite subphase, typed reason, bounded child rc/stdout/stderr byte counts, and monitor fault evidence are added, never raw outputs, paths, SQL or synthetic secrets. Same exact artifact, role caps, isolation, seed/migration/readback and cleanup scope as below. No new native execution, no retry without separate owner/quota gate. Old E227 approval is reset; exact new branch `dot/e228-lean-du-diagnostics-hold` remains job-disabled.
 
 ## Purpose and exact scope
 

@@ -14,6 +14,33 @@ ROLE_LABEL='io.lentaro.e227.role'; OWNER_LABEL='io.lentaro.e227.owner'
 PGDATA='/var/lib/postgresql/data'; APP_TAG='localhost/lentaro-pr141:dd497f6'
 ID_RE=re.compile('[0-9a-f]{64}')
 PHASES=('ADMISSION','INPUT','DAEMON','IMAGES','POSTGRES','PREFIX26','SEED','UPGRADE28','CHECK','CLEANUP')
+# E228: exact pinned PostgreSQL17-Alpine image has BusyBox du, not GNU du -B1.
+# -k reports allocated KiB rounded upward; multiply by 1024 conservatively.
+PG_DISK_SCRIPT='test ! -L '+PGDATA+' && test ! -L '+PGDATA+'/pg_wal && /bin/busybox du -x -s -k '+PGDATA+' && /bin/busybox du -x -s -k '+PGDATA+'/pg_wal'
+SUBPHASES=frozenset(('MIGRATE_RESOURCE_GATE','MIGRATOR_CREATE','MIGRATOR_START','NAMESPACE_PG','NAMESPACE_APP','NAMESPACE_PAIR','CAPTURE_RESOURCE','PG_CGROUP_SAMPLE','MIGRATOR_CGROUP_SAMPLE','PG_DISK_SAMPLE','MIGRATION_CLI','MONITOR_JOIN','FINAL_NAMESPACE','MIGRATOR_RETIRE','JOURNAL26_SCHEMA','JOURNAL28_PROJECTION','ADDITIVE_SCHEMA','SEED_PROJECTION','PG_FINAL_SAMPLE'))
+OPERATIONS=frozenset(('IMAGE_PULL','IMAGE_LOAD','VOLUME_CREATE','CONTAINER_CREATE','CONTAINER_START','CONTAINER_EXEC','CONTAINER_STOP','CONTAINER_RM','VOLUME_RM','IMAGE_RM','PG_NS','APP_NS','PG_DISK_DU','MIGRATE_CLI','PG_SQL','UNKNOWN_OPERATION'))
+REASONS=frozenset('''ACTIVE_ROLE_SET ACTUAL_OWNER_WINDOW ADDITIVE_SCHEMA APPROVAL_EXPIRED APPROVAL_RECEIPT_PIN APPROVAL_SCOPE APPROVAL_TIME_SHAPE APP_BIND ARTIFACT_EXPIRED ARTIFACT_METADATA CGROUP_CHANGED CGROUP_EVENT_SHAPE CGROUP_IDENTITY CGROUP_LEAF_MOUNT CGROUP_MOUNT CGROUP_NUMBER CGROUP_PATH CGROUP_RESOURCE_HOLD CGROUP_SAMPLE_SHAPE CGROUP_V2_MOUNT COMMAND CONTAINER_CREATE CONTAINER_CREATED CONTAINER_ISOLATION_LIMITS CONTAINER_MOUNTS CONTAINER_NEW_ROLE DAEMON_ISOLATION DAEMON_VERSION DISABLED_OWNER_GATE DISK_RESOURCE_HOLD DISK_SAMPLE_SHAPE DOCKER_CLI DOCKER_COMMAND_NONZERO E225_NATIVE_RECEIPT IMAGE_REMOVE_PROOF INITIAL_RESOURCE_GATE INPUT_BYTE_CAP INPUT_DIRECTORY INPUT_FILE_BOUND IPC_MODE IPV4_DEFAULT_ROUTE IPV4_LOOPBACK_ROUTE IPV4_ROUTE_SHAPE IPV6_LOOPBACK_ROUTE IPV6_USABLE_DEFAULT JOB_ENTRY_AGE JOB_ENTRY_EPOCH JOURNAL26_SCHEMA JOURNAL28_PROJECTION JOURNAL_COUNT KERNEL_METADATA_CAP KERNEL_METADATA_FILE LOCAL_DAEMON_SOCKET LOOPBACK_IDENTITY LOOPBACK_ONLY_INTERFACES MEMINFO_SHAPE MOUNT_ID NAMESPACE_CHANGED NAMESPACE_ID_SHAPE NAMESPACE_PROCESS_CHANGED NAMESPACE_ROLE NAMESPACE_RUNNING NATIVE_SHARED_ISOLATED_NETNS NS_OUTPUT_BOUND OCI_CONFIG_PIN OCI_GRAPH_PIN OCI_HASH OCI_INDEX_PIN OCI_MEMBER_BOUND OCI_METADATA_HASH OCI_METADATA_MEMBER OCI_METADATA_SIZE OCI_SIZE OLD_PROJECTION ONE_RUN_EVENT ONE_RUN_IDENTITY OWNED_ABSENCE OWNED_CONTAINER OWNED_DAEMON_SOCKET OWNED_VOLUME PG_BIND PG_DISK_SHAPE PG_RUNNING PG_SYNTHETIC_ID PREFIX_BLOB_CAP PREFIX_PATH PREFIX_WRITE_PATH PROJECTION_COLUMN PROJECTION_PIN PROJECTION_SHAPE PROJECTION_TABLE PROJECTION_WIDTH RECEIPT_ARTIFACT_PIN RECEIPT_DESCRIPTOR_PIN RECEIPT_HASH RECEIPT_SCOPE REMOVE_PROOF RESOURCE_MONITOR_HOLD RUNNER_PLATFORM RUNTIME_RESOURCE_GATE RUN_METADATA SAMPLE_PROCESS_CHANGED SAMPLE_RUNNING SEQUENTIAL_ROLE_REQUIRED SOURCE_PREFIX_PROOF START_RUNNING START_STATE STOP_PROOF TMPFS_EXACT VOLUME_CREATE VOLUME_REMOVE_PROOF WORKFLOW_PIN WORK_DEADLINE WORK_WINDOW ZIP_HASH ZIP_MEMBER_SET ZIP_MEMBER_SHAPE ZIP_SIZE PG_READY_TIMEOUT deadline command_timeout command_output_bound docker_container_failed docker_volume_failed docker_image_failed docker_cli_absent inspect_diagnostics inspect_json_array inspect_field_count absence_unverified'''.split())
+def failure_detail(exc,subphase,command):
+    # Never stringify an exception, command, argument, SQL, path or child stream.
+    if type(exc).__name__=='Hold':
+        code=exc.args[0] if len(exc.args)==1 and type(exc.args[0]) is str else None
+        reason=code if code in REASONS else 'UNKNOWN_HOLD'
+    elif isinstance(exc,PermissionError):reason='PERMISSION_ERROR'
+    elif isinstance(exc,FileNotFoundError):reason='FILE_NOT_FOUND'
+    elif isinstance(exc,subprocess.TimeoutExpired):reason='SUBPROCESS_TIMEOUT'
+    elif isinstance(exc,TimeoutError):reason='TIMEOUT_ERROR'
+    elif isinstance(exc,OSError):reason='OS_ERROR'
+    elif isinstance(exc,(ValueError,TypeError,KeyError,IndexError)):reason='UNEXPECTED_SHAPE'
+    else:reason='UNKNOWN_EXCEPTION'
+    out={'subphase':subphase if type(subphase) is str and subphase in SUBPHASES else 'UNKNOWN_SUBPHASE','reason':reason}
+    if (type(command) is dict and set(command)=={'operation','rc','stdout_bytes','stderr_bytes'} and type(command['operation']) is str and command['operation'] in OPERATIONS
+            and type(command['rc']) is int and -64<=command['rc']<=255 and all(type(command[k]) is int and 0<=command[k]<=16384 for k in ('stdout_bytes','stderr_bytes'))):out['command']=dict(command)
+    return out
+def parse_du_kib(raw):
+    need(type(raw) is bytes and 0<len(raw)<=4096,'PG_DISK_SHAPE');lines=raw.splitlines();need(len(lines)==2,'PG_DISK_SHAPE');vals=[]
+    for line,path in zip(lines,(PGDATA,PGDATA+'/pg_wal')):
+        m=re.fullmatch(rb'([0-9]{1,9})[ \t]+'+re.escape(path.encode()),line);need(m is not None,'PG_DISK_SHAPE');vals.append(int(m[1])*1024)
+    r={'pgdata_allocated':vals[0],'wal_allocated':vals[1]};check_disk_row(r);return r
 # The hosted runner is unprivileged and cannot reliably stat /proc/<foreign UID>/ns/net.
 # Read own namespace inside each exact disposable container instead; no sudo/host namespace access.
 PG_NS_SCRIPT="set -eu; printf 'ID '; stat -Lc '%d:%i' /proc/self/ns/net; printf 'FLAGS '; cat /sys/class/net/lo/flags; printf 'INTERFACES\\n'; ls -1 /sys/class/net; printf 'V4\\n'; cat /proc/net/route; printf 'V6\\n'; cat /proc/net/ipv6_route; printf 'END\\n'"
@@ -126,10 +153,25 @@ class Lean:
     def __init__(self,eng,pg,rec,cfg,stage,daemon_root,deadline,clean_end,bindpg,bindapp,pinabs,nonce):
         self.eng=eng;self.pg=pg;self.rec=rec;self.cfg=cfg;self.stage=stage;self.root=daemon_root;self.end=deadline;self.clean_end=clean_end
         self.bindpg=bindpg;self.bindapp=bindapp;self.pinabs=pinabs;self.nonce=nonce;self.prefix='lentaro-e227-'+nonce;self.vol=self.prefix+'-pgdata'
-        self.cids={};self.volume_created=False;self.loaded=[];self.uncertain=False;self.monitor_unjoined=False;self.summary={};self.pgenv=stage/'pg.env';self.appenv=stage/'migrate.env';self.password=secrets.token_hex(32)
+        self.cids={};self.volume_created=False;self.loaded=[];self.uncertain=False;self.monitor_unjoined=False;self.monitor_fault=None;self.diag=threading.local();self.summary={};self.pgenv=stage/'pg.env';self.appenv=stage/'migrate.env';self.password=secrets.token_hex(32)
         self.baseline_free=shutil.disk_usage(self.root).free
-    def call(self,args,seconds=12):
-        _,o,e=self.eng.call(args,seconds=seconds,cap=16384);return o,e
+    def stage_diag(self,subphase):
+        self.diag.subphase=subphase;self.diag.command=None;self.diag.memory=None
+    def describe_failure(self,exc):
+        d=failure_detail(exc,getattr(self.diag,'subphase',None),getattr(self.diag,'command',None))
+        m=getattr(self.diag,'memory',None)
+        # A finite actual resource sample can distinguish an OOM gate from an unrelated failure.
+        if type(m) is dict and set(m)=={'current','peak','max','swap_max','oom','oom_kill'} and all(type(v) is int and 0<=v<(1<<63) for v in m.values()):d['observed_memory']=dict(m)
+        return d
+    def call(self,args,seconds=12,operation=None):
+        op=operation if operation is not None else '_'.join(args[:2]).upper().replace('-','_')
+        if op not in OPERATIONS:op='UNKNOWN_OPERATION'
+        self.diag.command=None
+        # Engine still enforces timeout and output caps; admit finite process return codes
+        # only to record counts, then immediately fail nonzero before any next work.
+        rc,o,e=self.eng.call(args,allowed=tuple(range(-64,256)),seconds=seconds,cap=16384)
+        self.diag.command={'operation':op,'rc':rc,'stdout_bytes':len(o),'stderr_bytes':len(e)}
+        need(rc==0,'DOCKER_COMMAND_NONZERO');return o,e
     def work(self,roles):
         need(not self.uncertain and time.monotonic()<self.end,'WORK_DEADLINE')
         need(phase_budget(roles)<=REQUIRED and avail()>=RESERVE and shutil.disk_usage(self.root).free>=4*GIB,'RUNTIME_RESOURCE_GATE')
@@ -191,15 +233,16 @@ class Lean:
     def namespace_pair(self,role):
         need(role in ('prefix','upgrade'),'NAMESPACE_ROLE');pg=self.container('postgres');app=self.container(role)
         need(pg[6] is True and app[6] is True,'NAMESPACE_RUNNING')
-        p,pe=self.call(['container','exec',self.cids['postgres'],'sh','-ec',PG_NS_SCRIPT]);a,ae=self.call(['container','exec',self.cids[role],'node','-e',APP_NS_SCRIPT])
-        need(not pe and not ae and self.container('postgres')[8:10]==pg[8:10] and self.container(role)[8:10]==app[8:10],'NAMESPACE_PROCESS_CHANGED')
+        self.stage_diag('NAMESPACE_PG');p,pe=self.call(['container','exec',self.cids['postgres'],'sh','-ec',PG_NS_SCRIPT],operation='PG_NS')
+        self.stage_diag('NAMESPACE_APP');a,ae=self.call(['container','exec',self.cids[role],'node','-e',APP_NS_SCRIPT],operation='APP_NS')
+        self.stage_diag('NAMESPACE_PAIR');need(not pe and not ae and self.container('postgres')[8:10]==pg[8:10] and self.container(role)[8:10]==app[8:10],'NAMESPACE_PROCESS_CHANGED')
         return same_namespace(p,a)
     def sample(self,role):
-        v=self.container(role);need(v[6] is True and v[8]>1,'SAMPLE_RUNNING');r=cgroup_row(v[8],self.cids[role]);check_mem_row(role,r)
+        v=self.container(role);need(v[6] is True and v[8]>1,'SAMPLE_RUNNING');r=cgroup_row(v[8],self.cids[role]);self.diag.memory=r;check_mem_row(role,r)
         need(self.container(role)[8:10]==v[8:10],'SAMPLE_PROCESS_CHANGED');return r
-    def pg_exec(self,cmd,seconds=12):
-        need(self.container('postgres')[6] is True,'PG_RUNNING');return self.call(['container','exec',self.cids['postgres'],*cmd],seconds)[0]
-    def psql(self,sql,seconds=25):return self.pg_exec(['psql','-X','-v','ON_ERROR_STOP=1','-U','planly','-d','planly','-A','-t','-q','-c',sql],seconds).decode('ascii').strip()
+    def pg_exec(self,cmd,seconds=12,operation=None):
+        need(self.container('postgres')[6] is True,'PG_RUNNING');return self.call(['container','exec',self.cids['postgres'],*cmd],seconds,operation)[0]
+    def psql(self,sql,seconds=25):return self.pg_exec(['psql','-X','-v','ON_ERROR_STOP=1','-U','planly','-d','planly','-A','-t','-q','-c',sql],seconds,'PG_SQL').decode('ascii').strip()
     def ready(self):
         for _ in range(25):
             self.work({'postgres'});rc,o,e=self.eng.call(['container','exec',self.cids['postgres'],'pg_isready','-h','127.0.0.1','-U','planly','-d','planly'],allowed=(0,1,2),seconds=4)
@@ -208,34 +251,30 @@ class Lean:
             time.sleep(1)
         raise Hold('PG_READY_TIMEOUT')
     def disk(self):
-        script='test ! -L '+PGDATA+' && test ! -L '+PGDATA+'/pg_wal && du -x -s -B1 '+PGDATA+' && du -x -s -B1 '+PGDATA+'/pg_wal'
-        raw=self.pg_exec(['sh','-ec',script],10);lines=raw.splitlines();need(len(lines)==2,'PG_DISK_SHAPE')
-        vals=[]
-        for line,path in zip(lines,(PGDATA,PGDATA+'/pg_wal')):
-            m=re.fullmatch(rb'([0-9]+)\s+'+re.escape(path.encode()),line);need(m is not None,'PG_DISK_SHAPE');vals.append(int(m[1]))
-        r={'pgdata_allocated':vals[0],'wal_allocated':vals[1]};check_disk_row(r);return r
+        return parse_du_kib(self.pg_exec(['sh','-ec',PG_DISK_SCRIPT],10,'PG_DISK_DU'))
     def migrate(self,role):
-        self.work({'postgres',role});self.create(role);start_ns=self.start(role)
+        self.stage_diag('MIGRATE_RESOURCE_GATE');self.work({'postgres',role});self.stage_diag('MIGRATOR_CREATE');self.create(role);self.stage_diag('MIGRATOR_START');start_ns=self.start(role);self.monitor_fault=None
         started=time.monotonic();peaks={};diskmax={};samples=0;bad=threading.Event();stop=threading.Event()
         def capture():
             nonlocal samples
-            self.work({'postgres',role})
+            self.stage_diag('CAPTURE_RESOURCE');self.work({'postgres',role})
             for r in ('postgres',role):
-                s=self.sample(r);q=peaks.setdefault(r,{'sampled_current_max':0,'kernel_peak_cumulative':0,'oom':0,'oom_kill':0,'cap':CAP,'swap_cap':0})
+                self.stage_diag('PG_CGROUP_SAMPLE' if r=='postgres' else 'MIGRATOR_CGROUP_SAMPLE');s=self.sample(r);q=peaks.setdefault(r,{'sampled_current_max':0,'kernel_peak_cumulative':0,'oom':0,'oom_kill':0,'cap':CAP,'swap_cap':0})
                 q['sampled_current_max']=max(q['sampled_current_max'],s['current']);q['kernel_peak_cumulative']=max(q['kernel_peak_cumulative'],s['peak']);q['oom']=s['oom'];q['oom_kill']=s['oom_kill']
+            self.stage_diag('PG_DISK_SAMPLE')
             for k,v in self.disk().items():diskmax[k]=max(diskmax.get(k,0),v)
             samples+=1
         def watch():
             try:
                 while not stop.wait(0.5):capture()
-            except BaseException:bad.set()
+            except BaseException as exc:self.monitor_fault=self.describe_failure(exc);bad.set()
         capture();t=threading.Thread(target=watch,daemon=True);t.start()
         try:
             # Exact shipped executable; the bounded idle wrapper keeps the cgroup alive for memory.peak.
-            self.call(['container','exec',self.cids[role],'node','node_modules/drizzle-kit/bin.cjs','migrate'],100)
+            self.stage_diag('MIGRATION_CLI');self.call(['container','exec',self.cids[role],'node','node_modules/drizzle-kit/bin.cjs','migrate'],100,'MIGRATE_CLI')
         finally:stop.set();t.join(30);self.monitor_unjoined=t.is_alive()
-        need(not self.monitor_unjoined and not bad.is_set(),'RESOURCE_MONITOR_HOLD');need(self.namespace_pair(role)==start_ns,'NAMESPACE_CHANGED');capture();self.summary[role]={'elapsed_ms':int((time.monotonic()-started)*1000),'samples':samples,'memory':peaks,'sampled_disk_peak':diskmax,'native_shared_loopback_namespace':True}
-        self.retire(role);need(set(self.cids)=={'postgres'},'SEQUENTIAL_ROLE_REQUIRED')
+        self.stage_diag('MONITOR_JOIN');need(not self.monitor_unjoined and not bad.is_set(),'RESOURCE_MONITOR_HOLD');self.stage_diag('FINAL_NAMESPACE');need(self.namespace_pair(role)==start_ns,'NAMESPACE_CHANGED');capture();self.summary[role]={'elapsed_ms':int((time.monotonic()-started)*1000),'samples':samples,'memory':peaks,'sampled_disk_peak':diskmax,'native_shared_loopback_namespace':True}
+        self.stage_diag('MIGRATOR_RETIRE');self.retire(role);need(set(self.cids)=={'postgres'},'SEQUENTIAL_ROLE_REQUIRED')
     def retire(self,role):
         v=self.container(role);cid=self.cids[role]
         if v[6] is True:self.call(['container','stop','--time=8',cid],15)
@@ -293,13 +332,16 @@ def run(a):
         lean=Lean(eng,PG,rec,cfg,stage,root,end,end+CLEAN_SEC,bindpg,bindapp,pinabs,nonce);lean.prepare()
         phase='IMAGES';lean.images(arc);phase='POSTGRES';lean.create_volume();lean.create('postgres');lean.start('postgres');lean.ready()
         inv="SELECT (SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public')::text||'|'||(SELECT count(*) FROM information_schema.columns WHERE table_schema='public')::text||'|'||(SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public' AND t.typtype='e')::text;"
-        phase='PREFIX26';lean.migrate('prefix');need(lean.psql(journal_sql(26))=='26|'+J26 and lean.psql(inv)=='37|306|15','JOURNAL26_SCHEMA')
-        phase='SEED';lean.psql(small(D/'seed.sql',16384).decode('ascii'));before=lean.psql(project);need(ID_RE.fullmatch(before),'OLD_PROJECTION')
+        phase='PREFIX26';lean.migrate('prefix');lean.stage_diag('JOURNAL26_SCHEMA');need(lean.psql(journal_sql(26))=='26|'+J26 and lean.psql(inv)=='37|306|15','JOURNAL26_SCHEMA')
+        phase='SEED';lean.stage_diag('SEED_PROJECTION');lean.psql(small(D/'seed.sql',16384).decode('ascii'));before=lean.psql(project);need(ID_RE.fullmatch(before),'OLD_PROJECTION')
         phase='UPGRADE28';lean.migrate('upgrade');phase='CHECK'
-        need(lean.psql(journal_sql(28))=='28|'+J28 and lean.psql(project)==before and lean.psql(inv)=='38|316|18','JOURNAL28_PROJECTION')
-        need(lean.psql("SELECT (SELECT count(*) FROM public.admin_audit_events)::text||'|'||(SELECT count(*) FROM public.login_rate_limits WHERE reservation_id IS NOT NULL)::text||'|'||(SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='login_rate_limits' AND column_name='reservation_id' AND is_nullable='YES' AND udt_name='uuid')::text;")=='0|0|1','ADDITIVE_SCHEMA')
-        out.update(native_prefix26_to_28=True,old_column_projection_equal=True,asset_metadata_only=True,phase_resources=lean.summary,pg_final_memory=lean.sample('postgres'),pg_final_disk=lean.disk());ok=True
-    except BaseException:out['failed_phase']=phase
+        lean.stage_diag('JOURNAL28_PROJECTION');need(lean.psql(journal_sql(28))=='28|'+J28 and lean.psql(project)==before and lean.psql(inv)=='38|316|18','JOURNAL28_PROJECTION')
+        lean.stage_diag('ADDITIVE_SCHEMA');need(lean.psql("SELECT (SELECT count(*) FROM public.admin_audit_events)::text||'|'||(SELECT count(*) FROM public.login_rate_limits WHERE reservation_id IS NOT NULL)::text||'|'||(SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='login_rate_limits' AND column_name='reservation_id' AND is_nullable='YES' AND udt_name='uuid')::text;")=='0|0|1','ADDITIVE_SCHEMA')
+        lean.stage_diag('PG_FINAL_SAMPLE');finalmem=lean.sample('postgres');lean.stage_diag('PG_DISK_SAMPLE');finaldisk=lean.disk()
+        out.update(native_prefix26_to_28=True,old_column_projection_equal=True,asset_metadata_only=True,phase_resources=lean.summary,pg_final_memory=finalmem,pg_final_disk=finaldisk);ok=True
+    except BaseException as exc:
+        out['failed_phase']=phase;out['detail']=lean.describe_failure(exc) if lean is not None else failure_detail(exc,None,None)
+        if lean is not None and lean.monitor_fault is not None:out['monitor_detail']=lean.monitor_fault
     finally:
         try:clean=lean.cleanup() if lean is not None else phase in ('ADMISSION','INPUT','DAEMON')
         except BaseException:clean=False
