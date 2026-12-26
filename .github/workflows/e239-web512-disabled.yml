@@ -1,14 +1,14 @@
-name: E239-R exact E225 OCI ordinary text-only web 512MiB (DISABLED)
+name: E242 exact E225 OCI ordinary text-only web 384MiB candidate (DISABLED)
 'on':
   push:
     branches:
-      - dot/e239-web512-tmpfs-hold
+      - dot/e242-web384-candidate-hold
 permissions:
   contents: read
   actions: read
 jobs:
-  web512:
-    if: github.repository == 'barsikdan-hue/Planly' && github.event.repository.private == false && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.ref == 'refs/heads/dot/e239-web512-tmpfs-hold'
+  web384:
+    if: github.repository == 'barsikdan-hue/Planly' && github.event.repository.private == false && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.ref == 'refs/heads/dot/e242-web384-candidate-hold'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -24,8 +24,8 @@ jobs:
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          export E239_JOB_START_EPOCH="$(date +%s)"
-          printf 'E239_JOB_START_EPOCH=%s\n' "$E239_JOB_START_EPOCH" >> "$GITHUB_ENV"
+          export E242_JOB_START_EPOCH="$(date +%s)"
+          printf 'E242_JOB_START_EPOCH=%s\n' "$E242_JOB_START_EPOCH" >> "$GITHUB_ENV"
           python3 -B .github/e239-web512/run_web512.py --preflight
           python3 -B .github/e239-web512/test_contract.py
       - name: Read exact already-verified E225 artifact only
@@ -55,7 +55,7 @@ jobs:
           set-host: true
           runtime-basedir: ${{ runner.temp }}/lentaro-e227-daemon
           daemon-config: '{"features":{"containerd-snapshotter":true}}'
-      - name: Exact web 512MiB synthetic text-only runtime
+      - name: Exact candidate web 384MiB synthetic text-only runtime
         shell: bash
         timeout-minutes: 10
         env:

@@ -12,14 +12,14 @@ import native as e228
 
 need = c.need
 MIB, GIB = c.MIB, c.GIB
-BRANCH = 'refs/heads/dot/e239-web512-tmpfs-hold'
-# E239 run 51950257593 consumed its one-shot approval. This disabled
-# correction can only be admitted with a separately approved newer receipt.
-PREVIOUS_OWNER_EPOCH = 1798288692
-PREVIOUS_OWNER_RECEIPT = 'df9be60f658eb23adac5eed1652f06d088ac8b4dcf9c549a218072cac90e400d'
+BRANCH = 'refs/heads/dot/e242-web384-candidate-hold'
+# E239-R exact proven head 0c2778e consumed its one-shot 512MiB approval.
+# This distinct 384MiB proof requires a separately approved newer receipt.
+PREVIOUS_OWNER_EPOCH = 1798289878
+PREVIOUS_OWNER_RECEIPT = '61df913920b6d8284198f1a3d8597854f1602d317efec0af0abb0c65a0fa1067'
 WF = D.parent/'workflows'/'e239-web512-disabled.yml'
-CAPS = {'redis':256*MIB, 'web':512*MIB, 'client':256*MIB}
-WEB_PEAK = 460*MIB
+CAPS = {'redis':256*MIB, 'web':384*MIB, 'client':256*MIB}
+WEB_PEAK = 332*MIB
 RESERVE = 1536*MIB
 ROLES = ('redis','web','client')
 APP = e228.APP_TAG
@@ -28,7 +28,7 @@ TMP = {'/tmp':'rw,nosuid,nodev,size=67108864','/app/.next/cache':'rw,nosuid,node
 WEB_REASONS = frozenset('''WEB_ENV WEB_CGROUP_SHAPE WEB_CGROUP_RESOURCE WEB_PEAK_LIMIT WEB_VOLUME WEB_VOLUME_CREATE WEB_OWNED_CONTAINER WEB_ISOLATION WEB_REDIS_CONFIG WEB_APP_CONFIG WEB_APP_COMMAND WEB_RESTART_OR_OOM WEB_NEW_ROLE WEB_CREATE_ID WEB_CREATE_STATE WEB_CREATE_CONFIG WEB_START_STATE WEB_RUNNING WEB_NAMESPACE_PROCESS WEB_NAMESPACE_DRIFT WEB_RESERVE WEB_SAMPLE_RUNNING WEB_SAMPLE_DRIFT WEB_MONITOR_JOIN WEB_REDIS_RUNNING WEB_REDIS_COMMAND WEB_RESOURCE_OR_IDENTITY_HOLD WEB_READY_TIMEOUT WEB_HTTP_RESULT WEB_DB_RESULT WEB_QUEUE_RESULT WEB_CLEAN_STOP WEB_CLEAN_REMOVE WEB_CLEAN_VOLUME WEB_CLEAN_IMAGE WEB_INITIAL_CAPACITY WEB_WARM_WINDOW WEB_INSPECT_COMMAND WEB_INSPECT_JSON WEB_INSPECT_SHAPE WEB_INSPECT_MANDATORY WEB_INSPECT_REDIS_OPTIONAL'''.split())
 
 def authority(a, entry):
-    need(a.get('status')=='EXPLICIT_ONE_FREE_WEB512_APPROVED','DISABLED_OWNER_GATE')
+    need(a.get('status')=='EXPLICIT_ONE_FREE_WEB384_APPROVED','DISABLED_OWNER_GATE')
     need(all(a.get(k) is True for k in ('owner_approval','public_free_quota_verified','one_cycle_only','synthetic_only','no_deploy','no_build','no_upload','no_real_data')),'APPROVAL_SCOPE')
     need(a.get('branch')==BRANCH and a.get('owner_approval_receipt_sha256')!=PREVIOUS_OWNER_RECEIPT,'APPROVAL_SCOPE')
     need(all(type(a.get(k)) is int for k in ('owner_approval_epoch','owner_expiry_epoch','quota_epoch')) and PREVIOUS_OWNER_EPOCH<a['owner_approval_epoch']<=entry<=a['owner_expiry_epoch']<=min(a['owner_approval_epoch']+3600,c.epoch(c.EXPIRY)) and 0<=entry-a['quota_epoch']<=180,'APPROVAL_EXPIRED')
@@ -38,7 +38,7 @@ def authority(a, entry):
         need(a.get(k)==c.sha(e228.small(p,65536).replace(b'\r\n',b'\n')),'WORKFLOW_PIN')
 
 def runner(a, *, entry_only=False):
-    now=int(time.time()); raw=os.environ.get('E239_JOB_START_EPOCH','')
+    now=int(time.time()); raw=os.environ.get('E242_JOB_START_EPOCH','')
     need(re.fullmatch('[0-9]{10}',raw),'JOB_ENTRY_EPOCH'); entry=int(raw)
     need(0<=now-entry<=(30 if entry_only else 8*60),'JOB_ENTRY_AGE')
     authority(a,entry);need(now<=a['owner_expiry_epoch'] and now<c.epoch(c.EXPIRY),'ACTUAL_OWNER_WINDOW')
@@ -123,7 +123,7 @@ class Fixture:
         self.l=lean;self.eng=lean.eng;self.redis=redis;self.bind=bind;self.pinabs=pinabs
         self.env=env;self.password=password;self.nonce=lean.nonce
         self.cids={};self.vol='lentaro-e239-'+self.nonce+'-redis';self.vol_created=False;self.loaded=False;self.uncertain=False
-        self.web_env=lean.stage/'web512.env';self.rows={};self.sample_count=0;self.failure=None;self.min_avail=None;self.anchor=None
+        self.web_env=lean.stage/'web384.env';self.rows={};self.sample_count=0;self.failure=None;self.min_avail=None;self.anchor=None
         self.cmd=e228.small(D/'http_client.mjs',65536).decode('utf-8')
         self.stop_event=threading.Event();self.monitor=None
     def name(self,r):return 'lentaro-e239-'+self.nonce+'-'+r
@@ -268,7 +268,7 @@ class Fixture:
         return ok and not self.cids and not self.vol_created and not self.loaded
 
 def run(a):
-    out={'status':'WEB512_TEST_HOLD','release_clearance':False,'no_deploy':True,'no_build':True,'no_upload':True,'no_provider':True,'no_real_data':True,'media_storage_512_proven':False,'browser_ui_proven':False,'full_production_capacity_proven':False,'archive_sha256':c.OCI_SHA,'root_descriptor':c.ROOT,'web_cap':CAPS['web'],'web_peak_limit':WEB_PEAK,'swap_cap':0}
+    out={'status':'WEB384_TEST_HOLD','release_clearance':False,'no_deploy':True,'no_build':True,'no_upload':True,'no_provider':True,'no_real_data':True,'media_storage_384_proven':False,'browser_ui_proven':False,'full_production_capacity_proven':False,'candidate_head':c.HEAD,'archive_sha256':c.OCI_SHA,'root_descriptor':c.ROOT,'config_digest':c.CONFIG,'web_cap':CAPS['web'],'web_peak_limit':WEB_PEAK,'swap_cap':0}
     lean=None; fixture=None; phase='ADMISSION';ok=False
     try:
         now=runner(a);phase='INPUT';tmp=Path(os.environ['RUNNER_TEMP']).resolve();inp=tmp/'lentaro-e239-input'
@@ -332,12 +332,12 @@ def run(a):
             try:clean=lean.cleanup()
             except BaseException:clean=False
         out['owned_cleanup']=clean
-    if ok and clean:out['status']='WEB512_ORDINARY_TEXT_HTTP_PROVEN_RELEASE_HOLD'
+    if ok and clean:out['status']='WEB384_ORDINARY_TEXT_HTTP_PROVEN_RELEASE_HOLD'
     print(json.dumps(out,sort_keys=True,separators=(',',':')));return 0 if ok and clean else 2
 
 if __name__=='__main__':
     try:
         a=json.loads(e228.small(D/'admission.json',16384));need(sys.argv[1:] in (['--preflight'],['--run']),'COMMAND')
-        if sys.argv[1:]==['--preflight']:runner(a,entry_only=True);print('E239_APPROVED_WEB512_PREFLIGHT_ONLY');raise SystemExit(0)
+        if sys.argv[1:]==['--preflight']:runner(a,entry_only=True);print('E242_APPROVED_WEB384_PREFLIGHT_ONLY');raise SystemExit(0)
         raise SystemExit(run(a))
     except Exception:print('{"status":"DISABLED_OR_ADMISSION_HOLD","release_clearance":false}');raise SystemExit(2)

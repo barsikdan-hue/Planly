@@ -7,10 +7,11 @@ import run_web512 as op
 
 class ProofGate(unittest.TestCase):
     def row(self):
-        return {'current':200*op.MIB,'peak':300*op.MIB,'max':512*op.MIB,'swap_max':0,'oom':0,'oom_kill':0,'max_events':0}
+        return {'current':200*op.MIB,'peak':300*op.MIB,'max':384*op.MIB,'swap_max':0,'oom':0,'oom_kill':0,'max_events':0}
     def test_strict_memory_margin(self):
         op.memory_check('web',self.row())
-        for key,val in (('max',1024*op.MIB),('swap_max',1),('peak',461*op.MIB),('oom',1),('oom_kill',1),('max_events',1)):
+        self.assertEqual(op.CAPS['web']-op.WEB_PEAK,52*op.MIB)
+        for key,val in (('max',512*op.MIB),('swap_max',1),('peak',333*op.MIB),('oom',1),('oom_kill',1),('max_events',1)):
             with self.subTest(key=key):
                 with self.assertRaises(op.c.Hold):op.memory_check('web',{**self.row(),key:val})
     def test_synthetic_env_no_duplicate(self):
@@ -68,7 +69,7 @@ class ProofGate(unittest.TestCase):
         entry=op.PREVIOUS_OWNER_EPOCH+1
         with self.assertRaises(op.c.Hold):op.authority(bad,entry)
         p=op.WF.read_bytes().replace(b'\r\n',b'\n')
-        good={**a,'status':'EXPLICIT_ONE_FREE_WEB512_APPROVED','owner_approval':True,
+        good={**a,'status':'EXPLICIT_ONE_FREE_WEB384_APPROVED','owner_approval':True,
               'public_free_quota_verified':True,'owner_approval_epoch':entry,'owner_expiry_epoch':entry+1800,
               'quota_epoch':entry,'owner_approval_receipt_sha256':'a'*64,
               'quota_receipt_sha256':'b'*64,'workflow_sha256':op.c.sha(p),
