@@ -1,11 +1,11 @@
 {
   "README.md": {
-    "sha256": "734ef16c061c18a7b965e92f2323094406005360a53c4ddad09dfe37557a2553",
-    "size": 3575
+    "sha256": "f664c5591409f39e22c397e05585fe7ad1b113ee9343ac5b8666ce716e69aaa5",
+    "size": 4869
   },
   "contract.py": {
-    "sha256": "34630060c950d3709fef953868483cd56d32fad9b883ac523dbd0dcd1c48ce95",
-    "size": 8602
+    "sha256": "048bab30f4f248c8e59bb71e20f03a6bcb32e9aa69db709961f2b4f315a5a5df",
+    "size": 9571
   },
   "migration-manifest.json": {
     "sha256": "56e4aab2964269a7a7f3f66378b4e2b914aa1a2ab464b1f8ba02358ac46af695",
@@ -152,15 +152,15 @@
     "size": 3925
   },
   "test_contract.py": {
-    "sha256": "823533ce34d471481028e78149b5bec203c31b55f1e57638cacb74f92485ae3d",
-    "size": 1438
+    "sha256": "fd74e90dacba436695c9d9ffa938653774b468c5e1b2513a21adf47f0a4be96e",
+    "size": 3473
   },
   "test_runtime_gates.py": {
     "sha256": "537035f218dd147138f5d4c293311d0c6dbd560697bd09517e2d5b8589d2250d",
     "size": 3343
   },
   "workflow-template.yml": {
-    "sha256": "47f83e58bb3456de4580d9cbc2c69672e85982df88f56c8b1f373c1a5ff1c51c",
-    "size": 3433
+    "sha256": "a3f168f11c04e9b62311bb1247b03ec34b6c420cd8152505798d68dd4da7c0fe",
+    "size": 4569
   }
 }

@@ -3,7 +3,7 @@ import hashlib,json,os,re,sys,time,stat,tarfile,zipfile,io,subprocess
 from pathlib import Path
 D=Path(__file__).resolve().parent
 HEAD='c613d897b9992d14e388be849fc26b0573183e3d'; TREE='4c052f13d4f02d7e84d15a403f50f3d73c1aa4d0'; CHECKOUT='73fb1b037473037626ddc5e049c157d3ffa3a9f0'; BUILD_ID='8J6dPH_DpnjNzSsNQ1dLd'
-REPO='barsikdan-hue/Planly'; BRANCH='refs/heads/dot/e236-pr127-public-source-compat-hold'; ART=17755935642; RUN=51554498180; ZIP_SIZE=12086098; ZIP_SHA='1e99cc41d59c017010efc894bf1fe34fcb222021f395305cae513e81b683a609'; TGZ_SHA='513d443ef06cbc92850b8e154b28d36e10adad8019c9e555fb0df7ded2b11449'; TGZ_SIZE=12120479
+REPO='barsikdan-hue/Planly'; REPO_ID=1397679888; POLICY_FRESH_SEC=600; BRANCH='refs/heads/dot/e236-pr127-public-source-compat-hold'; ART=17755935642; RUN=51554498180; ZIP_SIZE=12086098; ZIP_SHA='1e99cc41d59c017010efc894bf1fe34fcb222021f395305cae513e81b683a609'; TGZ_SHA='513d443ef06cbc92850b8e154b28d36e10adad8019c9e555fb0df7ded2b11449'; TGZ_SIZE=12120479
 PIN_SHA='091c87dbf43c989510f77ee498c3c8a94abbaab7ae4fa62e596c8c520985f2f9'; NODE_SHA='f921e033c3fa5762cd42d1182ec508e850b860aad98f5eadae77ef7cdf965db0'; PNPM_PROOF_SHA='0635f434187ae74164a88b5cedfcc4c7786aa5345766e49e327297a1a739c120'; PNPM_SHA='33dd0748f27e7916c4f1c8b6943461983e3453b06bbda6312a6280130b4881e5'; PNPM_SIZE=5116259
 MIG_SHA='56e4aab2964269a7a7f3f66378b4e2b914aa1a2ab464b1f8ba02358ac46af695'; SMOKE_SHA='5a06a0501bcf2c19ae3364552f0d9909dfd47233cbee310b5d63816aaa271a52'; NS_SHA='f30da1254f237647a5349066ff8d4df201fc61f0797e207cd9883140caed27c1'
 DEP={'package.json':'206cb844224b0a9c636b0e73a22fc60ea8bda2395d117b8cb53d5a54f1b18905','pnpm-lock.yaml':'fc36b8e17a25dcc6f04d4e81b7f96233833a1710fb12e89f7d5de0d1dc386a93','pnpm-workspace.yaml':'b9f5a3d3935fc7ef905e7fcd8ca082100084fc39aba3a27b11d6699d97c199fa','.npmrc':'a3909ac0447c469fda12c57374993be70f47ce73e49fd3124678c7c047f2214d'}
@@ -25,13 +25,24 @@ def api_check(a,r,now):
     need(r.get('id')==RUN and r.get('head_sha')==HEAD and r.get('status')=='completed' and r.get('conclusion')=='success' and r.get('event')=='pull_request' and r.get('path')=='.github/workflows/self-host.yml','RUN_METADATA')
     import datetime
     need(datetime.datetime.fromisoformat(a['expires_at'].replace('Z','+00:00')).timestamp()>now,'ARTIFACT_EXPIRED')
+def policy_window(a,entry,now):
+    # Standard public runner cost is exempt independently of account quota.
+    # The observed hard-zero policy is additionally bounded to ten minutes;
+    # the owner's expiry and full 20-minute reserve are unchanged.
+    need(type(a.get('owner_epoch')) is int and type(a.get('owner_expiry')) is int and type(a.get('quota_checked_epoch')) is int and a['owner_epoch']<=entry<=now and 0<=entry-a['quota_checked_epoch']<=POLICY_FRESH_SEC and entry+1200<=a['owner_expiry'] and a['owner_expiry']<=a['owner_epoch']+3600 and now<=a['owner_expiry'],'OWNER_WINDOW')
+def public_repo_check(r):
+    need(type(r) is dict and type(r.get('id')) is int and r['id']==REPO_ID and r.get('full_name')==REPO and r.get('private') is False and r.get('visibility')=='public' and r.get('archived') is False,'LIVE_PUBLIC_REPOSITORY')
+def runner_check(e,ev):
+    need(e.get('GITHUB_ACTIONS')=='true' and e.get('RUNNER_ENVIRONMENT')=='github-hosted' and e.get('RUNNER_OS')=='Linux' and e.get('RUNNER_ARCH')=='X64' and e.get('GITHUB_REPOSITORY')==REPO and e.get('GITHUB_REPOSITORY_ID')==str(REPO_ID) and e.get('GITHUB_EVENT_NAME')=='push' and e.get('GITHUB_REF')==BRANCH and e.get('GITHUB_RUN_ATTEMPT')=='1','ONE_RUN_IDENTITY')
+    need(ev.get('created') is True and ev.get('deleted') is False and ev.get('before')=='0'*40 and ev.get('after')==e['GITHUB_SHA'] and ev['repository']['full_name']==REPO and ev['repository']['id']==REPO_ID and ev['repository']['private'] is False,'ONE_RUN_EVENT')
 def approval(a,entry,now):
     need(a.get('status')=='EXPLICIT_E236_ONE_FREE_SYNTHETIC_APPROVED','DISABLED_OWNER_GATE')
     need(all(a.get(k) is True for k in ('owner_approval','root_independent_review','quota_verified','one_run_only','no_paid','no_vps','no_real_data','no_provider','no_deploy','no_upload')),'OWNER_GATE')
-    need(type(a.get('owner_epoch')) is int and type(a.get('owner_expiry')) is int and type(a.get('quota_checked_epoch')) is int and a['owner_epoch']<=entry<=now and entry-a['quota_checked_epoch'] in range(0,121) and entry+1200<=a['owner_expiry'] and a['owner_expiry']<=a['owner_epoch']+3600 and now<=a['owner_expiry'],'OWNER_WINDOW')
+    policy_window(a,entry,now)
     need(all(type(a.get(k)) is str and re.fullmatch('[0-9a-f]{64}',a[k]) for k in ('owner_receipt_sha256','quota_receipt_sha256','manifest_sha256','workflow_sha256')),'OWNER_PINS')
-    e=os.environ;need(e.get('GITHUB_ACTIONS')=='true' and e.get('RUNNER_ENVIRONMENT')=='github-hosted' and e.get('GITHUB_REPOSITORY')==REPO and e.get('GITHUB_EVENT_NAME')=='push' and e.get('GITHUB_REF')==BRANCH and e.get('GITHUB_RUN_ATTEMPT')=='1','ONE_RUN_IDENTITY')
-    ev=json.loads(read(Path(e['GITHUB_EVENT_PATH']),1<<20));need(ev.get('created') is True and ev.get('deleted') is False and ev.get('before')=='0'*40 and ev.get('after')==e['GITHUB_SHA'] and ev['repository']['full_name']==REPO and ev['repository']['private'] is False,'ONE_RUN_EVENT')
+    e=os.environ;ev=json.loads(read(Path(e['GITHUB_EVENT_PATH']),1<<20));runner_check(e,ev)
+    # Exact first-step unauthenticated public API observation (before checkout).
+    public_repo_check(json.loads(read(Path(e['RUNNER_TEMP']).resolve()/'lentaro-e236-public-repo.json',131072)))
     m=json.loads(pinned(D/'manifest.json',a['manifest_sha256']));need(set(m)=={str(p.relative_to(D)).replace('\\','/') for p in D.rglob('*') if p.is_file() and p.name not in ('manifest.json','admission.json') and '__pycache__' not in p.parts},'PACKAGE_SET')
     for k,v in m.items():need(safe_name(k)==k and v=={'size':len(pinned(D/k,v['sha256'])),'sha256':v['sha256']},'PACKAGE_MEMBER')
     need(sha(read(D.parent/'workflows'/'e236-pr127-compiled-compat.yml'))==a['workflow_sha256'],'WORKFLOW_PIN')

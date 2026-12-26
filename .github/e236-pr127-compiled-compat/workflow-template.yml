@@ -14,6 +14,23 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
+      - name: Prove live public standard runner before checkout
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          export E236_JOB_START_EPOCH="$(date +%s)"
+          printf 'E236_JOB_START_EPOCH=%s\n' "$E236_JOB_START_EPOCH" >> "$GITHUB_ENV"
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$GITHUB_REPOSITORY" = barsikdan-hue/Planly
+          test "$GITHUB_REPOSITORY_ID" = 1397679888
+          p="$RUNNER_TEMP/lentaro-e236-public-repo.json"
+          umask 077
+          (set -o noclobber; ulimit -f 128; env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C LC_ALL=C curl --fail --silent --show-error --proto '=https' --connect-timeout 5 --max-time 10 --max-filesize 131072 -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/barsikdan-hue/Planly' > "$p")
+          python3 -B -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if type(r.get("id")) is int and r["id"]==1397679888 and r.get("full_name")=="barsikdan-hue/Planly" and r.get("private") is False and r.get("visibility")=="public" and r.get("archived") is False else 2)' "$p"
+          printf '%s\n' E236_LIVE_PUBLIC_STANDARD_RUNNER_PINNED
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 1
@@ -23,8 +40,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export E236_JOB_START_EPOCH="$(date +%s)"
-          printf 'E236_JOB_START_EPOCH=%s\n' "$E236_JOB_START_EPOCH" >> "$GITHUB_ENV"
           python3 -B .github/e236-pr127-compiled-compat/native.py --preflight
           python3 -B .github/e236-pr127-compiled-compat/test_contract.py
           python3 -B .github/e236-pr127-compiled-compat/test_runtime_gates.py
