@@ -5,14 +5,14 @@
   "no_real_data": true,
   "no_upload": true,
   "one_cycle_only": true,
-  "owner_approval": false,
-  "owner_approval_epoch": null,
-  "owner_expiry_epoch": null,
-  "owner_receipt_sha256": null,
-  "public_free_quota_verified": false,
-  "quota_epoch": null,
-  "quota_receipt_sha256": null,
-  "status": "DISABLED_PENDING_SEPARATE_OWNER_APPROVAL_AND_NATIVE_REVIEW",
+  "owner_approval": true,
+  "owner_approval_epoch": 1798265415,
+  "owner_expiry_epoch": 1798269015,
+  "owner_receipt_sha256": "b7413c8cd0862d61f13027b1e489e23934c1e07987c06724f79254ea49ea253e",
+  "public_free_quota_verified": true,
+  "quota_epoch": 1798265546,
+  "quota_receipt_sha256": "8847300c8928e1c6d1aea84b31e8f95ef0adf2f306b756a62f2fcf10b2075cd6",
+  "status": "EXPLICIT_ONE_FREE_NATIVE_CYCLE_APPROVED",
   "synthetic_only": true,
-  "workflow_sha256": null
+  "workflow_sha256": "7e8675a554dcdd6d0acfc37a64693d177ccbf3c14faa0287d8e4549ed13f679f"
 }
