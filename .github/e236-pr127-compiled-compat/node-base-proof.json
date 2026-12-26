@@ -1,0 +1,49 @@
+{
+  "status": "PUBLIC_NODE_MANIFEST_CONFIG_VERIFIED",
+  "manifest_request": "https://registry-1.docker.io/v2/library/node/manifests/sha256:87608ec5109795be954baa2f5b0b6da1911423d8b44b58fecda31f81d28bfc0f",
+  "manifest_digest": "sha256:87608ec5109795be954baa2f5b0b6da1911423d8b44b58fecda31f81d28bfc0f",
+  "manifest_bytes": 1929,
+  "manifest_mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "config_digest": "sha256:fcdfd38efa1718fe6c4b6d62d0a19eb5c773cdb15ef2ebc2f2dc4616fd2bc48e",
+  "config_bytes": 6544,
+  "config_mediaType": "application/vnd.oci.image.config.v1+json",
+  "platform": {
+    "os": "linux",
+    "architecture": "amd64"
+  },
+  "layer_descriptors": [
+    {
+      "digest": "sha256:af302e5c37e9dc1dbe2eadc8f5059d82a914066b541b0d1a6daa91d0cc55057d",
+      "size": 28212417,
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"
+    },
+    {
+      "digest": "sha256:a1bb531afc386d0a4ab6fce55ace4ae80631a80178ce10ef3d3e910c5733ec00",
+      "size": 3311,
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"
+    },
+    {
+      "digest": "sha256:fc74ce9fe464f203e12d0a709090c426a0880bda758ccf48aaae88425406e4b7",
+      "size": 48246921,
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"
+    },
+    {
+      "digest": "sha256:693f37d29ef400d5df26f6a667618bc8fe5986fdd60eea1c0e9cb9f72d10693b",
+      "size": 1712476,
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"
+    },
+    {
+      "digest": "sha256:ea1c54ed5ef41a7cf381cda01566997570aefcd7cde1772af0271635bcc2a2f0",
+      "size": 446,
+      "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"
+    }
+  ],
+  "diff_ids": [
+    "sha256:f5fe472da25334617e6e6467c7ebce41e0ae5580e5bd0ecbf0d573bacd560ecb",
+    "sha256:b4bb638228574b8b5998ebcd5aa4d8d1c62e8479a2d5ac34d5f7e8d2b07e928c",
+    "sha256:b16831db42703c6f1c3f597bc813ce98edd6e4b42076790add6ba090b14326d6",
+    "sha256:abf37de4e2996b45d8bee9c2b6482f66fe0a3d9a92a6a170459c432880386294",
+    "sha256:eb4714c7221d0aa565dc68357fd49b95553c41cc0249890b4911c28f66140826"
+  ],
+  "network": "official public Docker Hub registry read-only; anonymous bearer used ephemerally; no layers fetched or token persisted"
+}

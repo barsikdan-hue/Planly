@@ -1,0 +1,31 @@
+{
+  "status": "VERIFIED_NPM_PUBLIC_TARBALL_NOT_INSTALLED",
+  "source": "https://registry.npmjs.org/pnpm/11.25.0",
+  "metadata_sha256": "d5025007aa1ee1c20398fdf8f7e8c59c7eef47d79a038b2e9a431d5a5e77e617",
+  "tarball_url": "https://registry.npmjs.org/pnpm/-/pnpm-11.25.0.tgz",
+  "bytes": 5116259,
+  "sha256": "33dd0748f27e7916c4f1c8b6943461983e3453b06bbda6312a6280130b4881e5",
+  "sha512": "5cde925b4f075f725eb71fbae18a42ffe784524789f19b61c731cb8721ec28aaee160e01a8d5af4fedb2a42cdbf300efe23db356b0d4a17b4d63e11f8ab7c956",
+  "integrity": "sha512-XN6SW08HX3Jetx+64YpC/+eEUkeJ8ZthxzHLhyHsKKruFg4BqNWvT+2ypCzb8wDv4j2zVrDUoXtNY+EfirfJVg==",
+  "shasum_sha1": "154acef3dae2922147e76249ae8cae7c3183c211",
+  "metadata_tarball_integrity_matches": true,
+  "package_name": "pnpm",
+  "version": "11.25.0",
+  "bin": {
+    "pnpm": "bin/pnpm.mjs",
+    "pnpx": "bin/pnpx.mjs",
+    "pn": "bin/pnpm.mjs",
+    "pnx": "bin/pnpx.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {},
+  "optionalDependencies": {},
+  "archive_entries": 455,
+  "unpacked_regular_bytes": 20297324,
+  "dist_reported_file_count": 455,
+  "dist_reported_unpacked_size": 20297324,
+  "archive_bin_targets_present": true,
+  "note": "No package scripts or bins executed. Verified npm HTTPS public metadata and exact tarball integrity, not publisher-maintainer provenance or package safety. No credentials, no Codespace or installation."
+}

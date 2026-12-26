@@ -1,0 +1,20 @@
+{
+  "status":"E236_LOCAL_DISABLED_PENDING_OWNER_QUOTA_AND_REVIEW",
+  "owner_approval":false,
+  "root_independent_review":false,
+  "quota_verified":false,
+  "one_run_only":true,
+  "no_paid":true,
+  "no_vps":true,
+  "no_real_data":true,
+  "no_provider":true,
+  "no_deploy":true,
+  "no_upload":true,
+  "owner_epoch":null,
+  "owner_expiry":null,
+  "quota_checked_epoch":null,
+  "owner_receipt_sha256":null,
+  "quota_receipt_sha256":null,
+  "manifest_sha256":null,
+  "workflow_sha256":null
+}

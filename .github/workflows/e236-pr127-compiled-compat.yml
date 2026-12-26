@@ -1,0 +1,70 @@
+name: E236 PR127 compiled source compatibility on schema28 (LOCAL DISABLED)
+'on':
+  push:
+    branches: [dot/e236-pr127-public-source-compat-hold]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  synthetic:
+    # Deliberately disabled. ONLY reviewed exact branch-creation gate may replace false.
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Gate and pure tests
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          export E236_JOB_START_EPOCH="$(date +%s)"
+          printf 'E236_JOB_START_EPOCH=%s\n' "$E236_JOB_START_EPOCH" >> "$GITHUB_ENV"
+          python3 -B .github/e236-pr127-compiled-compat/native.py --preflight
+          python3 -B .github/e236-pr127-compiled-compat/test_contract.py
+          python3 -B .github/e236-pr127-compiled-compat/test_runtime_gates.py
+      - name: Read exact existing public PR127 build and pnpm tar only
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          w="$RUNNER_TEMP/lentaro-e236-input"
+          mkdir -m 700 "$w"
+          gh api --method GET repos/barsikdan-hue/Planly/actions/artifacts/17755935642 > "$w/artifact.json"
+          gh api --method GET repos/barsikdan-hue/Planly/actions/runs/51554498180 > "$w/run.json"
+          PYTHONPATH=.github/e236-pr127-compiled-compat python3 -B -c 'from contract import *; import sys; p=Path(sys.argv[1]); api_check(json.loads(read(p/"artifact.json")),json.loads(read(p/"run.json")),time.time())' "$w"
+          (ulimit -f 11803; gh api --method GET repos/barsikdan-hue/Planly/actions/artifacts/17755935642/zip > "$w/artifact.zip")
+          test "$(stat -c %s "$w/artifact.zip")" = 12086098
+          printf '%s  %s\n' 1e99cc41d59c017010efc894bf1fe34fcb222021f395305cae513e81b683a609 "$w/artifact.zip" | sha256sum --check --status
+          env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C LC_ALL=C curl --fail --silent --show-error --proto '=https' --max-time 60 --max-filesize 5116259 'https://registry.npmjs.org/pnpm/-/pnpm-11.25.0.tgz' > "$w/pnpm.tgz"
+          test "$(stat -c %s "$w/pnpm.tgz")" = 5116259
+          printf '%s  %s\n' 33dd0748f27e7916c4f1c8b6943461983e3453b06bbda6312a6280130b4881e5 "$w/pnpm.tgz" | sha256sum --check --status
+      - name: Pinned dedicated disposable Docker
+        id: daemon
+        uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833
+        timeout-minutes: 4
+        with:
+          version: v29.9.3
+          channel: stable
+          rootless: false
+          context: lentaro-e236-private
+          set-host: true
+          runtime-basedir: ${{ runner.temp }}/lentaro-e236-daemon
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+      - name: Locked old compiled source and isolated synthetic schema28 HTTP
+        timeout-minutes: 12
+        shell: bash
+        env:
+          LENTARO_DOCKER_SOCK: ${{ steps.daemon.outputs.sock }}
+        run: |
+          set -euo pipefail
+          python3 -B .github/e236-pr127-compiled-compat/native.py --run
+      # No artifact upload, external provider, new release, deployment or private image.
