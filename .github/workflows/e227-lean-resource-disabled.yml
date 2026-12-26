@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   lean:
-    if: ${{ false }}
+    if: github.repository == 'barsikdan-hue/Planly' && github.event.repository.private == false && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.ref == 'refs/heads/dot/e227-lean-resource-hold'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
