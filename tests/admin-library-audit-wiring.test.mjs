@@ -19,8 +19,9 @@ function fixture(){
   const eq=(k,value)=>row=>row[k]===value;
   const and=(...f)=>row=>f.every(fn=>fn(row));
   const tx={
-    select(){return {from(){return this;},where(filter){this.filter=filter;return this;},for(){return Promise.resolve(sources.filter(this.filter));}};},
+    select(){return {from(table){this.table=table;return this;},where(filter){this.filter=filter;return this;},for(){return Promise.resolve(sources.filter(this.filter));},then(ok,bad){return Promise.resolve((this.table===sharedLibraryItems?shared:sources).filter(this.filter)).then(ok,bad);}};},
     insert(){return {values(row){const changed=!shared.some(r=>r.sourceId===row.sourceId);return {onConflictDoNothing(){return this;},returning(){if(changed)shared.push(row);return Promise.resolve(changed?[{id:row.id}]:[]);},then(ok,bad){if(changed)shared.push(row);return Promise.resolve().then(ok,bad);}};}};},
+    update(){return {set(values){return {where(filter){return {returning(){const changed=shared.filter(filter);shared=shared.map(row=>filter(row)?{...row,...values}:row);return Promise.resolve(changed.map(r=>({id:r.id})));}};}};}};},
     delete(){return {where(filter){const removed=shared.filter(filter);return {returning(){shared=shared.filter(r=>!filter(r));return Promise.resolve(removed.map(r=>({id:r.id})));},then(ok,bad){shared=shared.filter(r=>!filter(r));return Promise.resolve().then(ok,bad);}};}};},
   };
   class SharedLibraryError extends Error{constructor(status,code,message){super(message);this.status=status;this.code=code;}}
@@ -58,4 +59,13 @@ test('foreign/archived reject and audit error rolls back publication',async()=>{
   x.fail();
   await assert.rejects(x.share({},'one',true),/audit unavailable/);
   assert.deepEqual(x.shared(),[]);
+});
+test('expiry mutation is audited, explicit null clears, omitted preserves, and past rejects',async()=>{
+  const x=fixture();const date=new Date(Date.now()+3600_000).toISOString();
+  await x.share({},'one',true,date);assert.equal(x.shared()[0].expiresAt.toISOString(),date);
+  await x.share({},'one',true);assert.equal(x.shared()[0].expiresAt.toISOString(),date);
+  await x.share({},'one',true,date);assert.equal(x.shared()[0].expiresAt.toISOString(),date);
+  await x.share({},'one',true,null);assert.equal(x.shared()[0].expiresAt,null);
+  await assert.rejects(x.share({},'one',true,new Date(Date.now()-1000).toISOString()),e=>e.status===422);
+  assert.deepEqual(x.events().map(e=>e.outcome),['DB_COMMITTED','NO_CHANGE','NO_CHANGE','DB_COMMITTED']);
 });

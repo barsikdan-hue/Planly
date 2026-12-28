@@ -16,7 +16,7 @@ const actions: Record<AdminAuditAction, string> = {
   USER_BLOCK: 'Блокировка пользователя', USER_RESTORE: 'Снятие блокировки', USER_SET_EXPIRY: 'Изменение срока ручного доступа',
   USER_UNLIMITED: 'Бессрочный ручной доступ', USER_DELETE: 'Удаление аккаунта', USER_RESET_PASSWORD: 'Выдача ссылки для сброса пароля',
   USER_REVOKE_SESSIONS: 'Отзыв сессий', INVITATION_CREATE: 'Создание приглашения', INVITATION_REVOKE: 'Обработка запроса на отзыв приглашения',
-  LIBRARY_SHARE: 'Открытие общего доступа к материалу', LIBRARY_UNSHARE: 'Снятие общего доступа к материалу', POST_RESCHEDULE: 'Перенос публикации',
+  LIBRARY_SHARE: 'Открытие общего доступа к материалу', LIBRARY_UNSHARE: 'Снятие общего доступа к материалу', LIBRARY_EXPIRE: 'Автоистечение материала каталога', POST_RESCHEDULE: 'Перенос публикации',
 };
 const actionDetails: Partial<Record<AdminAuditAction, string>> = {
   USER_RESTORE: 'Снятие блокировки не гарантирует доступ: оплата, подтверждение почты и срок доступа проверяются отдельно.',
@@ -25,7 +25,7 @@ const actionDetails: Partial<Record<AdminAuditAction, string>> = {
 };
 const reasons: Record<AdminAuditReason, string> = {
   OWNER_REQUEST: 'Административное решение', SECURITY: 'Безопасность', SUPPORT: 'Поддержка',
-  INVITE_MANAGEMENT: 'Управление приглашениями', CATALOG_CHANGE: 'Изменение каталога', SCHEDULE_CHANGE: 'Изменение расписания',
+  INVITE_MANAGEMENT: 'Управление приглашениями', CATALOG_CHANGE: 'Изменение каталога', CATALOG_EXPIRY: 'Срок актуальности истёк', SCHEDULE_CHANGE: 'Изменение расписания',
 };
 const outcomes: Record<AdminAuditOutcome, { label: string; detail: string }> = {
   DB_COMMITTED: { label: 'Изменение сохранено в базе', detail: 'Это не подтверждение внешних операций.' },

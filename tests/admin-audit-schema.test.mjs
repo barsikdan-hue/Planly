@@ -30,8 +30,8 @@ test('0027 adds only audit table/enums, with no legacy data/schema changes or ca
   assert.match(migration,/FOR EACH STATEMENT EXECUTE FUNCTION "public"\."reject_admin_audit_mutation"\(\)/);
   assert.match(migration,/RAISE EXCEPTION 'ADMIN_AUDIT_APPEND_ONLY'/);
   const journal=json('drizzle/meta/_journal.json').entries;
-  assert.equal(journal.at(-1).idx,27);
-  assert.equal(journal.at(-1).tag,'0027_admin_audit_events');
+  assert.equal(journal[27].idx,27);
+  assert.equal(journal[27].tag,'0027_admin_audit_events');
 });
 
 test('actual locked Drizzle compiles bounded parameterized keyset cursor and unique append without update',()=>{

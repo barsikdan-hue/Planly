@@ -168,3 +168,12 @@ test('cancelling a scheduled catalog post returns the private source to availabl
   assert.equal(copy.status, 'READY');
   assert.equal((await api.listSharedFeed(request(owner, 'GET'))).length, 0);
 });
+
+test('expiry also denies direct feed acquisition and keeps previously committed decision replay',async()=>{
+ const input=intent('DISLIKE');const saved=await decide(input);assert.equal(saved.replayed,false);
+ await db.update(schema.sharedLibraryItems).set({expiresAt:new Date(Date.now()-1000)}).where(eq(schema.sharedLibraryItems.id,shareId));
+ assert.deepEqual(await api.listSharedFeed(request(other,'GET')),[]);
+ await assert.rejects(decide(intent('DISLIKE',other),other),code('SHARED_SOURCE_UNAVAILABLE'));
+ assert.equal((await decide(input)).receipt.personalItemId,saved.receipt.personalItemId);
+ assert.equal(puts.length,1);assert.deepEqual(await counts(),{posts:0,receipts:1,publications:0,copies:1});
+});

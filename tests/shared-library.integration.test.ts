@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { eq, or, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { getDb, getPool, closeDb } from '../db/index.ts';
-import { users, sessions, libraryItems, libraryItemMedia, mediaAssets, mediaUploadIntents, posts, publications, postTargets, sharedLibraryCopyReceipts, adminAuditEvents } from '../db/schema.ts';
+import { users, sessions, libraryItems, libraryItemMedia, mediaAssets, mediaUploadIntents, posts, publications, postTargets, sharedLibraryCopyReceipts, sharedLibraryItems, adminAuditEvents } from '../db/schema.ts';
 import { createOwnerSession } from '../lib/server/auth/session.ts';
 import { adminAuditUserRef } from '../lib/server/auth/admin-audit.ts';
 import { hashOwnerPassword } from '../lib/server/auth/password.ts';
@@ -542,4 +542,54 @@ for(const firstWriter of ['source','media'] as const)test(`native shared readers
     // all started operations, so later serial fixture cleanup cannot race them.
     storageStep=undefined;releaseGet();releasePut();await Promise.allSettled(pending);
   }
+});
+
+test('native catalog deadline removes future acquisition while preserving committed copy and independent media',async()=>{
+  await fixtureMedia('source-one',owners[0],1);
+  const expiry=new Date(Date.now()+3600_000).toISOString();
+  const create=await sharePost(req('/api/admin/shared-library/source-one',tokens[0],'POST',{shared:true,expiresAt:expiry}),context('source-one'));
+  assert.equal(create.status,200);
+  const [shared]=await catalog();assert.equal(shared.expiresAt,expiry);
+  const admin=await adminGet(req('/api/admin/shared-library',tokens[0]));assert.deepEqual((await admin.json()).expiryBySource,{'source-one':expiry});
+  const key=randomUUID();const first=await copy([shared.id],tokens[1],key);assert.equal(first.status,201);const receipt=await first.json();
+  const [ownItem]=await db.select().from(libraryItems).where(eq(libraryItems.id,receipt.items[0].id));assert.equal(ownItem.userId,owners[1]);
+  const past=new Date(Date.now()-1000);await db.update(sharedLibraryItems).set({expiresAt:past}).where(eq(sharedLibraryItems.id,shared.id));
+  assert.deepEqual(await catalog(),[]);
+  assert.equal((await copy([shared.id],tokens[2])).status,404);
+  const replay=await copy([shared.id],tokens[1],key);assert.equal(replay.status,201);assert.deepEqual(await replay.json(),receipt);
+  assert.equal((await db.select().from(libraryItems).where(eq(libraryItems.id,ownItem.id))).length,1);
+  assert.equal((await db.select().from(mediaAssets).where(eq(mediaAssets.userId,owners[1]))).length,1);
+  // An explicit null renews the catalog, an omitted value never replaces expiry.
+  const renew=await sharePost(req('/api/admin/shared-library/source-one',tokens[0],'POST',{shared:true,expiresAt:null}),context('source-one'));
+  assert.equal(renew.status,200);assert.equal((await catalog())[0].id,shared.id);
+  const invalid=await sharePost(req('/api/admin/shared-library/source-one',tokens[0],'POST',{shared:true,expiresAt:past.toISOString()}),context('source-one'));
+  assert.equal(invalid.status,422);
+});
+
+test('native expiry cleanup retires a dedicated catalog source, preserves user copies and shared attachments, and is idempotent',async()=>{
+  await fixtureMedia('source-one',owners[0],2);await fixtureMedia('source-two',owners[0],1);
+  await db.insert(libraryItems).values({id:'admin-private',userId:owners[0],bodyText:'Retained'});
+  await db.insert(libraryItemMedia).values({libraryItemId:'admin-private',mediaId:'source-one-asset-1',position:0});
+  // Source-two is used by a real private owner post; its source and media remain.
+  await db.insert(posts).values({id:'protected-post',userId:owners[0],baseText:'Retain post',sourceLibraryItemId:'source-two',status:'DRAFT'});
+  const expiry=new Date(Date.now()+3600_000).toISOString();
+  for(const id of ['source-one','source-two'])assert.equal((await sharePost(req('/api/admin/shared-library/'+id,tokens[0],'POST',{shared:true,expiresAt:expiry}),context(id))).status,200);
+  const listed=await catalog();const one=listed.find((row:{title:string})=>row.title==='Shared title');assert.ok(one);
+  const first=await copy([one.id],tokens[1]);assert.equal(first.status,201);const receipt=await first.json();
+  await db.update(sharedLibraryItems).set({expiresAt:new Date(Date.now()-1000)});
+  const {processExpiredCatalog}=await import('../lib/server/catalog-expiration.ts');
+  const before=await db.select().from(adminAuditEvents);const r=await processExpiredCatalog();assert.deepEqual(r,{expired:2,deleted:1,mediaPending:1});
+  assert.deepEqual(await processExpiredCatalog(),{expired:0,deleted:0,mediaPending:0});
+  assert.deepEqual(await catalog(),[]);
+  assert.equal((await db.select().from(libraryItems).where(eq(libraryItems.id,'source-one'))).length,0);
+  for(const id of ['source-two','admin-private',receipt.items[0].id])assert.equal((await db.select().from(libraryItems).where(eq(libraryItems.id,id))).length,1);
+  assert.equal((await db.select().from(posts).where(eq(posts.id,'protected-post'))).length,1);
+  const pending=await db.select().from(mediaUploadIntents);assert.deepEqual(pending.map(x=>[x.userId,x.storageKey,x.cleanupReady]),[[owners[0],'private/source-one-asset-0',true]]);
+  assert.ok(objectBytes.has('private/source-one-asset-0'),'object is deleted only by durable cleanup');
+  const {processPendingMediaCleanup}=await import('../lib/server/media.ts');await processPendingMediaCleanup();
+  assert.equal(objectBytes.has('private/source-one-asset-0'),false);assert.equal(objectBytes.has('private/source-one-asset-1'),true);assert.equal(objectBytes.has('private/source-two-asset-0'),true);
+  assert.equal((await db.select().from(mediaAssets).where(eq(mediaAssets.userId,owners[1]))).length,2);
+  const added=(await db.select().from(adminAuditEvents)).filter(x=>!before.some(y=>y.operationId===x.operationId));
+  assert.equal(added.filter(x=>x.action==='LIBRARY_EXPIRE'&&x.reason==='CATALOG_EXPIRY').length,2);
+  assert.ok(added.every(x=>x.actorRef!==adminAuditUserRef(owners[0])),'do not impersonate the admin');
 });

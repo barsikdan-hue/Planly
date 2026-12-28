@@ -100,6 +100,12 @@ export async function withAuditedAdmin<T>(request:Request,operationId:string,
   });
 }
 
+// System-only lifecycle action; never attributes an automatic retirement to
+// the administrator who originally scheduled it. The caller owns the tx.
+export async function auditCatalogExpiration(tx:AuthTransaction,sourceId:string):Promise<void>{
+  await append(tx,'system:catalog-expiry',randomUUID(),null,{action:'LIBRARY_EXPIRE',subjectId:sourceId,reason:'CATALOG_EXPIRY',outcome:'DB_COMMITTED'},false);
+}
+
 // The existing admin reschedule path holds the authorized actor transaction
 // while updatePost opens its independent inner mutation transaction. Only
 // this server-created, one-use capability may carry that actor into the

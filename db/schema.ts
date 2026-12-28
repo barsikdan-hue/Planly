@@ -340,8 +340,9 @@ export const libraryItems = pgTable('library_items', {
 export const sharedLibraryItems = pgTable('shared_library_items', {
   id: uuid('id').primaryKey(),
   sourceId: text('source_id').notNull().references(() => libraryItems.id, { onDelete: 'cascade' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }),
   createdAt,
-}, table => [uniqueIndex('shared_library_items_source_uidx').on(table.sourceId)]);
+}, table => [uniqueIndex('shared_library_items_source_uidx').on(table.sourceId), index('shared_library_items_expiry_idx').on(table.expiresAt)]);
 
 // Result snapshots survive source/result deletion and never reference another owner.
 export const sharedLibraryCopyReceipts = pgTable('shared_library_copy_receipts', {

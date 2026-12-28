@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import {catalogShareActive,catalogPreviewTtl} from '../lib/contracts/shared-library.ts';
 const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 const sources=Object.fromEntries(['lib/server/shared-library.ts','lib/server/auth/admin.ts','lib/server/shared-feed.ts'].map(n=>[n,read(n)]));
 const sha=txt=>createHash('sha256').update(txt).digest('hex');
@@ -120,7 +121,7 @@ function model(mode){
   async signedGetUrl(){mark('local-sign');return 'fixture:preview';}
  };
  const service=evaluate('lib/server/shared-library.ts',{
-  ...common,'../contracts/shared-library.ts':{sharedLibraryCopyInputSchema:{parse:x=>x},sharedLibraryOperationKeySchema:{parse:x=>x}},
+  ...common,'../contracts/shared-library.ts':{sharedLibraryCopyInputSchema:{parse:x=>x},sharedLibraryOperationKeySchema:{parse:x=>x},catalogShareActive,catalogPreviewTtl},
   './auth/admin.ts':admin,'./auth/admin-audit.ts':{withAuditedAdmin:(request,_operationId,work)=>admin.withAdmin(request,async(tx,actor)=>(await work(tx,actor)).result)},'./storage.ts':{getObjectStorage:()=>storage,readMediaObjectBytes:async key=>{
    mark('GET-begin',{locks:lockSnapshot(),active:active.size});
    if(mode==='GET-held'&&als.getStore().label==='A'){await storageGate.promise;}
@@ -222,4 +223,14 @@ test('current actor access and session expiry still stop catalogue/copy before s
  assert.ok(m.events.every(event=>!['GET-begin','PUT-begin','local-sign'].includes(event.kind)));
  assert.ok(m.events.filter(event=>event.kind==='lock').every(event=>event.key==='users:b'));
  assert.equal(m.data.get('sharedLibraryCopyReceipts').length,0);
+});
+
+test('expired shared material disappears and cannot be acquired; saved replay survives',async()=>{
+ const m=model('normal'); const first=await m.copy('A','a','share-pop','saved');
+ const expired=m.data.get('sharedLibraryItems').find(row=>row.id==='share-pop');expired.expiresAt=new Date(Date.now()-1000);
+ const listed=await m.list('B','b');assert.deepEqual(Array.from(listed,row=>row.id),['share-distinct']);
+ await assert.rejects(m.copy('B-copy','b','share-pop','new'),e=>e.code==='SHARED_SOURCE_UNAVAILABLE');
+ const replay=await m.copy('A-retry','a','share-pop','saved');assert.equal(replay[0].id,first[0].id);
+ assert.equal(m.data.get('libraryItems').filter(row=>row.userId==='a').length,1);
+ assert.ok(!m.find('B-copy','PUT-begin'));
 });

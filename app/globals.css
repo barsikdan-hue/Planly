@@ -376,6 +376,13 @@
 .library-selected .library-card-actions{align-items:flex-start}
 .library-item-more>div{display:grid;justify-items:start;background:#f4f7fc;border-radius:8px;padding:4px}
 .library-item-more button{white-space:normal;text-align:left;height:auto}
+.library-item-more{min-width:0;max-width:100%}
+.catalog-expiry-control{box-sizing:border-box;min-width:0;width:min(100%,300px);max-width:100%;display:grid;gap:6px;padding:8px;border-top:1px solid #dfe6f0}
+.catalog-expiry-control label{display:grid;gap:4px;font-size:12px;min-width:0}
+.catalog-expiry-control input{width:100%;min-width:0;max-width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:6px;padding:6px;background:#fff}
+.catalog-expiry-control .library-card-actions{margin-top:0;gap:4px}
+.catalog-expiry-control .library-card-actions>button{flex:1 1 86px;min-width:0}
+.catalog-expiry-control .mini-note{margin:0;overflow-wrap:anywhere}
 @media(max-width:767px){
  .library-browser{grid-template-columns:1fr}
  .library-item-list{max-height:195px}

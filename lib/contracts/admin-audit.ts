@@ -2,11 +2,11 @@
 export const adminAuditActions = [
   'USER_BLOCK','USER_RESTORE','USER_SET_EXPIRY','USER_UNLIMITED','USER_DELETE',
   'USER_RESET_PASSWORD','USER_REVOKE_SESSIONS','INVITATION_CREATE','INVITATION_REVOKE',
-  'LIBRARY_SHARE','LIBRARY_UNSHARE','POST_RESCHEDULE',
+  'LIBRARY_SHARE','LIBRARY_UNSHARE','LIBRARY_EXPIRE','POST_RESCHEDULE',
 ] as const;
 export type AdminAuditAction = typeof adminAuditActions[number];
 export const adminAuditReasons = [
-  'OWNER_REQUEST','SECURITY','SUPPORT','INVITE_MANAGEMENT','CATALOG_CHANGE','SCHEDULE_CHANGE',
+  'OWNER_REQUEST','SECURITY','SUPPORT','INVITE_MANAGEMENT','CATALOG_CHANGE','CATALOG_EXPIRY','SCHEDULE_CHANGE',
 ] as const;
 export type AdminAuditReason = typeof adminAuditReasons[number];
 export const adminAuditOutcomes = [

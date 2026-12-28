@@ -8,6 +8,7 @@ import { DEFAULT_RETRY_DELAYS_MS, prepareTemporaryPublicationRetry, retryDelayMs
 import { getRedisConnection } from './redis.ts';
 import { processAccountDeletionTasks } from '../auth/account-deletion.ts';
 import { processPendingMediaCleanup } from '../media.ts';
+import { processExpiredCatalog } from '../catalog-expiration.ts';
 
 export type PublicationWorkerOptions = {
   retryDelaysMs?: readonly number[];
@@ -65,6 +66,7 @@ export async function startPublicationWorker(
   requirePublicationEnabled();
   await reconcileScheduledJobs();
   await processAccountDeletionTasks();
+  try { await processExpiredCatalog(); } catch { console.warn('Catalog expiration pending'); }
   await processPendingMediaCleanup();
 
   const connection = getRedisConnection();
@@ -80,7 +82,7 @@ export async function startPublicationWorker(
   );
 
   const reconcileNextBatch = createPeriodicPublicationReconciler();
-  type PeriodicTask = 'publication' | 'account-deletion' | 'media-cleanup';
+  type PeriodicTask = 'publication' | 'account-deletion' | 'media-cleanup' | 'catalog-expiry';
   const flights = new Map<PeriodicTask, Promise<void>>();
   let stopping = false;
   let closing: Promise<void> | undefined;
@@ -104,6 +106,7 @@ export async function startPublicationWorker(
         return result;
       }, console.info, connection, () => !stopping), () => { console.warn('Scheduler reconciliation failed'); });
       launch('account-deletion', processAccountDeletionTasks, () => { console.warn('Account deletion reconciliation pending'); });
+      launch('catalog-expiry', processExpiredCatalog, () => { console.warn('Catalog expiration pending'); });
       launch('media-cleanup', processPendingMediaCleanup, () => { console.warn('Media cleanup reconciliation pending'); });
     }, reconcileIntervalMs);
     interval.unref?.();
