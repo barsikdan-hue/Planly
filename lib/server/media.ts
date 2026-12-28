@@ -172,30 +172,63 @@ export async function processPendingMediaCleanup(storage?: ObjectStorage): Promi
   return completed;
 }
 
+export class MediaNotFoundError extends Error {
+  constructor() { super('Media not found'); }
+}
+
+export class MediaAttachedError extends Error {
+  constructor() { super('Media is attached to content'); }
+}
+
 export async function deleteMediaAsset(
   userId: string,
   mediaId: string,
   storage: ObjectStorage = getObjectStorage(),
 ): Promise<void> {
   const db = getDb();
-  const row = await db.transaction(async tx => {
-    // FK attachment inserts lock this asset too. Check references only after
-    // acquiring the lock so a concurrent attachment cannot be cascaded away.
-    const [owned] = await tx.select().from(mediaAssets)
-      .where(and(eq(mediaAssets.id, mediaId), eq(mediaAssets.userId, userId)))
-      .limit(1).for('update');
-    if (!owned) throw new Error('Media not found');
-    const [postAttachment] = await tx.select({ mediaId: postMedia.mediaId }).from(postMedia)
-      .where(eq(postMedia.mediaId, mediaId)).limit(1);
-    const [libraryAttachment] = await tx.select({ mediaId: libraryItemMedia.mediaId }).from(libraryItemMedia)
-      .where(eq(libraryItemMedia.mediaId, mediaId)).limit(1);
-    if (postAttachment || libraryAttachment) throw new Error('Media is attached to content');
-    await tx.delete(mediaAssets).where(and(eq(mediaAssets.id, mediaId), eq(mediaAssets.userId, userId)));
-    return owned;
-  });
+  const cleanupId = randomUUID();
+  let row: typeof mediaAssets.$inferSelect;
+  try {
+    row = await db.transaction(async tx => {
+      // Account deletion checks pending media intents under this same owner lock.
+      // Keep its lifecycle check serialized with enrollment of the cleanup intent.
+      const [owner] = await tx.select({ id: users.id }).from(users)
+        .where(eq(users.id, userId)).limit(1).for('update');
+      if (!owner) throw new MediaNotFoundError();
+      // FK attachment inserts lock this asset too. Check references only after
+      // acquiring the lock so a concurrent attachment cannot be cascaded away.
+      const [owned] = await tx.select().from(mediaAssets)
+        .where(and(eq(mediaAssets.id, mediaId), eq(mediaAssets.userId, userId)))
+        .limit(1).for('update');
+      if (!owned) throw new MediaNotFoundError();
+      const [postAttachment] = await tx.select({ mediaId: postMedia.mediaId }).from(postMedia)
+        .where(eq(postMedia.mediaId, mediaId)).limit(1);
+      const [libraryAttachment] = await tx.select({ mediaId: libraryItemMedia.mediaId }).from(libraryItemMedia)
+        .where(eq(libraryItemMedia.mediaId, mediaId)).limit(1);
+      if (postAttachment || libraryAttachment) throw new MediaAttachedError();
+      // Enroll this exact owned key atomically with metadata removal. A unique
+      // intent collision must roll back, not replace an unknown PUT outcome.
+      await tx.insert(mediaUploadIntents).values({
+        id: cleanupId, userId, storageKey: owned.storageKey, cleanupReady: true,
+      });
+      await tx.delete(mediaAssets).where(and(eq(mediaAssets.id, mediaId), eq(mediaAssets.userId, userId)));
+      return owned;
+    });
+  } catch (error) {
+    if (error instanceof MediaNotFoundError || error instanceof MediaAttachedError) throw error;
+    // Query/driver errors can contain private object keys in SQL parameters.
+    // Replace, rather than wrapping with a cause that could leak to API logs.
+    throw new Error('Media deletion transaction failed');
+  }
+  // Only an acknowledged COMMIT permits direct storage deletion. On a lost
+  // COMMIT acknowledgment, the committed intent is recoverable by the worker.
   try {
     await storage.delete(row.storageKey);
-  } catch (error) {
-    console.error('Orphaned media object after database deletion', error instanceof Error ? error.message : 'unknown error');
+    await db.delete(mediaUploadIntents).where(and(
+      eq(mediaUploadIntents.id, cleanupId), eq(mediaUploadIntents.userId, userId),
+      eq(mediaUploadIntents.storageKey, row.storageKey), eq(mediaUploadIntents.cleanupReady, true),
+    ));
+  } catch {
+    console.warn('Media deletion cleanup pending');
   }
 }

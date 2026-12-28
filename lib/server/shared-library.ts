@@ -7,6 +7,7 @@ import { sharedLibraryCopyInputSchema, sharedLibraryOperationKeySchema, type Sha
 import { requireApiOwner, requestCookie, UnauthorizedError } from './auth/owner.ts';
 import { SESSION_COOKIE_NAME, sessionTokenHash } from './auth/session.ts';
 import { withAdmin, type AuthTransaction } from './auth/admin.ts';
+import { withAuditedAdmin } from './auth/admin-audit.ts';
 import { getObjectStorage, readMediaObjectBytes } from './storage.ts';
 import { apiError, json } from './http.ts';
 import { hasManualAccess } from '../manual-access.ts';
@@ -57,7 +58,9 @@ export async function recheckSharedLibraryActor(tx:AuthTransaction,request:Reque
 type Source = typeof libraryItems.$inferSelect;
 type Asset = typeof mediaAssets.$inferSelect;
 async function lockSources(tx: AuthTransaction, ids: string[]): Promise<Source[]> {
-  return ids.length ? tx.select().from(libraryItems).where(inArray(libraryItems.id,ids)).orderBy(asc(libraryItems.id)).for('update') : [];
+  // Original source rows are read-only here, including when a caller copies them.
+  // FOR SHARE admits other readers but still conflicts with source edit/unshare/delete.
+  return ids.length ? tx.select().from(libraryItems).where(inArray(libraryItems.id,ids)).orderBy(asc(libraryItems.id)).for('share') : [];
 }
 async function loadMedia(tx: AuthTransaction, sources: Source[]): Promise<Map<string,Asset[]>> {
   const bySource = new Map(sources.map(s=>[s.id,[] as Asset[]]));
@@ -65,7 +68,7 @@ async function loadMedia(tx: AuthTransaction, sources: Source[]): Promise<Map<st
   const links=await tx.select().from(libraryItemMedia).where(inArray(libraryItemMedia.libraryItemId,sources.map(s=>s.id))).orderBy(asc(libraryItemMedia.libraryItemId),asc(libraryItemMedia.position));
   if(links.length>sources.length*20)corrupt();
   const mediaIds=[...new Set(links.map(l=>l.mediaId))].sort();
-  const assets=mediaIds.length?await tx.select().from(mediaAssets).where(inArray(mediaAssets.id,mediaIds)).orderBy(asc(mediaAssets.id)).for('update'):[];
+  const assets=mediaIds.length?await tx.select().from(mediaAssets).where(inArray(mediaAssets.id,mediaIds)).orderBy(asc(mediaAssets.id)).for('share'):[];
   const byId=new Map(assets.map(a=>[a.id,a])), sourceById=new Map(sources.map(s=>[s.id,s]));
   for(const link of links){
     const source=sourceById.get(link.libraryItemId)!,asset=byId.get(link.mediaId),ordered=bySource.get(source.id)!;
@@ -135,13 +138,17 @@ export async function listAdminSharedLibrary(request: Request): Promise<string[]
     .innerJoin(libraryItems,eq(sharedLibraryItems.sourceId,libraryItems.id)).where(eq(libraryItems.userId,userId)).orderBy(asc(sharedLibraryItems.sourceId))).map(s=>s.sourceId));
 }
 export async function setLibraryShared(request: Request, sourceId: string, shared: boolean): Promise<void> {
-  await withAdmin(request,async(tx,userId)=>{
+  await withAuditedAdmin(request,randomUUID(),async(tx,userId)=>{
     const [source]=await tx.select().from(libraryItems).where(and(eq(libraryItems.id,sourceId),eq(libraryItems.userId,userId))).for('update');
     if(!source)unavailable();
+    let changed:{id:string}[];
     if(shared){
       if(source.status!=='READY')throw new SharedLibraryError(409,'SHARED_SOURCE_NOT_READY','Only READY materials can be shared');
-      await tx.insert(sharedLibraryItems).values({id:randomUUID(),sourceId}).onConflictDoNothing({target:sharedLibraryItems.sourceId});
-    }else await tx.delete(sharedLibraryItems).where(eq(sharedLibraryItems.sourceId,sourceId));
+      changed=await tx.insert(sharedLibraryItems).values({id:randomUUID(),sourceId}).onConflictDoNothing({target:sharedLibraryItems.sourceId}).returning({id:sharedLibraryItems.id});
+    }else{
+      changed=await tx.delete(sharedLibraryItems).where(eq(sharedLibraryItems.sourceId,sourceId)).returning({id:sharedLibraryItems.id});
+    }
+    return {result:undefined,event:{action:shared?'LIBRARY_SHARE':'LIBRARY_UNSHARE',subjectId:source.id,reason:'CATALOG_CHANGE',outcome:changed.length?'DB_COMMITTED':'NO_CHANGE'}};
   });
 }
 type CopyReceipt = typeof sharedLibraryCopyReceipts.$inferSelect;

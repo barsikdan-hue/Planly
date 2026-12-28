@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import test,{beforeEach,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -13,6 +14,16 @@ beforeEach(seedSchedulingFixture);
 after(async()=>{await cleanupSchedulingFixture();await closeDb();});
 async function intent(postIds=['a','b'],who=owner):Promise<SchedulingPlanCommitInput>{const preview=await previewSchedulingPlan(who,{postIds,settings},{now:()=>now});assert.equal(preview.complete,true);return {operationId:randomUUID(),settings,rows:preview.rows.map(row=>({postId:row.post.id,fingerprint:row.fingerprint!,scheduledAt:row.scheduledAt!,reviewed:true}))};}
 async function receipts(who=owner){return (await getDb().execute(sql`SELECT * FROM scheduling_plan_operations WHERE user_id=${who}`)).rows;}
+test('publication interlock rolls back the full scheduling plan, including receipt and queue mirror',async t=>{
+ const previous=process.env.LENTARO_PUBLICATION_MODE;
+ t.after(()=>{if(previous===undefined)delete process.env.LENTARO_PUBLICATION_MODE;else process.env.LENTARO_PUBLICATION_MODE=previous;});
+ process.env.LENTARO_PUBLICATION_MODE='blocked';
+ const input=await intent(),before=await schedulingCounts(owner),beforePosts=await getDb().select().from(posts).orderBy(posts.id);
+ let mirror=0;
+ await assert.rejects(service!.commitSchedulingPlan(owner,input,{...noMirror,mirrorQueue:async()=>{mirror++;}}),{code:'PUBLICATION_DISABLED'});
+ assert.deepEqual(await schedulingCounts(owner),before);assert.deepEqual(await getDb().select().from(posts).orderBy(posts.id),beforePosts);
+ assert.equal((await receipts()).length,0);assert.equal(mirror,0);
+});
 test('one transaction preserves content/media/target identity and schedules all active destinations',async()=>{
   assert.ok(service);await attachSchedulingMedia('a');
   await getDb().insert(postTargets).values({id:'a-MAX',postId:'a',socialAccountId:`${owner}-MAX`,textOverride:'MAX copy'});
@@ -24,6 +35,7 @@ test('one transaction preserves content/media/target identity and schedules all 
   assert.deepEqual(await getDb().select().from(postMedia),media);
   const updated=await getDb().select().from(postTargets);for(const old of targets){const row=updated.find(t=>t.id===old.id)!;assert.equal(row.textOverride,old.textOverride);assert.equal(row.socialAccountId,old.socialAccountId);assert.equal(row.active,old.active);if(old.id==='a-VK')assert.equal(row.scheduledAt,null);}
   assert.equal((await getDb().select().from(publications)).length,3);
+  assert.equal(result.receipt.rows[0].fingerprint,input.rows.find(r=>r.postId===result.receipt.rows[0].postId)!.fingerprint);
   assert.deepEqual(result.receipt.rows[0].targetIds,['a-MAX','a-TELEGRAM']);
 });
 test('equivalent-offset replay returns the immutable receipt without new SQL work or queue mirroring',async()=>{

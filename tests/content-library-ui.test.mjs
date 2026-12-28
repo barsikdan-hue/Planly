@@ -71,7 +71,9 @@ async function change(h, label, value) { field(h, label).props.onChange({ target
 function storage() { const map = new Map(); return { getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value), removeItem: key => map.delete(key) }; }
 async function app({ items = [ready, used, archived], mutation, cache = storage(), hash = '#content', scheduled = false } = {}) {
   const handlers = new Map(); const requests = [];
-  globalThis.window = { sessionStorage: cache, location: { hash, assign() {} }, history: { replaceState() {} }, scrollTo() {}, confirm: () => true,
+  // URL implements the browser's hash setter: assigning "content" reads back as "#content".
+  const location = Object.assign(new URL('http://127.0.0.1/' + hash), { assign() {} });
+  globalThis.window = { sessionStorage: cache, location, history: { replaceState() {} }, scrollTo() {}, confirm: () => true,
     addEventListener: (name, callback) => handlers.set(name, callback), removeEventListener: name => handlers.delete(name) };
   globalThis.document = { hidden: false };
   const post = { id: 'linked', title: null, baseText: 'Linked publication', status: 'DRAFT', targets: [], mediaIds: [], createdAt: timestamp, updatedAt: timestamp };
@@ -102,15 +104,24 @@ for (const hash of ['#dashboard', '#calendar', '#content']) test(`global Post se
   assert.equal(selectedPanel(content), 'publications-panel');
   const html = renderToStaticMarkup(content.tree);
   assert.ok(html.includes('Linked publication')); assert.ok(html.includes('value="Linked"'));
-  assert.equal(window.location.hash, 'content');
+  assert.equal(window.location.hash, '#content/publications');
 });
 
 test('global Post search reopens Publications after selecting Prepared with the same query', async () => {
   const { h, handlers } = await app(); const content = workspace(h);
-  await globalSearch(h, 'Linked'); window.location.hash = '#content'; handlers.get('hashchange')(); await h.settle(); content.render();
+  // Synchronize the URL actually selected by each action, never fabricate a different destination.
+  const syncHash = async expected => {
+    assert.equal(window.location.hash, expected);
+    handlers.get('hashchange')(); await h.settle(); content.render();
+  };
+  await globalSearch(h, 'Linked'); await syncHash('#content/publications');
   assert.equal(selectedPanel(content), 'publications-panel', 'Hash synchronization must preserve explicit search intent');
-  await click(content, 'Заготовки'); await h.settle(); content.render(); assert.equal(selectedPanel(content), 'prepared-panel');
-  await globalSearch(h, 'Linked'); content.render(); assert.equal(selectedPanel(content), 'publications-panel');
+  await click(content, 'Заготовки'); await syncHash('#content'); assert.equal(selectedPanel(content), 'prepared-panel');
+  const search = field(h, 'Поиск по постам, медиа, хештегам');
+  assert.equal(search.props.value, 'Linked');
+  search.props.onKeyDown({key:'Enter'}); await h.settle(); await syncHash('#content/publications');
+  assert.equal(selectedPanel(content), 'publications-panel');
+  assert.ok(renderToStaticMarkup(content.tree).includes('Linked publication'));
 });
 
 test('ordinary Library navigation defaults Prepared after a previous global Post search', async () => {
@@ -142,7 +153,7 @@ for (const fails of [false, true]) test(`linked Post deletion acknowledgement=${
   assert.deepEqual(library(h).items.find(item => item.id === 'used'), used, 'Keep the server USED copy and provenance cache; derive link availability from Posts');
   assert.ok(button(content, 'В календарь', card(content, used.title)));
   assert.ok(button(content, 'Редактировать', card(content, used.title))); assert.ok(button(content, 'Удалить', card(content, used.title)));
-  library(h).createPublication(used); await h.settle(); assert.equal(window.location.hash, 'create');
+  library(h).createPublication(used); await h.settle(); assert.equal(window.location.hash, '#create');
   assert.equal(requests.filter(request => request.init?.method === 'DELETE').length, 1);
   assert.equal(requests.some(request => request.init?.method === 'POST'), false);
 });
@@ -278,7 +289,7 @@ test('USED server response stays USED after editing its Library copy', async () 
   await library(h).saveItem({ title: 'Edited copy', text: used.text, mediaIds: used.mediaIds, status: 'READY' }, 'used'); await h.settle();
   const saved = library(h).items.find(item => item.id === 'used'); assert.equal(saved.status, 'USED'); assert.equal(saved.sourcePostId, 'linked');
   assert.equal(JSON.parse(requests[1].init.body).status, 'READY');
-  library(h).createPublication(saved); await h.settle(); assert.equal(window.location.hash, 'create');
+  library(h).createPublication(saved); await h.settle(); assert.equal(window.location.hash, '#create');
 });
 test('in-flight bootstrap polling cannot overwrite acknowledged Library mutations with stale items', async () => {
   let poll; globalThis.setInterval = callback => { poll = callback; return 1; }; globalThis.clearInterval = () => {};
@@ -297,7 +308,7 @@ test('READY opens an unsaved Composer with source and ordered references, withou
   const draft = h.composer().draft;
   assert.equal(draft.id, ''); assert.equal(draft.text, ready.text); assert.deepEqual(draft.mediaIds, ['b', 'a']);
   assert.equal(draft.sourceLibraryItemId, 'ready'); assert.deepEqual(draft.networks, ['telegram']); assert.equal(draft.time, '10:00'); assert.match(draft.date, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(requests.length, 1); assert.equal(window.location.hash, 'create');
+  assert.equal(requests.length, 1); assert.equal(window.location.hash, '#create');
 });
 test('dirty Composer guard protects replacement while ARCHIVED cannot convert', async () => {
   const { h, route } = await app(); await route('#create'); h.composer().setDraft(current => ({ ...current, text: 'Unsaved work' })); await h.settle(); await route('#content');

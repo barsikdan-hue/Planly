@@ -25,6 +25,33 @@ test('checkout reuses the same operation after a lost response and waits for exp
   expect(new URL(page.url()).pathname).toBe('/billing');
 });
 
+test('leaving a prepared invoice returns to settings without submitting payment', async ({ page }) => {
+  let invoiceRequests = 0;
+  let providerRequests = 0;
+  await page.route('**/api/billing/**', async route => {
+    invoiceRequests += 1;
+    await route.fulfill({ json: { status: 'PENDING', invId: '123', checkout: {
+      action: 'https://auth.robokassa.ru/Merchant/Index.aspx', fields: { InvId: '123', OutSum: '1000.00' },
+    } } });
+  });
+  await page.route('https://auth.robokassa.ru/**', async route => {
+    providerRequests += 1;
+    await route.abort();
+  });
+
+  await page.goto('/billing');
+  await expect(page.getByRole('link', { name: 'Вернуться без оплаты' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Подготовить счёт' }).click();
+  await expect(page.getByText('Подготовка счёта не означает оплату и не меняет срок подписки.')).toBeVisible();
+
+  const leave = page.getByRole('link', { name: 'Вернуться без оплаты' });
+  await expect(leave).toHaveAttribute('href', '/#settings');
+  await leave.click();
+  await expect(page).toHaveURL(/\/#settings$/);
+  expect(invoiceRequests).toBe(1);
+  expect(providerRequests).toBe(0);
+});
+
 test('an active subscription renews explicitly, and stale checkout asks for refresh', async ({ page }) => {
   const submitted: unknown[] = [];
   await page.route('**/api/billing/invoices', async route => {

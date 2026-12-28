@@ -27,6 +27,7 @@ export type Post = {
     cancelApproval?: import('./contracts/planner.ts').CancelApprovalDto;
     network: Network;
     status: Status;
+    publicationState?: import('./contracts/planner.ts').PublicationDto['status'];
     remoteUrl?: string | null;
     error?: string | null;
   }[];
@@ -47,6 +48,32 @@ export const statusNames: Record<Status, string> = {
   failed: 'Ошибка',
   held: 'На паузе',
 };
+
+/** Read-only publication facts; the workflow still uses Post.status exclusively. */
+export function targetLabel(target: Post['targets'][number]) {
+  if (target.publicationState === 'PUBLISHING') return 'Отправляется';
+  if (target.publicationState === 'CANCELLED') return 'Отправка отменена';
+  if (target.publicationState === 'PUBLISHED' && target.status !== 'published') return 'Результат не подтверждён';
+  return statusNames[target.status];
+}
+
+export function publicationLabel(post: Pick<Post,'targets' | 'status'>) {
+  const {targets,status} = post;
+  const delivered = targets.filter(t => t.status === 'published').length;
+  const count = delivered > 0 && delivered < targets.length ? ` · опубликовано ${delivered} из ${targets.length}` : '';
+  if (status === 'held' || status === 'failed') return statusNames[status] + count;
+  if (targets.some(t => t.publicationState === 'PUBLISHING')) return 'Отправляется' + count;
+  if (targets.some(t => t.publicationState === 'PUBLISHED' && t.status !== 'published')) return 'Результат не подтверждён' + count;
+  if (count) return `Частично опубликовано · ${delivered} из ${targets.length}`;
+  if (targets.length && targets.every(t => t.publicationState === 'CANCELLED')) return 'Отправка отменена';
+  return statusNames[status];
+}
+
+// The caller supplies only the signed-in workspace's posts. A timestamp alone is not proof of cancellation.
+export function notificationPosts(posts: Post[]) {
+  return posts.filter(p => p.targets.some(t => t.status === 'failed' &&
+    !(t.approvalCancelledAt && t.cancelApproval?.reason === 'ALREADY_CANCELLED')));
+}
 
 export function moscowDate(date: string, time: string) {
   return new Date(`${date}T${time}:00+03:00`);
@@ -135,7 +162,7 @@ export function fromServerPost(input: PostDto): Post {
       : publication?.status === 'CANCELLED' ? 'draft'
       : input.status === 'READY' ? 'scheduled' : 'draft';
     return { id:target.id, approvalCancelledAt:target.approvalCancelledAt, cancelApproval:target.cancelApproval,
-      network: target.provider, status, remoteUrl: publication?.remoteUrl, error: publication?.error };
+      network: target.provider, status, publicationState: publication?.status, remoteUrl: publication?.remoteUrl, error: publication?.error };
   });
   const status: Status = targets.some(target => target.status === 'held') ? 'held'
     : targets.some(target => target.status === 'failed') ? 'failed'
