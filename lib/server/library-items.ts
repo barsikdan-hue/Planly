@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { getDb } from '../../db/index.ts';
 import { libraryCreationAttempts, libraryItemMedia, libraryItems, mediaAssets, posts } from '../../db/schema.ts';
@@ -19,6 +19,7 @@ import { LibrarySourceConflictError } from './library-conversion-error.ts';
 import { LibraryCreationConflictError, LibraryCreationDeletedError, libraryCreationInputHash } from './library-creation.ts';
 import { swipeDislikeSchema, type SwipeDislike } from '../contracts/swipe-feedback.ts';
 import { captureSwipeSource, dislikeRequestHash, readSwipeReceipt, recordSwipeDecision, DecisionResultDeletedError } from './swipe-feedback.ts';
+import { groupRows, readBatches } from './read-batches.ts';
 
 type Transaction = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 
@@ -32,13 +33,21 @@ async function readOwnedLibraryItem(userId: string, id: string, db: ReturnType<t
     .orderBy(asc(libraryItemMedia.position));
   const [sourcePost] = await db.select({ id: posts.id }).from(posts)
     .where(and(eq(posts.sourceLibraryItemId, id), eq(posts.userId, userId))).limit(1);
+  return projectOwnedLibraryItem(item, media, sourcePost?.id ?? null);
+}
+
+function projectOwnedLibraryItem(
+  item: typeof libraryItems.$inferSelect,
+  media: { mediaId: string }[],
+  sourcePostId: string | null,
+): LibraryItemDto {
   return {
     id: item.id,
     title: item.title,
     text: item.bodyText,
     status: item.status,
     mediaIds: media.map(row => row.mediaId),
-    sourcePostId: sourcePost?.id ?? null,
+    sourcePostId,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
   };
@@ -52,10 +61,36 @@ async function validateMedia(tx: Transaction, userId: string, mediaIds: string[]
 }
 
 export async function listLibraryItems(userId: string): Promise<LibraryItemDto[]> {
-  const rows = await getDb().select({ id: libraryItems.id }).from(libraryItems)
+  const db = getDb();
+  const rows = await db.select({ id: libraryItems.id }).from(libraryItems)
     .where(eq(libraryItems.userId, userId))
     .orderBy(desc(libraryItems.updatedAt), desc(libraryItems.id));
-  return Promise.all(rows.map(row => readOwnedLibraryItem(userId, row.id)));
+  const result: LibraryItemDto[] = [];
+  for (const batch of readBatches(rows)) {
+    const ids = batch.map(row => row.id);
+    const owned = await db.select().from(libraryItems)
+      .where(and(inArray(libraryItems.id, ids), eq(libraryItems.userId, userId)));
+    const byId = new Map(owned.map(item => [item.id, item]));
+    if (byId.size !== ids.length) throw new Error('Library item not found');
+
+    const media = await db.select({ libraryItemId: libraryItemMedia.libraryItemId, mediaId: libraryItemMedia.mediaId })
+      .from(libraryItemMedia)
+      .innerJoin(mediaAssets, eq(libraryItemMedia.mediaId, mediaAssets.id))
+      .where(and(inArray(libraryItemMedia.libraryItemId, ids), eq(mediaAssets.userId, userId)))
+      .orderBy(asc(libraryItemMedia.position));
+    // Keep the existing owner-scoped LIMIT 1 per source. A source may have
+    // many Posts; a lateral join does not transfer their full history.
+    const sourcePost = db.select({ id: posts.id }).from(posts)
+      .where(and(eq(posts.sourceLibraryItemId, libraryItems.id), eq(posts.userId, userId)))
+      .limit(1).as('source_post');
+    const sourceRows = await db.select({ itemId: libraryItems.id, sourcePostId: sourcePost.id })
+      .from(libraryItems).leftJoinLateral(sourcePost, sql`true`)
+      .where(and(inArray(libraryItems.id, ids), eq(libraryItems.userId, userId)));
+    const mediaByItem = groupRows(media, row => row.libraryItemId);
+    const sourceByItem = new Map(sourceRows.map(row => [row.itemId, row.sourcePostId]));
+    for (const id of ids) result.push(projectOwnedLibraryItem(byId.get(id)!, mediaByItem.get(id) ?? [], sourceByItem.get(id) ?? null));
+  }
+  return result;
 }
 
 export async function createLibraryItem(userId: string, raw: CreateLibraryItemInput): Promise<LibraryItemDto> {

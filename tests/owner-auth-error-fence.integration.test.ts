@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import test, {after, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';

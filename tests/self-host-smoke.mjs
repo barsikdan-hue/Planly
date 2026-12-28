@@ -1,15 +1,91 @@
 // Destructive Redis-loss probe for a fresh, disposable CI Compose stack only.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import {createHash} from 'node:crypto';
 import {collectReleaseCssChecks} from '../scripts/release-css-contract.mjs';
 
-assert.equal(process.env.PLANLY_SELF_HOST_TEST, 'isolated-ci', 'Run this only against an empty disposable CI stack.');
 const base = process.env.PLANLY_BASE_URL;
-assert.equal(new URL(base).hostname, 'localhost');
+if (process.env.PLANLY_SELF_HOST_TEST !== 'isolated-ci' || base !== 'http://localhost:3000' ||
+    !/^planly-qa-[0-9]+-[0-9]+$/.test(process.env.COMPOSE_PROJECT_NAME ?? '') ||
+    process.env.PLANLY_TEST_ALLOW_DESTRUCTIVE !== 'disposable-fixture-v1' ||
+    !/^[a-f0-9]{64}$/.test(process.env.PLANLY_TEST_FIXTURE_ID ?? '')) {
+  throw new Error('DISPOSABLE_FIXTURE_REQUIRED:SELF_HOST_PROFILE');
+}
 const compose = (...args) => execFileSync('docker', ['compose', '--env-file', '.env.self-host', ...args], {
   encoding: 'utf8', timeout: 180000, stdio: ['ignore', 'pipe', 'pipe'],
 });
+// Check the actual web container's DB and Redis using the same read-only
+// admission as direct tests. Stdin avoids adding test code to the runtime image.
+const fixtureAdmission = readFileSync(new URL('./helpers/disposable-fixture.mjs', import.meta.url), 'utf8');
+function admitComposeFixture() {
+  execFileSync('docker', ['compose', '--env-file', '.env.self-host', 'exec', '-T',
+    '-e', 'PLANLY_TEST_ALLOW_DESTRUCTIVE', '-e', 'PLANLY_TEST_FIXTURE_ID',
+    '-e', 'PLANLY_SELF_HOST_TEST', '-e', 'PLANLY_MULTIUSER_BASE_URL=http://localhost:3000',
+    'web', 'node', '--experimental-strip-types', '--input-type=module'], {
+    input: fixtureAdmission + "\nawait requireDisposableFixture('self-host');\n",
+    timeout: 15000, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+}
+admitComposeFixture();
+
+// Read-only merged image check; inherited base tar layer content is not erased.
+const managerPaths = [
+  '/usr/local/bin/npm', '/usr/local/bin/npx', '/usr/local/bin/corepack', '/usr/local/bin/yarn', '/usr/local/bin/yarnpkg',
+  '/usr/local/bin/pnpm', '/usr/local/bin/pnpx', '/usr/local/lib/node_modules/npm', '/usr/local/lib/node_modules/corepack', '/opt/yarn-v1.22.22',
+];
+const mergedManagerCheck = compose('exec', '-T', 'web', 'node', '--input-type=module', '-e',
+  `import fs from 'node:fs';
+   if (process.execPath !== '/usr/local/bin/node' || process.versions.node !== '22.24.0') process.exit(1);
+   for (const p of ${JSON.stringify(managerPaths)}) {
+     try { fs.lstatSync(p); process.exit(1); } catch (e) { if (e?.code !== 'ENOENT') process.exit(1); }
+   }
+   process.stdout.write('MERGED_GLOBAL_PACKAGE_MANAGERS_ABSENT');`
+).trim();
+assert.equal(mergedManagerCheck, 'MERGED_GLOBAL_PACKAGE_MANAGERS_ABSENT');
+console.log('PASS merged global package managers absent and Node retained');
+
+// Benign read-only checks on the actual compiled production web fixture.
+// No dev server, malformed exploit input, external URL, or provider call.
+const imageConfig = compose('exec', '-T', 'web', 'node', '-e',
+  "const fs=require('node:fs');const x=JSON.parse(fs.readFileSync('.next/required-server-files.json','utf8'));process.stdout.write(String(fs.existsSync('next.config.ts')&&x.config.images.unoptimized===true));"
+).trim();
+assert.equal(imageConfig, 'true', 'COMPILED_IMAGE_OPTIMIZER_NOT_DISABLED');
+const publicGet = p => fetch(base + p, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+const optimizerProbe = await publicGet('/_next/image?url=%2Fsocial-guide%2Fenabled.png&w=64&q=75');
+assert.equal(optimizerProbe.status, 404, 'UNUSED_IMAGE_OPTIMIZER_STILL_REACHABLE');
+assert.ok(!(optimizerProbe.headers.get('content-type') ?? '').startsWith('image/'));
+const favicon = await publicGet('/favicon.svg');
+assert.equal(favicon.status, 200);
+assert.match(favicon.headers.get('content-type') ?? '', /^image\/svg\+xml/);
+assert.deepEqual(Buffer.from(await favicon.arrayBuffer()), readFileSync(new URL('../public/favicon.svg', import.meta.url)));
+for (const name of ['input', 'max', 'proof', 'finish', 'enabled']) {
+  const image = await publicGet('/social-guide/' + name + '.png');
+  assert.equal(image.status, 200);
+  assert.match(image.headers.get('content-type') ?? '', /^image\/png/);
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), readFileSync(new URL('../public/social-guide/' + name + '.png', import.meta.url)));
+}
+const publicHome = await publicGet('/');
+assert.equal(publicHome.status, 200);
+const homeImages = [...(await publicHome.text()).matchAll(/<img\b[^>]*>/gi)].map(x => x[0]);
+assert.ok(homeImages.some(x => /\bsrc="\/favicon\.svg"/.test(x)));
+assert.ok(homeImages.every(x => !x.includes('/_next/image')));
+const guidePage = await publicGet('/help/social-networks');
+assert.equal(guidePage.status, 200);
+const guideImages = [...(await guidePage.text()).matchAll(/<img\b[^>]*>/gi)].map(x => x[0]);
+assert.ok(guideImages.some(x => /\bsrc="\/favicon\.svg"/.test(x)));
+assert.ok(guideImages.every(x => !x.includes('/_next/image')));
+const compiledGuideSources = [...new Set(guideImages.map(x => /\bsrc="([^"]+)"/.exec(x)?.[1]).filter(x =>
+  typeof x === 'string' && /^\/_next\/static\/media\/[A-Za-z0-9_.-]+\.png$/.test(x)))];
+assert.equal(compiledGuideSources.length, 5);
+for (const src of compiledGuideSources) {
+  const image = await publicGet(src);
+  assert.equal(image.status, 200);
+  assert.match(image.headers.get('content-type') ?? '', /^image\/png/);
+  assert.ok((await image.arrayBuffer()).byteLength > 0);
+}
+console.log('PASS compiled optimizer disabled and static public image delivery unchanged');
+
 const smoke = phase => execFileSync(process.execPath, ['tests/foundation-smoke.mjs'], {
   env: { ...process.env, PLANLY_SMOKE_PHASE: phase }, encoding: 'utf8', timeout: 60000,
 });
@@ -40,12 +116,15 @@ for (const stylesheet of styles) {
   emitted.push({path: stylesheet, css: await response.text()});
 }
 // The CI runner has no app dependencies. Parse HTTP CSS with the existing web
-// container's PostCSS dependency, feeding public CSS on stdin (no cookies/env).
+// container's exact Next PostCSS dependency, feeding public CSS on stdin (no cookies/env).
+// Same locked PostCSS8.5.23 as @tailwindcss/postcss; the wrapper is build-only.
 const checks = JSON.parse(execFileSync('docker', ['compose', '--env-file', '.env.self-host', 'exec', '-T', 'web', 'node', '--input-type=module', '-e', `
   import {readFileSync} from 'node:fs';
   import {createRequire} from 'node:module';
   const require=createRequire(process.cwd()+'/package.json');
-  const postcss=createRequire(require.resolve('@tailwindcss/postcss'))('postcss');
+  const nextRequire=createRequire(require.resolve('next/package.json'));
+  if(nextRequire('postcss/package.json').version!=='8.5.23') throw new Error('RUNTIME_POSTCSS_VERSION_MISMATCH');
+  const postcss=nextRequire('postcss');
   const collect=${collectReleaseCssChecks.toString()};
   console.log(JSON.stringify(collect(JSON.parse(readFileSync(0,'utf8')).map(css=>postcss.parse(css)))));
 `], {input: JSON.stringify(emitted.map(asset => asset.css)), encoding: 'utf8', timeout: 10000}));
@@ -122,6 +201,7 @@ assert.equal(compose('exec', '-T', 'redis', 'redis-cli', 'FLUSHDB').trim(), 'OK'
 compose('down'); // Named volumes intentionally preserved.
 compose('up', '-d', '--wait', '--wait-timeout', '120');
 await waitFor(async () => (await fetch(`${base}/api/health`)).ok, 'web did not recover');
+admitComposeFixture();
 
 const snapshot = await (await api('/api/bootstrap')).json();
 const restartedLibrary = await createLibrary(libraryKey);

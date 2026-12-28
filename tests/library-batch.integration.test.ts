@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import test,{beforeEach,after,mock} from 'node:test';
 import {Client} from 'pg';
 import {sessionTokenHash} from '../lib/server/auth/session.ts';
