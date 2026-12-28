@@ -253,7 +253,7 @@ test('configured owner sees real dashboard metrics and recovers without stale or
     await page.locator('.admin-audit-advanced summary').click();
     const actor = page.locator('[data-audit-filter="actorRef"]'); await actor.fill('not-a-code');
     const before = requests.length; await page.getByRole('button', { name: 'Применить фильтры' }).click();
-    await expect(page.getByRole('alert')).toContainText('Неверный фильтр'); expect(requests.length).toBe(before);
+    await expect(page.locator('[data-audit-filters]').getByRole('alert')).toContainText('Неверный фильтр'); expect(requests.length).toBe(before);
     await actor.fill(ref); await page.locator('[data-audit-filter="targetUserRef"]').fill(target);
     await page.locator('[data-audit-filter="action"]').selectOption('LIBRARY_EXPIRE');
     await page.locator('[data-audit-filter="outcome"]').selectOption('DB_COMMITTED');
