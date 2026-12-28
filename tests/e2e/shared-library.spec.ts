@@ -53,6 +53,19 @@ test('ADMIN publishes explicitly; USER copies selected ordered media into indepe
       expect((await published).status()).toBe(200);
       await expect(card(title).getByRole('button', { name: 'Убрать из общей библиотеки', exact: true })).toBeVisible();
     }
+    // Set an explicit Moscow day deadline through the real admin UI, then
+    // make it perpetual again without changing the existing source or copies.
+    await page.locator('.library-item-list button').filter({ hasText: 'Shared text' }).click();
+    await card('Shared text').locator('summary').click();
+    const date=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+    await card('Shared text').getByLabel('Срок актуальности (МСК)').fill(date);
+    const expiryResponse=page.waitForResponse(response=>new URL(response.url()).pathname.startsWith('/api/admin/shared-library/')&&response.request().method()==='POST');
+    await card('Shared text').getByRole('button',{name:'Сохранить срок',exact:true}).click();
+    expect((await expiryResponse).status()).toBe(200);
+    await expect(card('Shared text').getByText(/Срок до/)).toBeVisible();
+    const clearResponse=page.waitForResponse(response=>new URL(response.url()).pathname.startsWith('/api/admin/shared-library/')&&response.request().method()==='POST');
+    await card('Shared text').getByRole('button',{name:'Сделать бессрочным',exact:true}).click();
+    expect((await clearResponse).status()).toBe(200);
     await page.reload();
     await page.locator('.library-item-list button').filter({ hasText: 'Shared text' }).click();
     await card('Shared text').locator('summary').click();

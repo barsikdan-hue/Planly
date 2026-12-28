@@ -9,6 +9,18 @@ function creationKey(value) {
   const bytes = Buffer.from(digest(value).slice(0, 32), 'hex'); bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
   const hex = bytes.toString('hex'); return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
+// Match the sharing API's canonical UTC timestamp contract. Omission is legacy;
+// null explicitly means evergreen. Never normalize a malformed deadline.
+function catalogExpiry(value) {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) throw new Error('INVALID_CATALOG_EXPIRY');
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString() !== value) throw new Error('INVALID_CATALOG_EXPIRY');
+  return value;
+}
+function requireUnexpired(item, now) {
+  if (typeof item.expiresAt === 'string' && Date.parse(item.expiresAt) <= now()) throw new Error('CATALOG_EXPIRY_ELAPSED');
+}
 async function loadPackage(manifestPath) {
   const raw = await readFile(manifestPath), manifest = JSON.parse(raw);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(manifest.period) || !Array.isArray(manifest.items) || !manifest.items.length || manifest.items.length > 200) throw new Error('INVALID_CATALOG');
@@ -26,6 +38,7 @@ async function loadPackage(manifestPath) {
   for (const item of manifest.items) {
     if (!/^[A-Za-z0-9_-]{1,100}$/.test(item.id) || ['__proto__', 'constructor', 'prototype'].includes(item.id) || ids.has(item.id) || typeof item.title !== 'string' || item.title.length > 200 || !Array.isArray(item.media) || item.media.length > 20) throw new Error('INVALID_CATALOG_ITEM');
     ids.add(item.id);
+    const expiresAt = catalogExpiry(item.expiresAt);
     const text = (await asset(item.text)).bytes.toString('utf8').trim();
     if (!text || text.length > 20000) throw new Error('INVALID_CATALOG_TEXT');
     const media = [];
@@ -37,14 +50,17 @@ async function loadPackage(manifestPath) {
       const checked = await validateMediaUpload(file);
       media.push({ path: loaded.path, file: new File([loaded.bytes], relative(root, loaded.file), { type: checked.mimeType }) });
     }
-    items.push({ id: item.id, title: item.title, text, media });
+    items.push({ id: item.id, title: item.title, text, media, expiresAt });
   }
   return { period: manifest.period, hash: digest(raw), items };
 }
 
-export async function runCatalogImport({ manifestPath, journalPath, apply = false, baseUrl, session, fetchImpl = fetch }) {
+export async function runCatalogImport({ manifestPath, journalPath, apply = false, baseUrl, session, fetchImpl = fetch, now = Date.now }) {
   const catalog = await loadPackage(manifestPath);
-  if (!apply) return { dryRun: true, period: catalog.period, items: catalog.items.length, hash: catalog.hash };
+  if (!apply) {
+    for (const item of catalog.items) requireUnexpired(item, now);
+    return { dryRun: true, period: catalog.period, items: catalog.items.length, hash: catalog.hash };
+  }
   if (!journalPath || !session) throw new Error('EXPLICIT_JOURNAL_AND_ADMIN_SESSION_REQUIRED');
   const base = new URL(baseUrl);
   if (base.username || base.password || base.search || base.hash || base.pathname !== '/' || base.protocol !== 'https:' && !(base.protocol === 'http:' && ['127.0.0.1','localhost'].includes(base.hostname))) throw new Error('INVALID_API_ORIGIN');
@@ -66,11 +82,16 @@ export async function runCatalogImport({ manifestPath, journalPath, apply = fals
       await writeFile(temporary, JSON.stringify(journal, null, 2), { mode: 0o600, flag: 'wx' });
       await rename(temporary, path);
     }
+    // Reject the whole unfinished package before generating new media or sources.
+    // Already completed receipts must not be re-shared when their deadline passes.
+    for (const item of catalog.items) if (!journal.items[item.id]?.complete) requireUnexpired(item, now);
     for (const item of catalog.items) {
       const progress = journal.items[item.id] ??= { media: {} };
       if (progress.complete) continue;
+      requireUnexpired(item, now);
       const mediaIds = [];
       for (const media of item.media) {
+        requireUnexpired(item, now);
         const previous = progress.media[media.path];
         if (previous?.state === 'PENDING') throw new Error('UPLOAD_OUTCOME_UNKNOWN: reconcile the recorded upload before resuming');
         if (previous?.id) { mediaIds.push(previous.id); continue; }
@@ -81,13 +102,23 @@ export async function runCatalogImport({ manifestPath, journalPath, apply = fals
         progress.media[media.path] = { state: 'SAVED', id: saved.id }; mediaIds.push(saved.id); await persist();
       }
       if (!progress.libraryId) {
+        requireUnexpired(item, now);
         const key = creationKey(`${actor.id}/${catalog.period}/${catalog.hash}/${item.id}`);
         progress.creationKey = key; await persist();
         const saved = await request('/api/library-items', { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': key }, body: JSON.stringify({ title: item.title, text: item.text, mediaIds }) });
         if (typeof saved.id !== 'string' || !saved.id) throw new Error('LIBRARY_RESULT_UNKNOWN');
         progress.libraryId = saved.id; await persist();
       }
-      await request(`/api/admin/shared-library/${encodeURIComponent(progress.libraryId)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ shared: true }) });
+      requireUnexpired(item, now);
+      await request(`/api/admin/shared-library/${encodeURIComponent(progress.libraryId)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ shared: true, ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}) }) });
+      // A successful POST alone does not prove that the declared deadline was saved.
+      if (item.expiresAt !== undefined) {
+        const readback = await request('/api/admin/shared-library');
+        const expiries = readback?.expiryBySource;
+        if (!Array.isArray(readback?.sourceIds) || !readback.sourceIds.includes(progress.libraryId) ||
+            (expiries !== undefined && (!expiries || typeof expiries !== 'object' || Array.isArray(expiries))) ||
+            (expiries?.[progress.libraryId] ?? null) !== item.expiresAt) throw new Error('CATALOG_EXPIRY_READBACK_MISMATCH');
+      }
       progress.complete = true; await persist();
     }
     return { dryRun: false, period: catalog.period, items: catalog.items.length, complete: Object.values(journal.items).filter(item => item.complete).length };

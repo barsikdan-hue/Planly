@@ -1,3 +1,4 @@
+import { requireDisposableFixture } from '../helpers/disposable-fixture.mjs';
 import { test as baseTest, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -9,9 +10,10 @@ import { getDb, closeDb } from '../../db/index.ts';
 import { users, sessions } from '../../db/schema.ts';
 import { hashOwnerPassword } from '../../lib/server/auth/password.ts';
 
-type ManagementRuntime = { backend: string; base: string };
+type ManagementRuntime = { backend: string; base: string; ownerEmail: string; ownerPassword: string };
 const test = baseTest.extend<object, { managementRuntime: ManagementRuntime }>({
   managementRuntime: [async ({ browser }, provide) => {
+    await requireDisposableFixture();
     expect(browser.version().length > 0).toBe(true);
     const database = new URL(process.env.DATABASE_URL ?? '');
     expect(['localhost', '127.0.0.1'].includes(database.hostname) && database.pathname === '/planly_test').toBe(true);
@@ -20,7 +22,9 @@ const test = baseTest.extend<object, { managementRuntime: ManagementRuntime }>({
       socket.listen(0, '127.0.0.1', () => { const address = socket.address(); if (!address || typeof address === 'string') { socket.close(); reject(new Error('Loopback port unavailable')); return; } socket.close(() => resolve(address.port)); });
     });
     const backend = `http://127.0.0.1:${port}`, base = `http://localhost:${port}`;
-    const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], { env: { ...process.env, NODE_ENV: 'production' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const ownerEmail = `dashboard-owner-${randomUUID()}@example.test`, ownerPassword = randomUUID() + randomUUID();
+    const ownerPasswordHash = await hashOwnerPassword(ownerPassword);
+    const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], { env: { ...process.env, NODE_ENV: 'production', OWNER_EMAIL: ownerEmail, OWNER_PASSWORD_HASH: ownerPasswordHash }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let startup = '';
     const record = (data: Buffer) => { startup = (startup + data.toString()).slice(-2000); };
     server.stdout.on('data', record); server.stderr.on('data', record);
@@ -29,7 +33,7 @@ const test = baseTest.extend<object, { managementRuntime: ManagementRuntime }>({
       while (Date.now() < deadline && server.exitCode === null) { try { ready = (await fetch(`${backend}/api/health`, { signal: AbortSignal.timeout(1000) })).ok; } catch {} if (ready) break; await delay(100); }
       if (!ready) throw new Error(`Compiled fixture startup failed: ${startup.includes('EADDRINUSE') ? 'port collision' : startup.includes('production build') ? 'build unavailable' : 'unclassified startup failure'}`);
       server.stdout.off('data', record); server.stderr.off('data', record); server.stdout.resume(); server.stderr.resume();
-      await provide({ backend, base });
+      await provide({ backend, base, ownerEmail, ownerPassword });
     } finally { if (server.exitCode === null && server.signalCode === null) { const exited = once(server, 'exit'); server.kill(); await exited; } }
   }, { scope: 'worker' }],
 });
@@ -59,10 +63,18 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     await page.getByRole('menuitem', { name: 'Настройки профиля', exact: true }).click();
     await expect(page.getByText('О Lentaro', { exact: true })).toHaveCount(0);
     if (test.info().project.name === 'mobile') await page.getByRole('button', { name: 'Toggle Sidebar', exact: true }).filter({ visible: true }).click();
+    // This nonce-created active ADMIN is intentionally not the configured
+    // owner. The summary is exact-owner-only, while role-authorized tabs remain.
+    expect(`${ids[0]}@example.test` === managementRuntime.ownerEmail).toBe(false);
+    const dashboard = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/dashboard' && response.request().method() === 'GET');
     await page.getByRole('link', { name: 'Админ-панель', exact: true }).click();
     await expect(page).toHaveURL(`${base}/admin`);
-    await expect(page.getByRole('heading', { name: 'Администрирование', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Панель администратора', level: 1, exact: true })).toBeVisible();
+    expect((await dashboard).status()).toBe(403);
+    await expect(page.getByRole('heading', { name: 'Сводка доступна только владельцу', level: 2, exact: true })).toBeVisible();
+    await expect(page.locator('[data-kpi]')).toHaveCount(0);
     const adminTabs = page.getByRole('navigation', { name: 'Разделы администратора' });
+    await expect(adminTabs.getByRole('link', { name: 'Обзор', exact: true })).toHaveAttribute('aria-current', 'page');
     await adminTabs.getByRole('link', { name: 'Помощь агентам' }).click();
     await expect(page.getByRole('heading', { name: 'Помощь агентам', exact: true })).toBeVisible();
     await expect(adminTabs.getByRole('link', { name: 'Помощь агентам' })).toHaveAttribute('aria-current', 'page');
@@ -95,7 +107,7 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     expect((await api('/api/auth/login', '', 'POST', { email: `${ids[1]}@example.test`, password })).status).toBe(401);
     expect((await api('/api/profile', b)).status).toBe(200);
     await page.reload(); await expect(aRow).toContainText('Заблокирован');
-    await aRow.getByRole('button', { name: 'Восстановить доступ', exact: true }).click();
+    await aRow.getByRole('button', { name: 'Снять блокировку', exact: true }).click();
     const restore = page.waitForResponse(response => new URL(response.url()).pathname === `/api/admin/users/${ids[1]}` && response.request().method() === 'POST');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Подтвердить', exact: true }).click();
     expect((await restore).status()).toBe(200); await expect(aRow).toContainText('Активен');
@@ -105,18 +117,18 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     expect((await api('/admin/users', newA)).status).toBe(307);
     // The server exposes only access-management fields to this administrator.
     const list = await page.evaluate(async () => (await (await fetch('/api/admin/users')).json()).users as Record<string, unknown>[]);
-    expect(list.every(row => Object.keys(row).sort().join(',') === 'accessExpiresAt,accessState,createdAt,displayName,email,id')).toBe(true);
+    expect(list.every(row => Object.keys(row).sort().join(',') === 'accessExpiresAt,accessState,createdAt,displayName,effectiveAccess,email,id')).toBe(true);
     // Exercise the new access/reset/deletion UI against the compiled real server.
     await aRow.getByLabel(`Срок доступа ${ids[1]}@example.test (МСК)`, { exact: true }).fill('2030-01-02T10:00');
     const deadlineResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/admin/users/${ids[1]}` && response.request().method() === 'POST');
     await aRow.getByRole('button', { name: 'Сохранить срок', exact: true }).click();
     expect((await deadlineResponse).status()).toBe(200);
-    await expect(aRow).toContainText('Доступ до');
+    await expect(aRow).toContainText('Ручной срок доступа: до');
     expect((await (await api('/api/access', newA)).json()).expiresAt).toBe('2030-01-02T07:00:00.000Z');
     const unlimitedResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/admin/users/${ids[1]}` && response.request().method() === 'POST');
-    await aRow.getByRole('button', { name: 'Бессрочный доступ', exact: true }).click();
+    await aRow.getByRole('button', { name: 'Снять ограничение по дате', exact: true }).click();
     expect((await unlimitedResponse).status()).toBe(200);
-    await expect(aRow.getByRole('status')).toContainText('Срок доступа обновлён');
+    await expect(aRow.getByRole('status')).toContainText('Ручной срок доступа обновлён');
     expect((await (await api('/api/access', newA)).json()).expiresAt).toBe(null);
     await bRow.getByRole('button', { name: 'Сбросить пароль', exact: true }).click();
     const resetLink = bRow.getByLabel('Одноразовая ссылка сброса', { exact: true });
@@ -159,5 +171,110 @@ test('ADMIN confirms block and restore without gaining USER content or reviving 
     await context.unrouteAll({ behavior: 'wait' }); await page.close();
     for (const cookie of cookies) await api('/api/auth/logout', cookie, 'POST').catch(() => {});
     await db.delete(users).where(inArray(users.id, ids)); await closeDb();
+  }
+});
+
+// Exercise the exact configured owner on a nonce-scoped disposable server.
+// Real compiled GET first; injected transient failures only for the UI recovery
+// contract. Production credentials/URLs and external provider calls are absent.
+test('configured owner sees real dashboard metrics and recovers without stale or false-zero values', async ({ page, context, managementRuntime }) => {
+  test.setTimeout(60_000);
+  const { base, ownerEmail, ownerPassword } = managementRuntime;
+  const db = getDb();
+  const metric = (name: string) => page.locator(`[data-kpi="${name}"] .admin-kpi-value`);
+  const refresh = page.getByRole('button', { name: 'Обновить сводку', exact: true });
+  const fetchDashboard = () => page.waitForResponse(r => new URL(r.url()).pathname === '/api/admin/dashboard' && r.request().method() === 'GET');
+  try {
+    await page.goto(`${base}/login`);
+    expect(await page.evaluate(async credentials => (await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(credentials) })).status, { email: ownerEmail, password: ownerPassword })).toBe(200);
+    const got = fetchDashboard(); await page.goto(`${base}/admin`); const response = await got;
+    expect(response.status()).toBe(200);
+    const data = await response.json();
+    const fmt = new Intl.NumberFormat('ru-RU');
+    const count = (n: number | null) => n === null ? 'Нет данных' : fmt.format(n);
+    const kopeks = data.billing.grossConfirmedKopeks as string | null;
+    const amount = kopeks === null ? 'Нет данных' : `${fmt.format(BigInt(kopeks) / BigInt(100))},${String(BigInt(kopeks) % BigInt(100)).padStart(2, '0')} ₽`;
+    await expect(metric('users')).toHaveText(count(data.users.registered));
+    await expect(metric('paid')).toHaveText(count(data.billing.recordedActivePaidUsers));
+    await expect(metric('gross')).toHaveText(amount);
+    await expect(metric('errors')).toHaveText(count(data.publications.currentFailedTargets));
+    await expect(page.locator('[data-dashboard-day]')).toHaveCount(7);
+    for (const [i, day] of data.publications.history.entries()) await expect(page.locator('[data-dashboard-day]').nth(i)).toHaveAttribute('data-dashboard-day', day.dayMoscow);
+    await expect(page.locator('[data-admin-direction]')).toHaveCount(9);
+    await expect(page.locator('[data-admin-direction="users"] a')).toHaveAttribute('href', '/admin/users');
+    await expect(page.locator('[data-admin-direction="billing"] a')).toHaveAttribute('href', '/admin/users');
+    await expect(page.locator('[data-admin-direction="publications"] a')).toHaveAttribute('href', '/admin/users');
+    await expect(page.locator('[data-admin-direction="analytics"] a')).toHaveAttribute('href', '#admin-kpis');
+    await expect(page.locator('[data-admin-direction="features"] a')).toHaveAttribute('href', '#admin-publications');
+    await expect(page.locator('[data-admin-direction="system"] a')).toHaveAttribute('href', '#admin-system-status');
+    await expect(page.locator('[data-admin-direction="promos"] a, [data-admin-direction="notifications"] a')).toHaveCount(0);
+    await expect(page.locator('[data-admin-system-status]')).toContainText('Redis');
+    await expect(page.locator('[data-admin-system-status]')).toContainText('Не подтверждено');
+    if (test.info().project.name === 'mobile') await page.setViewportSize({ width: 320, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // A real owner session remains active; only the selected GET is failed.
+    let fail = true;
+    await page.route('**/api/admin/dashboard', async route => { if (fail) await route.fulfill({ status: 503, json: { error: 'synthetic unavailable' } }); else await route.continue(); });
+    await refresh.click(); await expect(page.getByRole('heading', { name: 'Сводка временно недоступна' })).toBeVisible();
+    await expect(page.locator('[data-kpi]')).toHaveCount(0);
+    await expect(page.locator('[data-dashboard-day]')).toHaveCount(0);
+    await expect(page.locator('[data-status-sample]')).toHaveAttribute('data-status-sample', 'UNKNOWN');
+    await expect(page.locator('[data-admin-direction="analytics"] a')).toHaveCount(0);
+    fail = false; const recovered = fetchDashboard(); await refresh.click(); expect((await recovered).status()).toBe(200);
+    await expect(page.locator('[data-kpi]')).toHaveCount(4);
+    await page.unroute('**/api/admin/dashboard');
+    // Real audit access and navigation; use an isolated deterministic fixture for
+    // pagination, filter, malformed payload and denied UI states.
+    const auditResponse = page.waitForResponse(r => new URL(r.url()).pathname === '/api/admin/audit' && r.request().method() === 'GET');
+    await page.getByRole('link', { name: /Открыть журнал/ }).click();
+    expect((await auditResponse).status()).toBe(200);
+    await expect(page.getByRole('heading', { name: 'Журнал действий', exact: true })).toBeVisible();
+    const ref = 'a'.repeat(64), target = 'b'.repeat(64);
+    const events = Array.from({ length: 26 }, (_, i) => ({ operationId: randomUUID(), relatedOperationId: null, actorRef: ref, subjectRef: 'c'.repeat(64), targetUserRef: target, action: 'LIBRARY_EXPIRE', reason: 'CATALOG_EXPIRY', outcome: 'DB_COMMITTED', occurredAt: new Date(Date.UTC(2026, 11, 28, 12, 0, 0) - i * 1000).toISOString() }));
+    const cursor = `${events[24].occurredAt}@${events[24].operationId}`;
+    let mode: 'ready' | 'malformed' | 'denied' = 'ready'; const requests: URL[] = [];
+    await page.route('**/api/admin/audit?*', async route => {
+      const url = new URL(route.request().url()); requests.push(url);
+      if (mode === 'denied') return route.fulfill({ status: 401, json: { error: 'unauthorized' } });
+      if (mode === 'malformed') return route.fulfill({ status: 200, json: { events: [{ invalid: true }], nextCursor: null } });
+      const filtered = url.searchParams.has('action') || url.searchParams.has('actorRef') || url.searchParams.has('targetUserRef') || url.searchParams.has('outcome');
+      return route.fulfill({ status: 200, json: filtered ? { events: [events[25]], nextCursor: null } : url.searchParams.get('cursor') === cursor ? { events: [events[25]], nextCursor: null } : { events: events.slice(0, 25), nextCursor: cursor } });
+    });
+    await page.getByRole('button', { name: 'Обновить журнал' }).click();
+    await expect(page.locator('[data-audit-event]')).toHaveCount(25);
+    const next = page.locator('[data-audit-control="next"]'), previous = page.locator('[data-audit-control="previous"]');
+    await expect(previous).toBeDisabled(); await next.click();
+    await expect(page.locator('[data-audit-event]')).toHaveCount(1);
+    expect(requests.at(-1)?.searchParams.get('cursor')).toBe(cursor); await expect(next).toBeDisabled();
+    await previous.click(); await expect(page.locator('[data-audit-event]')).toHaveCount(25);
+    await page.locator('.admin-audit-codes summary').first().click();
+    await expect(page.locator('.admin-audit-codes').first()).toHaveAttribute('open', '');
+    await expect(page.locator('.admin-audit-codes').first()).toContainText(ref);
+    await page.locator('.admin-audit-advanced summary').click();
+    const actor = page.locator('[data-audit-filter="actorRef"]'); await actor.fill('not-a-code');
+    const before = requests.length; await page.getByRole('button', { name: 'Применить фильтры' }).click();
+    await expect(page.locator('[data-audit-filters]').getByRole('alert')).toContainText('Неверный фильтр'); expect(requests.length).toBe(before);
+    await actor.fill(ref); await page.locator('[data-audit-filter="targetUserRef"]').fill(target);
+    await page.locator('[data-audit-filter="action"]').selectOption('LIBRARY_EXPIRE');
+    await page.locator('[data-audit-filter="outcome"]').selectOption('DB_COMMITTED');
+    await page.getByRole('button', { name: 'Применить фильтры' }).click();
+    await expect(page.locator('[data-audit-event]')).toHaveCount(1);
+    expect(requests.at(-1)?.searchParams.get('actorRef')).toBe(ref);
+    expect(requests.at(-1)?.searchParams.get('targetUserRef')).toBe(target);
+    expect(requests.at(-1)?.searchParams.get('action')).toBe('LIBRARY_EXPIRE');
+    expect(requests.at(-1)?.searchParams.get('outcome')).toBe('DB_COMMITTED');
+    await page.getByRole('button', { name: 'Сбросить', exact: true }).click(); await expect(page.locator('[data-audit-event]')).toHaveCount(25);
+    expect(requests.at(-1)?.searchParams.has('actorRef')).toBe(false);
+    mode = 'malformed'; await page.getByRole('button', { name: 'Обновить журнал' }).click();
+    await expect(page.getByRole('heading', { name: 'Журнал временно недоступен' })).toBeVisible(); await expect(page.locator('[data-audit-event]')).toHaveCount(0);
+    mode = 'ready'; await page.getByRole('button', { name: 'Обновить журнал' }).click(); await expect(page.locator('[data-audit-event]')).toHaveCount(25);
+    mode = 'denied'; await page.getByRole('button', { name: 'Обновить журнал' }).click();
+    await expect(page.getByRole('heading', { name: 'Сессия истекла' })).toBeVisible(); await expect(page.locator('[data-audit-filters]')).toHaveCount(0); await expect(page.locator('[data-audit-event]')).toHaveCount(0);
+    await page.getByRole('link', { name: '← Обзор', exact: true }).click(); await expect(page).toHaveURL(`${base}/admin`);
+    await expect(page.locator('[data-kpi]')).toHaveCount(4);
+  } finally {
+    await context.unrouteAll({ behavior: 'wait' }); await page.close();
+    // Only the nonce owner inside the admitted disposable test database.
+    await db.delete(users).where(eq(users.email, ownerEmail)); await closeDb();
   }
 });

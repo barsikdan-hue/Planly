@@ -13,9 +13,10 @@ export function SocialIcon({ network, small = false }: {
 export function Socials({ networks }: {
     networks: Network[];
 }) { return <span className="social-stack">{networks.map(n => <SocialIcon key={n} network={n} small/>)}</span>; }
-export function StatusBadge({ status }: {
+export function StatusBadge({ status, label }: {
     status: Status;
-}) { const Icon = { draft: FileText, scheduled: Clock, published: Check, failed: AlertCircle, held: Pause }[status]; return <span className={`status-badge ${status}`}><Icon size={12}/>{statusNames[status]}</span>; }
+    label?: string;
+}) { const Icon = { draft: FileText, scheduled: Clock, published: Check, failed: AlertCircle, held: Pause }[status]; return <span className={`status-badge ${status}`}><Icon size={12}/>{label ?? statusNames[status]}</span>; }
 export function Card({ title, action, children, className = '' }: {
     title?: ReactNode;
     action?: ReactNode;

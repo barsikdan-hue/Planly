@@ -10,7 +10,7 @@ const original=globalThis.fetch;const mounted=[];
 afterEach(()=>{mounted.splice(0).forEach(h=>h.unmount());globalThis.fetch=original;});
 const empty=(provider='max',period=7)=>({provider,period,page:0,pageSize:20,eligibleCount:0,observedCount:0,total:null,totalOverflow:false,rows:[],asOf:'2026-10-08T12:00:00Z'});
 function find(node,label){if(!node||typeof node!=='object')return null;if(node.type==='button'&&node.props.children===label)return node;const children=Array.isArray(node)?node:node.props?.children;for(const child of Array.isArray(children)?children:[children]){const result=find(child,label);if(result)return result;}return null;}
-function mount(owner={id:'a',generation:{}}){const state={owner};const h=createHarness(()=>Analytics({ownerContext:state.owner}));mounted.push(h);h.render();return {h,state};}
+function mount(owner={id:'a',generation:{}},collectionViewerId='a'){const state={owner,collectionViewerId};const h=createHarness(()=>Analytics({ownerContext:state.owner,collectionViewerId:state.collectionViewerId}));mounted.push(h);h.render();return {h,state};}
 test('summary distinguishes observed zero and unavailable coverage without demo trends',()=>{
   const data={...empty(),eligibleCount:2,observedCount:1,total:0};const html=renderToStaticMarkup(AnalyticsSummary({data,loading:false,error:null}));
   assert.match(html,/0/);assert.match(html,/1 из 2/);assert.doesNotMatch(html,/12 840|Демонстрац|Сохранения|\+12,4/);
@@ -92,4 +92,30 @@ test('failed refresh retains measured zero and report date',async()=>{
  const html=renderToStaticMarkup(h.tree);
  assert.match(html,/предыдущий отчёт/);assert.match(html,/<strong>0<.strong>/);
  assert.match(html,/1 из 2/);assert.match(html,/Отчёт на/);
+});
+
+for(const scope of [null,'previous-owner'])test('no provider refresh for missing or stale server grant: '+scope,async()=>{
+  const requests=[];
+  globalThis.fetch=async(url,init)=>{requests.push(init?.method??'GET');const provider=String(url).includes('telegram')?'telegram':'max';return Response.json({...empty(provider),eligibleCount:1,...(provider==='max'?{observedCount:1,total:0}:{})});};
+  const {h}=mount({id:'agent',generation:{}},scope);await h.settle();
+  assert.deepEqual(requests,['GET']);assert.equal(find(h.tree,'Обновить просмотры'),null);
+  const max=renderToStaticMarkup(h.tree);assert.match(max,/<strong>0<.strong>/);assert.match(max,/В этом кабинете новые показатели не собираются/);
+  assert.match(max,/ВКонтакте.*статистика не собирается/);assert.doesNotMatch(max,/previous-owner/);
+  find(h.tree,'Telegram').props.onClick();h.render();await h.settle();
+  const telegram=renderToStaticMarkup(h.tree);assert.match(telegram,/<strong>—<.strong>/);assert.doesNotMatch(telegram,/сбор реакций ещё не дал данных/);
+  assert.deepEqual(requests,['GET','GET']);
+});
+test('VK shows its own metrics, no implicit provider refresh, and hides collection until explicitly enabled',async()=>{
+  let enabled=false;const requests=[];
+  globalThis.fetch=async(url,init)=>{requests.push({url,init});if(init?.method==='POST')return Response.json({checked:1,observed:1,unavailable:0,skipped:0,busy:false,nextPage:null});const provider=new URL(String(url),'http://fixture').searchParams.get('provider');return Response.json(provider==='vk'?{...empty('vk'),collectionEnabled:enabled}:empty(provider));};
+  const {h}=mount();await h.settle();
+  find(h.tree,'ВКонтакте').props.onClick();h.render();await h.settle();
+  const disabled=renderToStaticMarkup(h.tree);
+  assert.match(disabled,/Просмотры ВКонтакте/);assert.match(disabled,/Сбор просмотров ВКонтакте пока выключен/);
+  assert.equal(find(h.tree,'Обновить просмотры'),null);
+  assert.equal(requests.filter(x=>x.init?.method==='POST'&&JSON.parse(x.init.body).provider==='vk').length,0);
+  enabled=true;find(h.tree,'Telegram').props.onClick();h.render();await h.settle();find(h.tree,'ВКонтакте').props.onClick();h.render();await h.settle();
+  assert.ok(find(h.tree,'Обновить просмотры'));
+  await find(h.tree,'Обновить просмотры').props.onClick();await h.settle();
+  assert.equal(requests.filter(x=>x.init?.method==='POST'&&JSON.parse(x.init.body).provider==='vk').length,1);
 });

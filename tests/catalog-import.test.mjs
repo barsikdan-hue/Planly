@@ -72,3 +72,82 @@ test('catalog mutations satisfy the existing reverse-proxy same-origin guard', a
   } });
   assert.deepEqual(writes, ['/api/media', '/api/library-items', '/api/admin/shared-library/item']);
 });
+
+const expiry = '2030-01-31T21:00:00.000Z'; // 1 February 00:00 Moscow
+const beforeExpiry = () => Date.parse('2030-01-31T20:59:00.000Z');
+const atExpiry = () => Date.parse(expiry);
+async function writeManifest(f, value) {
+  f.manifest.items[0].expiresAt = value;
+  await writeFile(f.manifestPath, JSON.stringify(f.manifest));
+}
+function syntheticExpiryTransport(expiryReadback) {
+  const writes = [], reads = [];
+  return { writes, reads, fetchImpl: async (url, init = {}) => {
+    const path = new URL(url).pathname;
+    if (init.method !== 'POST') {
+      reads.push(path);
+      if (path === '/api/admin/shared-library') return Response.json({ sourceIds: ['item'], ...(expiryReadback === undefined ? {} : { expiryBySource: {item: expiryReadback} }) });
+      return Response.json(path === '/api/profile' ? {id:'admin'} : {});
+    }
+    writes.push({path, body: typeof init.body === 'string' ? JSON.parse(init.body) : null});
+    return Response.json(path === '/api/media' ? {id:'media'} : path === '/api/library-items' ? {id:'item'} : {shared:true});
+  }};
+}
+test('catalog exact expiry survives immutable package, share and readback; completed replay does not renew or re-share after expiry', async () => {
+  const f = await fixture(); await writeManifest(f, expiry);
+  const t = syntheticExpiryTransport(expiry);
+  const opts = {...f, apply:true, baseUrl:'https://planly.test', session:'synthetic-admin-session', fetchImpl:t.fetchImpl};
+  assert.equal((await importer.runCatalogImport({...opts, now:beforeExpiry})).complete,1);
+  assert.deepEqual(t.writes.at(-1),{path:'/api/admin/shared-library/item',body:{shared:true,expiresAt:expiry}});
+  assert.ok(t.reads.includes('/api/admin/shared-library'));
+  assert.equal((await importer.runCatalogImport({...opts, now:atExpiry})).complete,1);
+  assert.equal(t.writes.length,3);
+});
+test('catalog explicit evergreen null is sent and read back, legacy omission remains omission', async () => {
+  const f=await fixture(); await writeManifest(f,null);
+  const t=syntheticExpiryTransport(undefined);
+  await importer.runCatalogImport({...f, apply:true, baseUrl:'https://planly.test',session:'synthetic-admin-session',fetchImpl:t.fetchImpl});
+  assert.deepEqual(t.writes.at(-1).body,{shared:true,expiresAt:null});
+  assert.ok(t.reads.includes('/api/admin/shared-library'));
+  const old=await fixture(), oldT=syntheticExpiryTransport(undefined);
+  await importer.runCatalogImport({...old, apply:true,baseUrl:'https://planly.test',session:'synthetic-admin-session',fetchImpl:oldT.fetchImpl});
+  assert.deepEqual(oldT.writes.at(-1).body,{shared:true});
+});
+test('bad or expired deadline is rejected before upload and never becomes perpetual', async () => {
+  const f=await fixture(); let calls=0;
+  for(const value of [false,'2030-01-31','2030-02-31T21:00:00.000Z','2030-02-01T00:00:00+03:00','2030-01-31T21:00:00Z']){
+    await writeManifest(f,value);
+    await assert.rejects(importer.runCatalogImport({...f,now:beforeExpiry,fetchImpl:async()=>{calls++;throw Error('forbidden');}}),/INVALID_CATALOG_EXPIRY/);
+  }
+  await writeManifest(f,expiry);
+  await assert.rejects(importer.runCatalogImport({...f,now:atExpiry,fetchImpl:async()=>{calls++;throw Error('forbidden');}}),/CATALOG_EXPIRY_ELAPSED/);
+  assert.equal(calls,0);
+  const t=syntheticExpiryTransport(expiry);
+  await assert.rejects(importer.runCatalogImport({...f,apply:true,baseUrl:'https://planly.test',session:'synthetic-admin-session',now:atExpiry,fetchImpl:t.fetchImpl}),/CATALOG_EXPIRY_ELAPSED/);
+  assert.equal(t.writes.length,0);
+});
+test('expiry readback mismatch leaves durable owned source incomplete rather than falsely completed', async () => {
+  const f=await fixture(); await writeManifest(f,expiry);
+  const t=syntheticExpiryTransport(undefined);
+  await assert.rejects(importer.runCatalogImport({...f,apply:true,baseUrl:'https://planly.test',session:'synthetic-admin-session',now:beforeExpiry,fetchImpl:t.fetchImpl}),/CATALOG_EXPIRY_READBACK_MISMATCH/);
+  const journal=JSON.parse(await readFile(f.journalPath,'utf8'));
+  assert.equal(journal.items.L01.libraryId,'item');
+  assert.notEqual(journal.items.L01.complete,true);
+});
+test('deadline passing during upload preserves its receipt and avoids new source/share writes', async () => {
+  const f=await fixture(); await writeManifest(f,expiry);
+  const t=syntheticExpiryTransport(expiry); let time=beforeExpiry();
+  const fetchImpl=async (url, init)=>{
+    const result=await t.fetchImpl(url,init);
+    if(new URL(url).pathname==='/api/media') time=atExpiry();
+    return result;
+  };
+  const opts={...f,apply:true,baseUrl:'https://planly.test',session:'synthetic-admin-session',now:()=>time,fetchImpl};
+  await assert.rejects(importer.runCatalogImport(opts),/CATALOG_EXPIRY_ELAPSED/);
+  assert.deepEqual(t.writes.map(w=>w.path),['/api/media']);
+  const journal=JSON.parse(await readFile(f.journalPath,'utf8'));
+  assert.equal(journal.items.L01.media['image.png'].id,'media');
+  assert.equal(journal.items.L01.libraryId,undefined);
+  await assert.rejects(importer.runCatalogImport(opts),/CATALOG_EXPIRY_ELAPSED/);
+  assert.equal(t.writes.length,1);
+});
