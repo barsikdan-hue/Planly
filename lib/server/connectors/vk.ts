@@ -1,3 +1,4 @@
+import { requirePublicationEnabled } from '../publication-interlock.ts';
 import type { PublicationErrorType, PublishInput, PublishResult, SocialConnector } from './types.ts';
 import { validatePublicationContent } from '../../publication-content.ts';
 
@@ -98,11 +99,13 @@ function uploadDestination(value: unknown, token: string): URL | null {
   } catch { return null; }
 }
 
+
 export function createVkConnector(options: { getAccessToken: (socialAccountId: string, destinationId: string, bindingRevision?: number) => Promise<string>; fetchImpl?: typeof fetch; apiVersion?: string }): SocialConnector {
   const fetchImpl = options.fetchImpl ?? fetch;
   return {
     provider: 'VK',
     async publish(input: PublishInput): Promise<PublishResult> {
+      requirePublicationEnabled();
       if (input.provider !== 'VK' || !validDestination(input.destinationId) || typeof input.socialAccountId !== 'string' || !input.socialAccountId.trim()) return failure('VALIDATION', 'VK_ACCOUNT', 'Use a connected VK account and its negative community wall ID.');
       if (typeof input.publicationId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input.publicationId)) return failure('VALIDATION', 'VK_PUBLICATION_ID', 'VK requires a valid durable publication ID.');
       const media = input.media ?? [];

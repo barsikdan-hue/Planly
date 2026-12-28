@@ -62,7 +62,9 @@ export async function submitPendingCreation(storage: RecoveryStorage, ownerId: s
       const terminal = error.status===410 && error.body && typeof error.body==='object' && 'code' in error.body && error.body.code==='DECISION_RESULT_DELETED';
       const destinationDenied = error.status === 403 && error.body && typeof error.body === 'object' &&
         'code' in error.body && error.body.code === 'POST_DESTINATION_DENIED';
-      const rejected = pending.input.swipeReview ? sourceRejected || typedValidation || terminal : [400,404,422].includes(error.status) || sourceRejected || destinationDenied;
+      const publicationDenied = error.status === 503 && error.body && typeof error.body === 'object' &&
+        'code' in error.body && error.body.code === 'PUBLICATION_DISABLED' && 'commitApplied' in error.body && error.body.commitApplied === false;
+      const rejected = publicationDenied || (pending.input.swipeReview ? sourceRejected || typedValidation || terminal : [400,404,422].includes(error.status) || sourceRejected || destinationDenied);
       if ((!options.isCurrent || options.isCurrent()) && rejected) completePendingCreation(storage, ownerId, pending.key);
     }
     throw error;

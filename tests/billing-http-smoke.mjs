@@ -10,6 +10,9 @@ import { openAccountMail } from "../lib/server/auth/mail-envelope.ts";
 import { accountMailOutbox, accountEmailVerifications, billingEntitlements, billingInvoices, billingPayments, billingPeriods, users } from '../db/schema.ts';
 import { createOwnerSession, SESSION_COOKIE_NAME } from '../lib/server/auth/session.ts';
 
+import { requireHttpFixture } from '../tests/helpers/disposable-fixture.mjs';
+await requireHttpFixture();
+
 const database = new URL(process.env.DATABASE_URL || '');
 assert.ok(['localhost', '127.0.0.1'].includes(database.hostname) && database.pathname === '/planly_test');
 assert.ok(process.env.OWNER_EMAIL?.endsWith('@example.test'));
@@ -19,7 +22,7 @@ const publicOrigin = 'https://billing.example.test';
 const env = { ...process.env, PLANLY_PUBLIC_ORIGIN: publicOrigin,
   ACCOUNT_MAIL_ENCRYPTION_KEY: mailKey.toString('base64'), ACCOUNT_MAIL_KEY_VERSION: 'fixture', NODE_ENV: 'production',
   LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true',
-  LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_MERCHANT_LOGIN: 'lentaro-fixture',
+  LENTARO_LEGAL_FIXTURE: 'true', LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_MERCHANT_LOGIN: 'lentaro-fixture',
   ROBOKASSA_TEST_PASSWORD1: 'fixture-checkout-secret', ROBOKASSA_TEST_PASSWORD2: 'fixture-result-secret',
 };
 const db = getDb(), ids = [randomUUID(), randomUUID()];
@@ -47,7 +50,16 @@ try {
     method: 'POST', headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const signup = await auth('register', credentials);
+  const documents = await request('/api/legal');
+  assert.equal(documents.status, 200, 'isolated TEST documents');
+  const { terms, policy, pdConsent, marketingConsent } = await documents.json();
+  const legal = {
+    terms: { version: terms.version, hash: terms.hash, accepted: true },
+    policy: { version: policy.version, hash: policy.hash, read: true },
+    pdConsent: { version: pdConsent.version, hash: pdConsent.hash, accepted: false },
+    marketingConsent: { version: marketingConsent.version, hash: marketingConsent.hash, accepted: false },
+  };
+  const signup = await auth('register', { ...credentials, legal });
   assert.equal(signup.status, 202, 'registration');
   const [agent] = await db.select({ id: users.id }).from(users).where(eq(users.email, credentials.email));
   assert.ok(agent, 'registration persisted');
