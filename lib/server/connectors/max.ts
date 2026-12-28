@@ -1,3 +1,4 @@
+import { requirePublicationEnabled } from '../publication-interlock.ts';
 import type {ControlValidationResult,PublishInput,PublishResult,SocialConnector,PublicationErrorType} from './types.ts';
 import {validatePublicationContent} from '../../publication-content.ts';
 type Failure=Extract<PublishResult,{ok:false}>;
@@ -7,6 +8,7 @@ const failure=(errorType:PublicationErrorType,code:string,message:string):Failur
 const ambiguous=()=>failure('PERMANENT','AMBIGUOUS_DELIVERY','MAX delivery outcome is unknown. Check the destination before sending again.');
 const validId=(v:unknown)=>typeof v==='string'&&/^-?[1-9]\d{0,15}$/.test(v)&&Number.isSafeInteger(Number(v));
 const attachmentToken=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=8192;
+
 
 export function createMaxConnector(options:{token:string,fetcher?:typeof fetch,timeoutMs?:number}):SocialConnector & {
  validate(destinationId:string):Promise<{ok:true,destinationId:string,displayName:string}|Failure>;
@@ -86,6 +88,7 @@ export function createMaxConnector(options:{token:string,fetcher?:typeof fetch,t
    return {ok:true,destinationId,displayName:typeof chat.title==='string'?chat.title.slice(0,200):'MAX'};
   },
   async publish(input){
+   requirePublicationEnabled();
    const media=input.media??[];
    if(input.provider!=='MAX'||!validId(input.destinationId))return failure('VALIDATION','MAX_CONTENT','MAX requires a numeric destination.');
    const issue=validatePublicationContent('MAX',input.text,media.map(asset=>({...asset,byteSize:asset.bytes.length})));

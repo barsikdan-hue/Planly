@@ -10,6 +10,9 @@ import { users, sessions, posts, mediaAssets, libraryItems, socialAccounts } fro
 import { ensureOwner } from '../lib/server/auth/owner.ts';
 import { hashOwnerPassword } from '../lib/server/auth/password.ts';
 
+import { requireHttpFixture } from '../tests/helpers/disposable-fixture.mjs';
+await requireHttpFixture();
+
 const database = new URL(process.env.DATABASE_URL || '');
 const local = ['127.0.0.1', 'localhost'].includes(database.hostname) && database.pathname === '/planly_test';
 const docker = process.env.PLANLY_MULTIUSER_HTTP_TEST === 'isolated-ci' && database.hostname === 'postgres' && database.pathname === '/planly';
@@ -65,7 +68,7 @@ try {
   const list = (await listed.json()).users;
   assert.ok(list.some(row => row.id === ids[1]) && list.some(row => row.id === ids[2]), 'Registered colleagues included');
   assert.ok(!list.some(row => [owner.id, ids[0], ids[3]].includes(row.id)), 'Owner and ADMIN excluded');
-  for (const row of list) assert.deepEqual(Object.keys(row).sort(), ['accessExpiresAt', 'accessState', 'createdAt', 'displayName', 'email', 'id'], 'Minimal access-only DTO');
+  for (const row of list) assert.deepEqual(Object.keys(row).sort(), ['accessExpiresAt', 'accessState', 'createdAt', 'displayName', 'effectiveAccess', 'email', 'id'], 'Minimal access-only DTO');
   for (const id of [ids[0], ids[3], owner.id]) await status(await api(targetPath(id), admin, 'POST', { action: 'block' }), 403, 'Protected target');
   await status(await api(targetPath(`missing-${suffix}`), admin, 'POST', { action: 'block' }), 404, 'Unknown target');
   for (const forged of [{ userId: ids[1] }, { role: 'ADMIN' }, { accessState: 'ACTIVE' }]) await status(await api(targetPath(ids[2]), admin, 'POST', { action: 'block', ...forged }), 403, 'Forged mutation');

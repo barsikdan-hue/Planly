@@ -18,11 +18,14 @@ jobs:
       PLANLY_OWNER_EMAIL: owner@example.test
       PLANLY_OWNER_PASSWORD: isolated-ci-owner-password-2026
       PLANLY_SELF_HOST_TEST: isolated-ci
+      PLANLY_TEST_ALLOW_DESTRUCTIVE: disposable-fixture-v1
+      PLANLY_TEST_FIXTURE_PROFILE: self-host
+      COMPOSE_PROJECT_NAME: planly-qa-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22.13.0
+          node-version: 22.24.0
       - name: Initialize isolated test credentials
         run: printf '%s' "$PLANLY_OWNER_PASSWORD" | node --experimental-strip-types scripts/init-self-host.mjs --email "$PLANLY_OWNER_EMAIL"
       - name: Validate Compose
@@ -31,16 +34,27 @@ jobs:
         run: docker compose --env-file .env.self-host build
       - name: Start migrated web and publication worker
         run: docker compose --env-file .env.self-host up -d --wait --wait-timeout 120
+      - name: Mark only the fresh isolated self-host project
+        run: |
+          set -euo pipefail
+          marker=$(openssl rand -hex 32)
+          previous="$(docker compose --env-file .env.self-host exec -T postgres psql -U planly -d planly -At -v ON_ERROR_STOP=1 -c "SELECT pg_catalog.shobj_description(oid,'pg_database') FROM pg_catalog.pg_database WHERE datname='planly'")"
+          test -z "$previous"
+          docker compose --env-file .env.self-host exec -T postgres psql -U planly -d planly -v ON_ERROR_STOP=1 -c "COMMENT ON DATABASE planly IS '$marker'"
+          test "$(docker compose --env-file .env.self-host exec -T redis redis-cli -n 15 SET planly:qa:disposable-fixture "$marker" NX)" = OK
+          printf 'PLANLY_TEST_FIXTURE_ID=%s\n' "$marker" >> "$GITHUB_ENV"
       - name: Verify HTTP, media, persistence and scheduler recovery
         run: node tests/self-host-smoke.mjs
+      - name: Copy only the test admission module into the disposable recreated web container
+        run: docker cp tests/helpers/disposable-fixture.mjs "$(docker compose --env-file .env.self-host ps -q web):/app/disposable-fixture.mjs"
       - name: Verify ADMIN and USER isolation in the real self-host web
-        run: sed "s|from '../|from './|g" tests/multiuser-http-smoke.mjs | docker compose --env-file .env.self-host exec -T -e PLANLY_MULTIUSER_HTTP_TEST=isolated-ci -e PLANLY_MULTIUSER_BASE_URL=http://localhost:3000 -e PLANLY_OWNER_PASSWORD="$PLANLY_OWNER_PASSWORD" web node --experimental-strip-types --input-type=module
+        run: sed -e "s|from '../tests/helpers/disposable-fixture.mjs'|from './disposable-fixture.mjs'|g" -e "s|from '../|from './|g" tests/multiuser-http-smoke.mjs | docker compose --env-file .env.self-host exec -T -e PLANLY_TEST_ALLOW_DESTRUCTIVE -e PLANLY_TEST_FIXTURE_ID -e PLANLY_TEST_FIXTURE_PROFILE -e PLANLY_SELF_HOST_TEST -e PLANLY_MULTIUSER_HTTP_TEST=isolated-ci -e PLANLY_MULTIUSER_BASE_URL=http://localhost:3000 -e PLANLY_OWNER_PASSWORD="$PLANLY_OWNER_PASSWORD" web node --experimental-strip-types --input-type=module
       - name: Verify invite-only enrollment in the real self-host web
-        run: sed "s|from '../|from './|g" tests/invitations-http-smoke.mjs | docker compose --env-file .env.self-host exec -T -e PLANLY_MULTIUSER_HTTP_TEST=isolated-ci -e PLANLY_MULTIUSER_BASE_URL=http://localhost:3000 -e PLANLY_OWNER_PASSWORD="$PLANLY_OWNER_PASSWORD" web node --experimental-strip-types --input-type=module
+        run: sed -e "s|from '../tests/helpers/disposable-fixture.mjs'|from './disposable-fixture.mjs'|g" -e "s|from '../|from './|g" tests/invitations-http-smoke.mjs | docker compose --env-file .env.self-host exec -T -e PLANLY_TEST_ALLOW_DESTRUCTIVE -e PLANLY_TEST_FIXTURE_ID -e PLANLY_TEST_FIXTURE_PROFILE -e PLANLY_SELF_HOST_TEST -e PLANLY_MULTIUSER_HTTP_TEST=isolated-ci -e PLANLY_MULTIUSER_BASE_URL=http://localhost:3000 -e PLANLY_OWNER_PASSWORD="$PLANLY_OWNER_PASSWORD" web node --experimental-strip-types --input-type=module
       - name: Verify ADMIN user lifecycle and isolation in the real self-host web
-        run: sed "s|from '../|from './|g" tests/user-management-http-smoke.mjs | docker compose --env-file .env.self-host exec -T -e PLANLY_MULTIUSER_HTTP_TEST=isolated-ci -e PLANLY_MULTIUSER_BASE_URL=http://localhost:3000 -e PLANLY_OWNER_PASSWORD="$PLANLY_OWNER_PASSWORD" web node --experimental-strip-types --input-type=module
+        run: sed -e "s|from '../tests/helpers/disposable-fixture.mjs'|from './disposable-fixture.mjs'|g" -e "s|from '../|from './|g" tests/user-management-http-smoke.mjs | docker compose --env-file .env.self-host exec -T -e PLANLY_TEST_ALLOW_DESTRUCTIVE -e PLANLY_TEST_FIXTURE_ID -e PLANLY_TEST_FIXTURE_PROFILE -e PLANLY_SELF_HOST_TEST -e PLANLY_MULTIUSER_HTTP_TEST=isolated-ci -e PLANLY_MULTIUSER_BASE_URL=http://localhost:3000 -e PLANLY_OWNER_PASSWORD="$PLANLY_OWNER_PASSWORD" web node --experimental-strip-types --input-type=module
       - name: Verify shared library and independent private media in the real self-host web
-        run: sed "s|from '../|from './|g" tests/shared-library-http-smoke.mjs | docker compose --env-file .env.self-host exec -T -e PLANLY_SHARED_LIBRARY_HTTP_TEST=isolated-ci -e PLANLY_MULTIUSER_BASE_URL=http://localhost:3000 web node --experimental-strip-types --input-type=module
+        run: sed -e "s|from '../tests/helpers/disposable-fixture.mjs'|from './disposable-fixture.mjs'|g" -e "s|from '../|from './|g" tests/shared-library-http-smoke.mjs | docker compose --env-file .env.self-host exec -T -e PLANLY_TEST_ALLOW_DESTRUCTIVE -e PLANLY_TEST_FIXTURE_ID -e PLANLY_TEST_FIXTURE_PROFILE -e PLANLY_SELF_HOST_TEST -e PLANLY_SHARED_LIBRARY_HTTP_TEST=isolated-ci -e PLANLY_MULTIUSER_BASE_URL=http://localhost:3000 web node --experimental-strip-types --input-type=module
       - name: Package verified Next.js build with source
         run: |
           mkdir -p artifacts/release
@@ -80,7 +94,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22.13.0
+          node-version: 22.24.0
       - name: Require privately configured bot token
         run: node -e "if (!process.env.TELEGRAM_BOT_TOKEN) {console.error('Configure TELEGRAM_BOT_TOKEN in repository Actions secrets.'); process.exit(1)}"
       - name: Validate bot and test destination before building

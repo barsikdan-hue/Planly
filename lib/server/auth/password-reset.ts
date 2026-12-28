@@ -6,6 +6,7 @@ import { passwordResetTokens, sessions, users } from '../../../db/schema.ts';
 import { getOwnerEmail } from '../env.ts';
 import { hashOwnerPassword } from './password.ts';
 import type { AuthTransaction } from './admin.ts';
+import { revokePasswordResetCapabilities } from './reset-capabilities.ts';
 
 export const passwordResetInputSchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), password: z.string().min(12).max(128) }).strict();
 export class PasswordResetError extends Error {
@@ -29,9 +30,10 @@ export async function consumePasswordReset(raw: unknown) {
     const [user] = await tx.select().from(users).where(eq(users.id, reference.userId)).for('update');
     const [capability] = await tx.select().from(passwordResetTokens).where(and(eq(passwordResetTokens.tokenHash, tokenHash), eq(passwordResetTokens.userId, reference.userId))).for('update');
     if (!user || user.role !== 'USER' || !user.authInitialized || user.email.trim().toLowerCase() === getOwnerEmail() || !capability || capability.expiresAt.getTime() <= Date.now()) throw new PasswordResetError();
-    await tx.update(users).set({ passwordHash, sessionVersion: sql`${users.sessionVersion} + 1`, updatedAt: new Date() }).where(eq(users.id, user.id));
+    const now = new Date();
+    await tx.update(users).set({ passwordHash, sessionVersion: sql`${users.sessionVersion} + 1`, updatedAt: now }).where(eq(users.id, user.id));
     await tx.delete(sessions).where(eq(sessions.userId, user.id));
-    await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, user.id));
+    await revokePasswordResetCapabilities(tx, user.id, now);
   });
   return { ok: true };
 }
