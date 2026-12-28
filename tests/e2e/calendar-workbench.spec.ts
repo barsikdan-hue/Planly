@@ -105,3 +105,58 @@ test('calendar explicit slot selection keeps schedule and Moscow hour on expansi
   await expect(page.getByLabel('Дата публикации')).toHaveValue('2026-12-24');
   await expect(page.getByLabel('Время публикации МСК')).toHaveValue('18:00');
 });
+
+// The phone's auto pane is intentionally hidden. Its actual entry point is
+// New post (scheduled), not the desktop-only generic blank composer.
+test('calendar new-post path preserves changed schedule and recovered draft on both input profiles', async ({page}, info) => {
+  const mobile = info.project.name === 'mobile';
+  await page.clock.setFixedTime(new Date('2026-12-23T09:00:00Z'));
+  await page.goto('/#calendar');
+  const panel = page.getByRole('complementary', {name:'Редактор календаря'});
+  const newPost = page.getByRole('button', {name:'Новый пост',exact:true});
+  if (mobile) { await expect(panel).toBeHidden(); await newPost.tap(); }
+  else await newPost.click();
+  await expect(panel).toBeVisible();
+  await expect(panel.getByLabel('Дата публикации')).toHaveValue('2026-12-23');
+  await expect(panel.getByLabel('Время публикации МСК')).toHaveValue('10:00');
+  const text = 'Проверка нового поста из календаря';
+  await panel.getByLabel('Текст публикации',{exact:true}).fill(text);
+  await panel.getByLabel('Дата публикации').fill('2026-12-26');
+  await panel.getByLabel('Время публикации МСК').fill('17:45');
+  await panel.getByRole('button',{name:'Закрыть редактор календаря'}).click();
+  await expect(panel).toBeHidden();
+  const resume = page.locator('.calendar-heading').getByRole('button',{name:'Открыть редактор',exact:true});
+  if (mobile) await resume.tap(); else await resume.click();
+  const checkFields = async () => {
+    await expect(page.getByLabel('Дата публикации')).toHaveValue('2026-12-26');
+    await expect(page.getByLabel('Время публикации МСК')).toHaveValue('17:45');
+    await expect(page.getByLabel('Текст публикации',{exact:true})).toHaveValue(text);
+  };
+  await checkFields();
+  await panel.getByRole('button',{name:'Полный редактор',exact:true}).click();
+  const scheduled = page.getByRole('tab',{name:'Запланировать',exact:true});
+  const now = page.getByRole('tab',{name:'Сейчас',exact:true});
+  await expect(scheduled).toHaveAttribute('aria-selected','true');
+  await checkFields();
+  await page.reload();
+  await expect(scheduled).toHaveAttribute('aria-selected','true');
+  await checkFields();
+  if (mobile) await now.tap(); else await now.click();
+  await expect(now).toHaveAttribute('aria-selected','true');
+  await expect(page.getByLabel('Время публикации МСК')).toHaveCount(0);
+  await page.reload();
+  await expect(now).toHaveAttribute('aria-selected','true');
+  await expect(page.getByLabel('Текст публикации',{exact:true})).toHaveValue(text);
+  await expect(page.getByLabel('Время публикации МСК')).toHaveCount(0);
+  await page.goto('/#calendar');
+  // After reload the calendar pane is auto again. Recovery notice opens
+  // the existing editor without replacing the draft via New post.
+  const recovery = page.locator('.notice').filter({hasText:'Несохранённый пост восстановлен в этой вкладке.'});
+  await expect(recovery).toBeVisible();
+  if (mobile) await expect(panel).toBeHidden();
+  await recovery.getByRole('button',{name:'Открыть редактор',exact:true}).click();
+  await expect(now).toHaveAttribute('aria-selected','true');
+  await expect(page.getByLabel('Текст публикации',{exact:true})).toHaveValue(text);
+  await expect(page.getByLabel('Время публикации МСК')).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+});
