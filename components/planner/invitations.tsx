@@ -7,6 +7,19 @@ import Link from 'next/link.js';
 type Invitation = { id: string; email: string; status: string; expiresAt: string; createdAt: string };
 const states: Record<string, string> = { PENDING: 'Ожидает активации', ACCEPTED: 'Активировано', REVOKED: 'Отозвано', EXPIRED: 'Истекло' };
 
+type InvitationListResult = { kind: 'ready'; invitations: Invitation[] } | { kind: 'unauthorized' | 'forbidden' | 'error' | 'aborted' };
+async function readInvitations(signal?: AbortSignal): Promise<InvitationListResult> {
+  try {
+    const response = await fetch('/api/admin/invitations', { cache: 'no-store', signal });
+    if (signal?.aborted) return { kind: 'aborted' };
+    if (response.status === 401) return { kind: 'unauthorized' };
+    if (response.status === 403) return { kind: 'forbidden' };
+    if (!response.ok) return { kind: 'error' };
+    const body = await response.json();
+    if (signal?.aborted) return { kind: 'aborted' };
+    return Array.isArray(body?.invitations) ? { kind: 'ready', invitations: body.invitations } : { kind: 'error' };
+  } catch { return { kind: signal?.aborted ? 'aborted' : 'error' }; }
+}
 export function InvitationsEntry() {
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
@@ -27,25 +40,22 @@ export function Invitations() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const load = useCallback(async (signal?: AbortSignal) => {
-    if (signal?.aborted) return;
-    setListStatus('loading');
-    try {
-      const response = await fetch('/api/admin/invitations', { cache: 'no-store', signal });
-      if (signal?.aborted) return;
-      if (response.status === 401) { setListStatus('error'); redirectUnauthorized(); return; }
-      if (response.status === 403) { setListStatus('error'); window.location.assign('/'); return; }
-      if (!response.ok) throw new Error('Не удалось загрузить приглашения.');
-      const body = await response.json();
-      if (!Array.isArray(body?.invitations)) throw new Error('Некорректный список приглашений.');
-      if (!signal?.aborted) { setInvitations(body.invitations); setListStatus('ready'); }
-    } catch { if (!signal?.aborted) setListStatus('error'); }
+  const applyList = useCallback((result: InvitationListResult) => {
+    if (result.kind === 'aborted') return;
+    if (result.kind === 'unauthorized') { setListStatus('error'); redirectUnauthorized(); return; }
+    if (result.kind === 'forbidden') { setListStatus('error'); window.location.assign('/'); return; }
+    if (result.kind === 'error') { setListStatus('error'); return; }
+    if (result.kind === 'ready') { setInvitations(result.invitations); setListStatus('ready'); }
   }, []);
+  async function load() {
+    setListStatus('loading');
+    applyList(await readInvitations());
+  }
   useEffect(() => {
     const controller = new AbortController();
-    void load(controller.signal);
+    void readInvitations(controller.signal).then(result => { if (!controller.signal.aborted) applyList(result); });
     return () => controller.abort();
-  }, [load]);
+  }, [applyList]);
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (busy || listStatus !== 'ready') return;
     setBusy(true); setError(''); setNotice(''); setLink(''); setLinkId('');
