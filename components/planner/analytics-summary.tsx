@@ -4,7 +4,7 @@ import type {AnalyticsDto,AnalyticsProvider} from '../../lib/contracts/analytics
 import type {AnalyticsOwnerContext} from '../../lib/client/analytics-state';
 import {loadAnalytics} from '../../lib/client/planly-api';
 export function AnalyticsSummary({data,loading,error,provider='max',collecting=false}:{provider?:AnalyticsProvider;collecting?:boolean;data:AnalyticsDto|null;loading:boolean;error:string|null}) {
-  return <section className="analytics-real-summary" aria-live="polite"><p>{(data?.provider??provider)==='telegram'?'Реакции Telegram':'Просмотры MAX'} · накопительно</p>
+  return <section className="analytics-real-summary" aria-live="polite"><p>{(data?.provider??provider)==='telegram'?'Реакции Telegram':(data?.provider??provider)==='vk'?'Просмотры ВКонтакте':'Просмотры MAX'} · накопительно</p>
     {loading&&<p role="status">Загрузка статистики…</p>}{error&&<p role="alert">{error}</p>}
     {data && <>
       <strong>{data.observedCount > 0 && data.total != null ? data.total.toLocaleString('ru-RU') : '—'}</strong>

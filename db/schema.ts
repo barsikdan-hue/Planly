@@ -469,7 +469,7 @@ export const publicationMetrics = pgTable('publication_metrics', {
   remoteMessageId: text('remote_message_id').notNull(),
   destinationId: text('destination_id').notNull(),
   metric: text('metric').$type<AnalyticsMetric>().notNull(),
-  source: text('source').$type<'MAX_MESSAGE'|'TELEGRAM_AGGREGATE'>().notNull(),
+  source: text('source').$type<'MAX_MESSAGE'|'TELEGRAM_AGGREGATE'|'VK_WALL_POST'>().notNull(),
   value: bigint('value',{mode:'number'}),
   coverage: text('coverage').$type<MetricObservation['coverage']>().notNull().default('NO_DATA'),
   observedAt: timestamp('observed_at',{withTimezone:true,mode:'date'}),

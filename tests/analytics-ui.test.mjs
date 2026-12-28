@@ -105,3 +105,17 @@ for(const scope of [null,'previous-owner'])test('no provider refresh for missing
   const telegram=renderToStaticMarkup(h.tree);assert.match(telegram,/<strong>—<.strong>/);assert.doesNotMatch(telegram,/сбор реакций ещё не дал данных/);
   assert.deepEqual(requests,['GET','GET']);
 });
+test('VK shows its own metrics, no implicit provider refresh, and hides collection until explicitly enabled',async()=>{
+  let enabled=false;const requests=[];
+  globalThis.fetch=async(url,init)=>{requests.push({url,init});if(init?.method==='POST')return Response.json({checked:1,observed:1,unavailable:0,skipped:0,busy:false,nextPage:null});const provider=new URL(String(url),'http://fixture').searchParams.get('provider');return Response.json(provider==='vk'?{...empty('vk'),collectionEnabled:enabled}:empty(provider));};
+  const {h}=mount();await h.settle();
+  find(h.tree,'ВКонтакте').props.onClick();h.render();await h.settle();
+  const disabled=renderToStaticMarkup(h.tree);
+  assert.match(disabled,/Просмотры ВКонтакте/);assert.match(disabled,/Сбор просмотров ВКонтакте пока выключен/);
+  assert.equal(find(h.tree,'Обновить просмотры'),null);
+  assert.equal(requests.filter(x=>x.init?.method==='POST'&&JSON.parse(x.init.body).provider==='vk').length,0);
+  enabled=true;find(h.tree,'Telegram').props.onClick();h.render();await h.settle();find(h.tree,'ВКонтакте').props.onClick();h.render();await h.settle();
+  assert.ok(find(h.tree,'Обновить просмотры'));
+  await find(h.tree,'Обновить просмотры').props.onClick();await h.settle();
+  assert.equal(requests.filter(x=>x.init?.method==='POST'&&JSON.parse(x.init.body).provider==='vk').length,1);
+});
