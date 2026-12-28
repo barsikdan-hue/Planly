@@ -1,0 +1,2 @@
+ALTER TABLE "shared_library_items" ADD COLUMN "expires_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "shared_library_items_expiry_idx" ON "shared_library_items" USING btree ("expires_at");

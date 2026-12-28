@@ -5,7 +5,7 @@ import { accountDeletionTasks, billingEntitlements, billingInvoices, mediaAssets
   publications, userInvitations, users } from '../../../db/schema.ts';
 import type { AuthTransaction } from './admin.ts';
 import { getObjectStorage, type ObjectStorage } from '../storage.ts';
-import { getPublicationQueue } from '../scheduler/queue.ts';
+import { removePublicationJobConfirmed } from '../scheduler/queue.ts';
 
 export class AccountDeletionConflictError extends Error {}
 // Caller holds ADMIN then eligible target USER locks and has confirmed its email.
@@ -38,15 +38,7 @@ export async function prepareAccountDeletion(tx: AuthTransaction, userId: string
 }
 type QueueCleanup = (changes: { publicationId: string; action: 'remove' }[]) => Promise<void>;
 async function removeDeletionJobs(changes: { publicationId: string }[]) {
-  const queue = getPublicationQueue();
-  for (const { publicationId } of changes) {
-    const job = await queue.getJob(publicationId);
-    if (job) {
-      if (await job.getState() === 'active') throw new Error('Deletion job still active');
-      await job.remove();
-    }
-    if (await queue.getJob(publicationId)) throw new Error('Deletion job absence unconfirmed');
-  }
+  for (const { publicationId } of changes) await removePublicationJobConfirmed(publicationId);
 }
 export async function processAccountDeletionTasks(storage?: ObjectStorage, queueCleanup: QueueCleanup = removeDeletionJobs): Promise<number> {
   const tasks = await getDb().select().from(accountDeletionTasks).limit(20);

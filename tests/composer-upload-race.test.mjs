@@ -32,6 +32,8 @@ function editor({ quick = false, scheduled = false, saving = false, accounts = {
   const uploads = [];
   const submissions = [];
   const harness = createHarness(() => Composer({ draft, quick, saving, accounts, media: [],
+    previewAccounts: [{ id: 'fixture-tg', provider: 'telegram', providerAccountId: '-100123',
+      displayName: 'Fixture Telegram', enabled: accounts.telegram, connectionStatus: 'CONNECTED' }],
     upload(files) { const batch = deferred(); uploads.push({ ...batch, files }); return batch.promise; },
     setDraft(update) { draft = typeof update === 'function' ? update(draft) : update; },
     save(post, status) { submissions.push({ kind: status, mediaIds: [...post.mediaIds] }); },
@@ -73,7 +75,21 @@ for (const [quick, scheduled] of [[false, false], [false, true], [true, false]])
       assert.deepEqual(value.draft.mediaIds, ['existing', 'manual', `batch${first}`, `batch${1 - first}`]);
       for (const action of value.actions()) {
         assert.ok(!action.props.disabled);
+        const before = value.submissions.length;
         action.props.onClick();
+        if (text(action) === 'Опубликовать сейчас') {
+          assert.equal(value.submissions.length, before, 'opening the confirmation does not submit');
+          await value.harness.settle();
+          const dialogs = findAll(value.harness.tree, node => node.props?.open === true && text(node).includes('Отправить пост сейчас?'));
+          assert.equal(dialogs.length, 1);
+          assert.ok(text(dialogs[0]).includes('Fixture Telegram (-100123)'), 'show the exact target');
+          const confirms = findAll(dialogs[0], node => typeof node.props?.onClick === 'function' && text(node) === 'Отправить сейчас');
+          assert.equal(confirms.length, 1);
+          assert.equal(confirms[0].props.disabled, false);
+          confirms[0].props.onClick();
+          assert.equal(value.submissions.at(-1)?.kind, 'now');
+        }
+        assert.equal(value.submissions.length, before + 1);
       }
       assert.equal(value.submissions.length, 2);
       for (const submission of value.submissions) assert.deepEqual(submission.mediaIds, value.draft.mediaIds);

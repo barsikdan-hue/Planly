@@ -1,3 +1,4 @@
+import { PublicationDisabledError, requirePublicationEnabled } from './publication-interlock.ts';
 import {createHash,randomUUID} from 'node:crypto';
 import { BillingWriteDenied, requireBillingWrite } from './billing/access.ts';
 import {and,eq} from 'drizzle-orm';
@@ -83,6 +84,7 @@ export async function commitSharedFeedDecision(request:Request,raw:unknown,optio
    await requireBillingWrite(tx,userId);
    let personalItemId:string|null=null,postId:string|null=null,scheduledAt:Date|null=null;
    if(input.decision==='LIKE'){
+    requirePublicationEnabled();
     const approval=input.approval;
     await requirePlannerAccounts(tx,userId,approval.providers,true);
     if(Date.parse(approval.scheduledAt)<Date.now()+60_000 || (await occupiedSlotMinutes(tx,userId,{providers:approval.providers})).has(slotMinuteKey(approval.scheduledAt)))throw new PlannerSlotConflictError();
@@ -139,7 +141,7 @@ export async function commitSharedFeedDecision(request:Request,raw:unknown,optio
   else{
    const cleanup=await Promise.allSettled(destinations.map(key=>getObjectStorage().delete(key,AbortSignal.timeout(30_000))));
    if(cleanup.some(row=>row.status==='rejected'))failure(502,'SHARED_FEED_CLEANUP_FAILED','Decision failed and storage cleanup is incomplete; retry the same operation');
-   if(error instanceof SharedLibraryError || error instanceof UnauthorizedError || error instanceof ForbiddenError || error instanceof BillingWriteDenied || error instanceof ZodError || error instanceof PublicationContentError || error instanceof PlannerAccountUnavailableError || error instanceof PlannerSlotConflictError)throw error;
+   if(error instanceof PublicationDisabledError || error instanceof SharedLibraryError || error instanceof UnauthorizedError || error instanceof ForbiddenError || error instanceof BillingWriteDenied || error instanceof ZodError || error instanceof PublicationContentError || error instanceof PlannerAccountUnavailableError || error instanceof PlannerSlotConflictError)throw error;
    if(deadline?.aborted)failure(504,'SHARED_FEED_TIMEOUT','Storage copy exceeded 60 seconds; retry the same operation');
    failure(502,'SHARED_FEED_FAILED','The decision could not be saved; retry the same operation');
   }
