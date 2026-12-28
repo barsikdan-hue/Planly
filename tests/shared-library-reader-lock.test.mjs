@@ -79,7 +79,10 @@ function model(mode){
    const context=als.getStore(),tx={id:++sequence,label:context.label,held:new Map(),inserts:[],deletes:[],updates:[]};
    tx.select=fields=>select(tx,fields);
    tx.insert=t=>({values:async value=>{const rows=Array.isArray(value)?value:[value];for(const row of rows)tx.inserts.push({table:t._table,row});mark('insert',{table:t._table,count:rows.length});}});
-   tx.delete=t=>({where:async pred=>{tx.deletes.push({table:t._table,pred});mark('delete',{table:t._table});}});
+   tx.delete=t=>({where:pred=>{
+    const execute=()=>{const affected=visible(tx,t._table).filter(pred);tx.deletes.push({table:t._table,pred});mark('delete',{table:t._table});return affected;};
+    return {then(ok,bad){return Promise.resolve().then(execute).then(ok,bad);},returning(fields){return Promise.resolve().then(execute).then(rows=>rows.map(row=>Object.fromEntries(Object.entries(fields).map(([field,column])=>[field,row[column.name]]))));}};
+   }});
    tx.update=t=>({set:value=>({where:async pred=>{tx.updates.push({table:t._table,value,pred});mark('update',{table:t._table});}})});
    active.add(tx);
    return als.run({...context,tx},async()=>{
@@ -118,7 +121,7 @@ function model(mode){
  };
  const service=evaluate('lib/server/shared-library.ts',{
   ...common,'../contracts/shared-library.ts':{sharedLibraryCopyInputSchema:{parse:x=>x},sharedLibraryOperationKeySchema:{parse:x=>x}},
-  './auth/admin.ts':admin,'./storage.ts':{getObjectStorage:()=>storage,readMediaObjectBytes:async key=>{
+  './auth/admin.ts':admin,'./auth/admin-audit.ts':{withAuditedAdmin:(request,_operationId,work)=>admin.withAdmin(request,async(tx,actor)=>(await work(tx,actor)).result)},'./storage.ts':{getObjectStorage:()=>storage,readMediaObjectBytes:async key=>{
    mark('GET-begin',{locks:lockSnapshot(),active:active.size});
    if(mode==='GET-held'&&als.getStore().label==='A'){await storageGate.promise;}
    mark('GET-end');return objects.get(key);

@@ -7,6 +7,7 @@ import { sharedLibraryCopyInputSchema, sharedLibraryOperationKeySchema, type Sha
 import { requireApiOwner, requestCookie, UnauthorizedError } from './auth/owner.ts';
 import { SESSION_COOKIE_NAME, sessionTokenHash } from './auth/session.ts';
 import { withAdmin, type AuthTransaction } from './auth/admin.ts';
+import { withAuditedAdmin } from './auth/admin-audit.ts';
 import { getObjectStorage, readMediaObjectBytes } from './storage.ts';
 import { apiError, json } from './http.ts';
 import { hasManualAccess } from '../manual-access.ts';
@@ -137,13 +138,17 @@ export async function listAdminSharedLibrary(request: Request): Promise<string[]
     .innerJoin(libraryItems,eq(sharedLibraryItems.sourceId,libraryItems.id)).where(eq(libraryItems.userId,userId)).orderBy(asc(sharedLibraryItems.sourceId))).map(s=>s.sourceId));
 }
 export async function setLibraryShared(request: Request, sourceId: string, shared: boolean): Promise<void> {
-  await withAdmin(request,async(tx,userId)=>{
+  await withAuditedAdmin(request,randomUUID(),async(tx,userId)=>{
     const [source]=await tx.select().from(libraryItems).where(and(eq(libraryItems.id,sourceId),eq(libraryItems.userId,userId))).for('update');
     if(!source)unavailable();
+    let changed:{id:string}[];
     if(shared){
       if(source.status!=='READY')throw new SharedLibraryError(409,'SHARED_SOURCE_NOT_READY','Only READY materials can be shared');
-      await tx.insert(sharedLibraryItems).values({id:randomUUID(),sourceId}).onConflictDoNothing({target:sharedLibraryItems.sourceId});
-    }else await tx.delete(sharedLibraryItems).where(eq(sharedLibraryItems.sourceId,sourceId));
+      changed=await tx.insert(sharedLibraryItems).values({id:randomUUID(),sourceId}).onConflictDoNothing({target:sharedLibraryItems.sourceId}).returning({id:sharedLibraryItems.id});
+    }else{
+      changed=await tx.delete(sharedLibraryItems).where(eq(sharedLibraryItems.sourceId,sourceId)).returning({id:sharedLibraryItems.id});
+    }
+    return {result:undefined,event:{action:shared?'LIBRARY_SHARE':'LIBRARY_UNSHARE',subjectId:source.id,reason:'CATALOG_CHANGE',outcome:changed.length?'DB_COMMITTED':'NO_CHANGE'}};
   });
 }
 type CopyReceipt = typeof sharedLibraryCopyReceipts.$inferSelect;

@@ -7,8 +7,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { eq, or, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { getDb, getPool, closeDb } from '../db/index.ts';
-import { users, sessions, libraryItems, libraryItemMedia, mediaAssets, mediaUploadIntents, posts, publications, postTargets, sharedLibraryCopyReceipts } from '../db/schema.ts';
+import { users, sessions, libraryItems, libraryItemMedia, mediaAssets, mediaUploadIntents, posts, publications, postTargets, sharedLibraryCopyReceipts, adminAuditEvents } from '../db/schema.ts';
 import { createOwnerSession } from '../lib/server/auth/session.ts';
+import { adminAuditUserRef } from '../lib/server/auth/admin-audit.ts';
 import { hashOwnerPassword } from '../lib/server/auth/password.ts';
 import { resetServerEnvForTests } from '../lib/server/env.ts';
 import { updateLibraryItem, deleteLibraryItem, listLibraryItems } from '../lib/server/library-items.ts';
@@ -86,6 +87,21 @@ beforeEach(async()=>{
 });
 after(async()=>{await db.delete(posts);await db.delete(users);await closeDb();await new Promise<void>(resolve=>server.close(()=>resolve()));resetServerEnvForTests();});
 
+test('native shared catalog records four exact audit outcomes without raw identifiers',async()=>{
+  const actorRef=adminAuditUserRef(owners[0]);
+  const before=await db.select({id:adminAuditEvents.operationId}).from(adminAuditEvents).where(eq(adminAuditEvents.actorRef,actorRef));
+  const existing=new Set(before.map(row=>row.id));
+  for (const shared of [true,true,false,false]) assert.equal((await share('source-one',shared)).status,200);
+  assert.equal((await share('a-private',true)).status,404);
+  const added=(await db.select().from(adminAuditEvents).where(eq(adminAuditEvents.actorRef,actorRef))).filter(row=>!existing.has(row.operationId));
+  assert.equal(added.length,4);
+  assert.deepEqual(added.map(row=>row.action+':'+row.outcome).sort(),[
+    'LIBRARY_SHARE:DB_COMMITTED','LIBRARY_SHARE:NO_CHANGE','LIBRARY_UNSHARE:DB_COMMITTED','LIBRARY_UNSHARE:NO_CHANGE',
+  ]);
+  assert.equal(new Set(added.map(row=>row.subjectRef)).size,1);
+  assert.ok(added.every(row=>row.targetUserRef===null&&row.reason==='CATALOG_CHANGE'&&/^[a-f0-9]{64}$/.test(row.subjectRef)));
+  assert.ok(!JSON.stringify(added).includes('source-one'));
+});
 test('explicit ADMIN publication uses opaque share identity and exposes only selected ordered previews',async()=>{
   await fixtureMedia();assert.deepEqual(await catalog(),[]);
   const id=await published();assert.notEqual(id,'source-one');
