@@ -26,12 +26,14 @@ const next = path.join(sourceRoot, 'node_modules/next/dist/bin/next');
 function build(stage) {
   const result = spawnSync(process.execPath, [next, 'build'], {cwd: project, encoding: 'utf8', env: {...process.env, NODE_ENV: 'production'}, maxBuffer: 4 * 1024 * 1024, timeout: 240000});
   assert.equal(result.status, 0, `CSS_CACHE_BUILD_FAILED_${stage}`);
-  const verification = spawnSync(process.execPath, [checker], {cwd: project, encoding: 'utf8', timeout: 10000});
+  const verification = spawnSync(process.execPath, [checker, '--diagnostic-compiler-root', sourceRoot], {cwd: project, encoding: 'utf8', timeout: 10000});
   assert.ok([0, 1].includes(verification.status), 'CSS_CACHE_VERIFIER_FAILED');
   return JSON.parse(verification.stdout);
 }
 await writeFile(cssPath, baseline);
 const old = build('BASELINE');
+console.log(JSON.stringify({code: 'CSS_CACHE_DIAGNOSTIC_BASELINE', old}));
+assert.equal(old.code, 'ANALYTICS_CSS_MISSING');
 assert.equal(old.checks.controlsLayout, true);
 assert.equal(old.checks.schedulingLayout, false);
 await cp(path.join(project, '.next/cache'), path.join(experiment, 'cache'), {recursive: true});

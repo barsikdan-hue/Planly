@@ -1,3 +1,5 @@
+import './helpers/require-disposable-fixture.ts';
+import { testEvidence } from './helpers/legal-fixture.ts';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -35,9 +37,9 @@ test('account actions reserve owner, issue one proof, and reset without unblocki
     return token;
   };
   try {
-    assert.deepEqual(await registerAccount(ownerEmail, password, config), { accepted: true });
+    assert.deepEqual(await registerAccount(ownerEmail, password, config, testEvidence()), { accepted: true });
     assert.deepEqual(await db.select({ id: users.id, updatedAt: users.updatedAt }).from(users).where(eq(users.email, ownerEmail)), ownerBefore);
-    await Promise.all([registerAccount(email, password, config), registerAccount(email.toUpperCase(), password, config)]);
+    await Promise.all([registerAccount(email, password, config, testEvidence()), registerAccount(email.toUpperCase(), password, config, testEvidence())]);
     const owners = await db.select().from(users).where(eq(users.email, email));
     assert.equal(owners.length, 1);
     const id = owners[0].id;

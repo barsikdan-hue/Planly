@@ -1,3 +1,4 @@
+import { requirePublicationEnabled } from './publication-interlock.ts';
 import { and, asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { getDb } from '../../db/index.ts';
@@ -35,6 +36,10 @@ export async function reconcilePostPublicationsInTx(
     .from(postTargets)
     .innerJoin(socialAccounts, eq(postTargets.socialAccountId, socialAccounts.id))
     .where(and(eq(postTargets.postId, postId), eq(socialAccounts.userId, userId)));
+
+  // Common transactional boundary (including batch, shared feed and scheduling plans).
+  // Throw before creating work; the caller's Post/targets/receipts roll back together.
+  if (post.status === 'READY' && targetRows.some(({ target }) => target.active && target.scheduledAt)) requirePublicationEnabled();
 
   const publicationRows = await tx.select().from(publications)
     .where(and(eq(publications.postId, postId), eq(publications.userId, userId)));

@@ -25,3 +25,6 @@ overrides:
   browserslist: 4.28.7
   fast-uri: 3.1.9
   source-map-js: 1.2.2
+  'recharts@3.8.0>es-toolkit': 1.53.1
+  '@babel/core@7.29.6>semver': 6.3.2
+  '@babel/helper-compilation-targets@7.28.6>semver': 6.3.2

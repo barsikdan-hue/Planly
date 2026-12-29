@@ -1,3 +1,4 @@
+import { requireDisposableFixture } from '../helpers/disposable-fixture.mjs';
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -13,6 +14,7 @@ test.use({trace:'off',screenshot:'off',video:'off'});
 process.env.PLAYWRIGHT_NO_COPY_PROMPT='1';
 
 test('delayed real A logout cannot remove the newer B browser session cookie',async({page,context},info)=>{
+  await requireDisposableFixture();
   const database=new URL(process.env.DATABASE_URL??'');
   expect(['localhost','127.0.0.1'].includes(database.hostname)&&database.pathname==='/planly_test').toBe(true);
   const suffix=randomUUID(),ids=[`browser-a-${suffix}`,`browser-b-${suffix}`],password='browser-fixture-password';

@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   const { kind } = readM2Features();
   if (kind === 'LEGACY') return reply({ error: 'Не найдено.' }, 404);
   const config = readCheckoutConfig();
-  if (kind !== 'ENFORCED' || !config) return reply({ error: 'Оплата временно недоступна.' }, 503);
+  if (kind !== 'ENFORCED' || !config || config.mode !== 'TEST') return reply({ error: 'Оплата временно недоступна.' }, 503);
   try {
     const user = await requireApiOwner(request);
     const input = inputSchema.parse(await readBoundedJson(request.body, 1024));
