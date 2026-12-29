@@ -65,7 +65,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                 <h2 id="dashboard-upcoming-title">Ближайшие публикации</h2>
                 <button className="dashboard-link" onClick={() => navigate('calendar')}>Открыть календарь</button>
             </div>
-            {drafts.size > 0 && <p className="draft-notice">Черновики с датой без отправки за эти 7 дней: {drafts.size}. Чтобы они вышли, открой каждый в календаре и запланируй публикацию.</p>}
+            {drafts.size > 0 && <p className="draft-notice">Черновики с датой без отправки за эти 7 дней: {drafts.size}. Они видны в календаре и не будут отправлены автоматически.</p>}
             {upcoming.length ? <ul className="dashboard-posts">{upcoming.map(post => {
                 const asset = orderedPostMedia(post.mediaIds, media)[0];
                 const title = post.title?.trim() || post.text.split('\n')[0] || 'Без названия';
