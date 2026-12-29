@@ -82,13 +82,19 @@ export async function startVkOAuth(userId: string, accountId: string, intendedCo
     await client.query('INSERT INTO vk_oauth_intents(state_hash,user_id,account_id,community_id,ciphertext,iv,tag,key_version,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [hashState(state), userId, accountId, community, envelope.ciphertext, envelope.iv, envelope.tag, envelope.keyVersion, new Date(Date.now() + 10 * 60_000)]);
     await client.query('COMMIT');
     const url = new URL('https://id.vk.ru/authorize');
-    url.search = new URLSearchParams({ response_type: 'code', client_id: config.clientId, redirect_uri: config.redirectUri, state, scope: consent === 'video' ? 'wall photos video' : 'wall photos', code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') }).toString();
+    // The independently provisioned accept app needs groups permission to prove
+    // administration via groups.get. Keep ordinary production/legacy consent and
+    // refresh credentials unchanged; only the explicit dedicated accept pilot widens consent.
+    const groupsPilot = vkVideoConsentPilotEnabled() && config.clientId === '55005460' &&
+      config.redirectUri === 'https://accept.lentaro.ru/api/social-accounts/vk/callback';
+    const scope = ['wall', 'photos', ...(groupsPilot ? ['groups'] : []), ...(consent === 'video' ? ['video'] : [])].join(' ');
+    url.search = new URLSearchParams({ response_type: 'code', client_id: config.clientId, redirect_uri: config.redirectUri, state, scope, code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') }).toString();
     return { authorizationUrl: url.toString() };
   });
 }
 
 type IntentRow = { state_hash: string; user_id: string; account_id: string; community_id: string; ciphertext: string; iv: string; tag: string; key_version: string; expires_at: Date };
-export async function completeVkOAuth(userId: string, input: { state: string; code: string; deviceId: string }, validateCommunity: (token: string, communityId: string) => Promise<{ destinationId: string; displayName: string }>): Promise<'connected' | 'video-consent'> {
+export async function completeVkOAuth(userId: string, input: { state: string; code: string; deviceId: string }, validateCommunity: (token: string, communityId: string, groupScopeGranted: boolean) => Promise<{ destinationId: string; displayName: string }>): Promise<'connected' | 'video-consent'> {
   if (!input.state || input.state.length > 256 || !input.code || input.code.length > 16000 || !input.deviceId || input.deviceId.length > 16000) throw new VkOAuthError('STATE', { stage: 'CALLBACK', reason: 'INVALID_RESPONSE' });
   let stage: VkOAuthDiagnostic['stage'] = 'OAUTH_INTENT';
   try {
@@ -116,7 +122,7 @@ export async function completeVkOAuth(userId: string, input: { state: string; co
       if (wantsVideo && !grant.scopes.includes('video')) throw new VkOAuthError('AUTH', { stage: 'GRANT_VALIDATION', reason: 'MISSING_PUBLISHING_SCOPES' });
       stage = 'COMMUNITY_VALIDATION';
       let destination: { destinationId: string; displayName: string };
-      try { destination = await validateCommunity(grant.accessToken, intent.community_id); } catch { throw new VkOAuthError('AUTH'); }
+      try { destination = await validateCommunity(grant.accessToken, intent.community_id, grant.scopes.includes('groups')); } catch { throw new VkOAuthError('AUTH'); }
       if (destination.destinationId !== `-${intent.community_id}` || !destination.displayName || destination.displayName.length > 512) throw new VkOAuthError('VALIDATION');
       stage = 'CREDENTIAL_PERSISTENCE';
       const envelope = sealVkPayload({ accessToken: grant.accessToken, refreshToken: grant.refreshToken, deviceId: input.deviceId, scopes: grant.scopes }, { accountId, provider: 'VK', purpose: 'CREDENTIALS' }, config);

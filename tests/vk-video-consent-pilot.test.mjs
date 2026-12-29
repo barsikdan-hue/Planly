@@ -9,7 +9,7 @@ const flag='LENTARO_VK_VIDEO_CONSENT_PILOT';
 async function scenario(opts, exercise) {
   const account={id:'fixture-account',user_id:'fixture-owner',provider:'VK',enabled:true,connection_status:'CONNECTED',provider_account_id:'-123',binding_revision:7,...opts.account};
   const globals=globalThis, savedPool=globals.__planlyPool, savedFetch=globals.fetch;
-  const env={VK_CLIENT_ID:'123456',VK_SERVICE_TOKEN:'synthetic-fixture-only',VK_REDIRECT_URI:opts.redirect??'https://accept.lentaro.ru/api/social-accounts/vk/callback',VK_CREDENTIAL_ENCRYPTION_KEY:randomBytes(32).toString('base64'),VK_CREDENTIAL_KEY_VERSION:'1',[flag]:opts.pilot??'true'};
+  const env={VK_CLIENT_ID:opts.clientId??'123456',VK_SERVICE_TOKEN:'synthetic-fixture-only',VK_REDIRECT_URI:opts.redirect??'https://accept.lentaro.ru/api/social-accounts/vk/callback',VK_CREDENTIAL_ENCRYPTION_KEY:randomBytes(32).toString('base64'),VK_CREDENTIAL_KEY_VERSION:'1',[flag]:opts.pilot??'true'};
   const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
   Object.assign(process.env,env);
   let intent; const ledger={intentWrites:0,credentials:[],targetWrites:0,exchanges:0,communityChecks:0, queueChecks:0};
@@ -36,7 +36,7 @@ async function scenario(opts, exercise) {
   globals.__planlyPool={connect:async()=>client,query:client.query};
   globals.fetch=async()=>{ledger.exchanges++;if(opts.duringExchange)opts.duringExchange(queue);return Response.json({access_token:'synthetic-access',refresh_token:'synthetic-refresh',expires_in:3600,...(opts.scope===null?{}:{scope:opts.scope??'wall photos video'})});};
   const start=async(mode,community='123')=>new URL((await startVkOAuth(account.user_id,account.id,community,mode)).authorizationUrl);
-  const finish=async url=>completeVkOAuth(account.user_id,{state:url.searchParams.get('state'),code:'synthetic-code',deviceId:'synthetic-device'},async()=>{ledger.communityChecks++;return {destinationId:'-123',displayName:'Fixture'};});
+  const finish=async url=>completeVkOAuth(account.user_id,{state:url.searchParams.get('state'),code:'synthetic-code',deviceId:'synthetic-device'},async(_token,_community,groupScopeGranted)=>{ledger.communityChecks++;ledger.groupScopeGranted=groupScopeGranted;if(opts.groupControlDenied)throw Error('synthetic no positive community role');return {destinationId:'-123',displayName:'Fixture'};});
   try {await exercise({start,finish,ledger,account,queue});}
   finally {globals.__planlyPool=savedPool;globals.fetch=savedFetch;for(const [k,v] of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 }
@@ -101,3 +101,25 @@ test('a post arriving concurrently with token exchange prevents both credential 
 test('basic OAuth semantics are not changed by optional queue admission',()=>scenario({queue:[queued('SCHEDULED')],scope:'wall photos'},async({start,finish,ledger})=>{
   assert.equal(await finish(await start()),'connected'); assert.equal(ledger.queueChecks,0);assert.equal(ledger.targetWrites,1);
 }));
+
+test('dedicated accept app requests groups for ordinary and video authorization, actual grant remains explicit',async()=>{
+  for(const [mode,scope] of [[undefined,'wall photos groups'],['video','wall photos groups video']])await scenario({clientId:'55005460',scope},async({start,finish,ledger})=>{
+    const url=await start(mode);assert.equal(url.searchParams.get('scope'),scope);
+    assert.equal(await finish(url),mode?'video-consent':'connected');
+    assert.equal(ledger.groupScopeGranted,true);assert.deepEqual(ledger.credentials[0].scopes,scope.split(' '));
+  });
+});
+test('new groups request remains exact to dedicated accept app, callback and explicit pilot',async()=>{
+  for(const options of [{pilot:'false'},{redirect:'https://lentaro.ru/api/social-accounts/vk/callback'},{redirect:'https://accept.lentaro.ru/wrong-callback'},{clientId:'54809575'}])await scenario({clientId:'55005460',scope:'wall photos',...options},async({start,finish,ledger})=>{
+    assert.equal((await start()).searchParams.get('scope'),'wall photos');
+  });
+});
+test('missing groups never fabricates a scope or accepts absent community control; valid legacy proof still works',async()=>{
+  await scenario({clientId:'55005460',scope:'wall photos',groupControlDenied:true},async({start,finish,ledger})=>{
+    const url=await start();assert.equal(url.searchParams.get('scope'),'wall photos groups');
+    await assert.rejects(finish(url));assert.equal(ledger.groupScopeGranted,false);assert.equal(ledger.credentials.length,0);assert.equal(ledger.targetWrites,0);
+  });
+  await scenario({clientId:'55005460',scope:'wall photos'},async({start,finish,ledger})=>{
+    assert.equal(await finish(await start()),'connected');assert.equal(ledger.groupScopeGranted,false);assert.deepEqual(ledger.credentials[0].scopes,['wall','photos']);
+  });
+});
