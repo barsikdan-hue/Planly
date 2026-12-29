@@ -37,7 +37,7 @@ export async function lockOwnerSchedule(tx: Transaction, userId: string, allowCa
   if (!owner) throw new Error('Owner not found');
 }
 
-export async function requirePlannerAccounts(tx: Transaction, userId: string, providers: Provider[], lock = false): Promise<void> {
+export async function requirePlannerAccounts(tx: Transaction, userId: string, providers: Provider[], lock = false): Promise<Array<typeof socialAccounts.$inferSelect>> {
   if (!providers.length) throw new PlannerAccountUnavailableError();
   const selected = tx.select().from(socialAccounts).where(and(
     eq(socialAccounts.userId, userId), inArray(socialAccounts.provider, providers.map(toDbProvider)),
@@ -46,6 +46,7 @@ export async function requirePlannerAccounts(tx: Transaction, userId: string, pr
   if (rows.length !== new Set(providers).size || rows.some(account => !account.enabled || account.connectionStatus !== 'CONNECTED')) {
     throw new PlannerAccountUnavailableError();
   }
+  return rows;
 }
 
 export async function occupiedSlotMinutes(tx: Transaction, userId: string, query: Pick<SlotQuery, 'providers'>): Promise<Set<string>> {

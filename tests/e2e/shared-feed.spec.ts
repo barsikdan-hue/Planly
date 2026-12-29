@@ -24,7 +24,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const ownedResults=()=>[...f.results.entries()].filter(([key])=>key.startsWith(f.owner+':')).map(([,result])=>result);
  const ownItems=()=>f.items.filter(item=>!ownedResults().some(result=>result.receipt.shareId===item.id&&result.receipt.sourceRevision===item.updatedAt));
  const profile=()=>({id:f.owner,email:`${f.owner}@example.invalid`,displayName:f.owner==='feed-a'?'Агент А':'Агент Б'});
- const accounts=()=>(f.vkOnly?['vk']:['telegram','max']).map((provider,i)=>({id:`${f.owner}-${provider}`,provider,providerAccountId:`-${f.owner}-${i}`,displayName:provider==='telegram'?'Telegram':provider==='vk'?'VK':'MAX',enabled:true,connectionStatus:'CONNECTED',connection:{mode:'verified-user',ready:true,reason:null,state:'enabled',accountHint:provider,bindingRevision:1,checkedAt:stamp,actions:[]}}));
+ const accounts=()=>(f.vkOnly?['vk']:['telegram','max']).map((provider,i)=>({id:`${f.owner}-${provider}`,provider,providerAccountId:provider==='vk'?'-242095689':`-${f.owner}-${i}`,displayName:provider==='telegram'?'Telegram':provider==='vk'?'VK':'MAX',enabled:true,connectionStatus:'CONNECTED',connection:{mode:'verified-user',ready:true,reason:null,state:'enabled',accountHint:provider,bindingRevision:1,checkedAt:stamp,actions:[]}}));
  const sentinel=():PostDto=>({id:'poll-sentinel',title:'Служебный fixture',baseText:'Синтетический пост для запуска проверки владельца',status:'READY',mediaIds:[],createdAt:stamp,updatedAt:stamp,targets:[{id:'sentinel-target',socialAccountId:`${f.owner}-telegram`,provider:'telegram',textOverride:null,scheduledAt:tomorrow.toISOString(),publication:{status:'SCHEDULED',remoteId:null,remoteUrl:null,error:null}}]});
  await context.routeWebSocket('**/*',socket=>{unexpected.push('WebSocket');socket.close();});
  await context.route('**/*',async route=>{
@@ -147,12 +147,15 @@ async function journal(page:Page,owner='feed-a'){return page.evaluate(owner=>Obj
 async function noOverflow(page:Page){expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await expect(page.locator('nextjs-portal,vite-error-overlay')).toHaveCount(0);}
 async function captureEvidence(page:Page,name:string){const directory=process.env.PLANLY_SHARED_FEED_EVIDENCE_DIR;if(!directory)return;await mkdir(directory,{recursive:true});await page.screenshot({path:join(directory,name+'.png'),fullPage:true});}
 
-test('a VK-only agent sees the personal copy path, not a direct VK swipe',async({page,feed})=>{
- feed.vkOnly=true;
- await page.goto('/#feed');
- const note=page.locator('.shared-feed > .notice').filter({hasText:'Из этой ленты можно запланировать'});
- await expect(note.getByRole('link',{name:'Мои материалы'})).toHaveAttribute('href','#content');
- await expect(note).toContainText('JPEG/PNG');expect(feed.requests).toEqual([]);
+test('a VK-only connected owner can approve a shared material with exact community consent',async({page,feed})=>{
+ feed.vkOnly=true;feed.items[0].text='Короткий материал для сообщества.';
+ await openFeed(page);await page.getByRole('button',{name:'Выбрать соцсети и время',exact:true}).click();
+ const vk=page.getByRole('button',{name:'VK',exact:true});await expect(vk).toBeEnabled();await vk.click();
+ await page.getByRole('button',{name:'Скрыть настройки',exact:true}).click();
+ await expect(page.getByRole('button',{name:'В календарь',exact:true})).toBeEnabled();await page.getByRole('button',{name:'В календарь',exact:true}).click();
+ await expect(page.getByText('Выбор подтверждён. Публикация в личном календаре.',{exact:true})).toBeVisible();
+ expect(feed.requests).toHaveLength(1);expect(feed.requests[0].input).toMatchObject({decision:'LIKE',approval:{providers:['vk'],expectedVkDestinationId:'-242095689'}});
+ expect(feed.posts.get('feed-a')![0].targets).toMatchObject([{provider:'vk',scheduledAt:feed.slot}]);
 });
 
 test('a failed refresh keeps cached material visible but prevents using an unverified list',async({page,feed})=>{

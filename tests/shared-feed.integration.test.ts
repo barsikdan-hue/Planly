@@ -177,3 +177,45 @@ test('expiry also denies direct feed acquisition and keeps previously committed 
  assert.equal((await decide(input)).receipt.personalItemId,saved.receipt.personalItemId);
  assert.equal(puts.length,1);assert.deepEqual(await counts(),{posts:0,receipts:1,publications:0,copies:1});
 });
+
+async function seedVk(who:string,extra:Partial<typeof schema.socialAccounts.$inferInsert>={}){
+ await db.insert(schema.socialAccounts).values({id:`${who}-VK`,userId:who,provider:'VK',providerAccountId:'-242095689',displayName:'Synthetic community',enabled:true,connectionStatus:'CONNECTED',bindingRevision:4,...extra});
+}
+function vkIntent(who:string,expectedVkDestinationId='-242095689',providers=['vk']){
+ const input=intent('LIKE',who);return {...input,approval:{...input.approval!,providers,expectedVkDestinationId}};
+}
+const saveVkFlag=()=>{const prior=process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED;return ()=>{if(prior===undefined)delete process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED;else process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED=prior;};};
+test('configured owner can schedule actual connected VK without a TG/MAX social_bindings row',async t=>{
+ t.after(saveVkFlag());process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED='false';await seedVk(configured);
+ const input=vkIntent(configured),saved=await decide(input,configured);assert.equal(saved.receipt.decision,'LIKE');
+ const [publication]=await db.select().from(schema.publications).where(eq(schema.publications.userId,configured));assert.equal(publication.provider,'VK');assert.equal(publication.socialBindingRevision,4);assert.equal(publication.socialBindingDestinationId,'-242095689');
+ assert.equal((await db.select().from(schema.socialBindings).where(eq(schema.socialBindings.accountId,`${configured}-VK`))).length,0);
+ assert.deepEqual((await decide(input,configured)).receipt,saved.receipt);assert.equal(puts.length,1);
+});
+test('agent without the VK connection flag cannot create VK work or copy bytes',async t=>{
+ t.after(saveVkFlag());process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED='false';await seedVk(owner);
+ await assert.rejects(decide(vkIntent(owner)),(e:unknown)=>e instanceof Error&&e.name==='ForbiddenError');assert.deepEqual(puts,[]);assert.deepEqual(await counts(),{posts:0,receipts:0,publications:0,copies:0});
+});
+test('agent with enabled VK access can schedule all three exact destinations once',async t=>{
+ t.after(saveVkFlag());process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED='true';await seedVk(owner);
+ const saved=await decide(vkIntent(owner,'-242095689',['telegram','max','vk']));assert.ok(saved.receipt.postId);assert.equal((await counts()).publications,3);
+ const [vk]=await db.select().from(schema.publications).where(eq(schema.publications.provider,'VK'));assert.equal(vk.socialBindingRevision,4);assert.equal(vk.socialBindingDestinationId,'-242095689');assert.equal(puts.length,1);
+});
+test('VK stale community or disabled account is rejected before copied objects',async()=>{
+ await seedVk(configured,{providerAccountId:'-12345'});
+ await assert.rejects(decide(vkIntent(configured),configured),(e:unknown)=>e instanceof Error&&e.constructor.name==='VkDestinationChangedError');
+ await db.update(schema.socialAccounts).set({enabled:false}).where(eq(schema.socialAccounts.id,`${configured}-VK`));
+ await assert.rejects(decide(vkIntent(configured,'-12345'),configured),(e:unknown)=>e instanceof Error&&e.name==='PlannerAccountUnavailableError');assert.deepEqual(puts,[]);assert.deepEqual(await counts(),{posts:0,receipts:0,publications:0,copies:0});
+});
+test('VK video remains refused and leaves no copied bytes, Post, publication or decision',async()=>{
+ await seedVk(configured);await db.update(schema.mediaAssets).set({mimeType:'video/mp4'}).where(eq(schema.mediaAssets.id,'shared-media'));
+ await assert.rejects(decide(vkIntent(configured),configured),code('VK_MEDIA_FORMAT'));assert.deepEqual(await counts(),{posts:0,receipts:0,publications:0,copies:0});assert.deepEqual(deletes,puts);assert.deepEqual(mirrors,[]);
+});
+test('blocked deployment definitively refuses new VK approval without touching storage; historical replay remains readable',async t=>{
+ const [old]=[process.env.LENTARO_PUBLICATION_MODE];t.after(()=>{if(old===undefined)delete process.env.LENTARO_PUBLICATION_MODE;else process.env.LENTARO_PUBLICATION_MODE=old;});
+ await seedVk(configured);const input=vkIntent(configured);const saved=await decide(input,configured);process.env.LENTARO_PUBLICATION_MODE='blocked';
+ assert.deepEqual((await decide(input,configured)).receipt,saved.receipt);
+ await db.update(schema.libraryItems).set({updatedAt:new Date('2026-10-19T10:00:01.000Z')}).where(eq(schema.libraryItems.id,'shared-source'));revision='2026-10-19T10:00:01.000Z';
+ const route=await import('../app/api/shared-feed/decisions/route.ts');const response=await route.POST(new Request('http://planly.test/api/shared-feed/decisions',{method:'POST',headers:{cookie:`planly_session=${token(configured)}`,'content-type':'application/json'},body:JSON.stringify(vkIntent(configured))}));assert.equal(response.status,503);assert.equal((await response.json()).commitApplied,false);
+ assert.deepEqual(await counts(),{posts:1,receipts:1,publications:1,copies:1});assert.equal(puts.length,1);
+});
