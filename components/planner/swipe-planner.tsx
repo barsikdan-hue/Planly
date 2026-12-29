@@ -257,6 +257,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
                     <span id="feed-destination" aria-live="polite">
                         {chosen.length > 0 && <strong>{chosen.map(provider => networkNames[provider]).join(' · ')}</strong>}
                         {timing}
+                        {bindVkDestination&&chosen.includes('vk')&&!vkSelectionStale&&vkAccount&&<small>VK: {vkAccount.displayName}</small>}
                     </span>
                     {chosen.length > 0 || showSchedule ? <b>{showSchedule ? 'Скрыть настройки' : 'Изменить'}</b> : null}
                 </button> : <Button variant="outline" disabled={blocked} onClick={toggleSchedule}>Изменить расписание</Button>}
@@ -264,6 +265,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
                     onClick={() => { refreshWindow(); setPreview(null); setDays(30); reviewStart.current?.focus({preventScroll:true}); }}>
                     Найти время в пределах 30 дней
                 </Button>}
+                {presentation&&<div className="feed-swipe-guide" aria-hidden="true"><span data-active={motion.phase==='dragging'&&motion.x<0}>← В архив</span><span>Смахни по тексту</span><span data-active={motion.phase==='dragging'&&motion.x>0&&canApprove}>В календарь →</span></div>}
                 <article key={current.id} ref={cardRef} data-motion={motion.phase} style={{ transform: `translateX(${motion.x}px) rotate(${swipeRotation(motion.x)}deg)` }} className="content-card swipe-card" tabIndex={0} aria-label={`Заготовка: ${current.title || 'Без названия'}`} aria-describedby="swipe-instructions" aria-busy={working} onPointerDown={pointerDown} onPointerUp={pointerUp} onPointerCancel={cancelGesture} onLostPointerCapture={event => { if (event.target === event.currentTarget) cancelGesture(); }} onPointerMove={pointerMove} onKeyDown={keyDown}>
                     {current.mediaIds.length > 0 && <div className="library-media-preview" data-swipe-ignore>{orderedPostMedia(current.mediaIds, media).map(asset => asset.type.startsWith('video/') ? <video key={asset.id} src={asset.url} controls playsInline aria-label={asset.name}/> : <img key={asset.id} src={asset.url} alt={asset.name}/>)}</div>}
                     <div className="content-card-body">{!presentation && <p className="swipe-destination">{scheduledAt ? `${scheduleLabel(scheduledAt)} МСК` : (chosen.length ? 'Нет свободного времени. Измените расписание.' : 'Выберите соцсеть и время, чтобы добавить пост в календарь.')}{chosen.length > 0 && ` · ${chosen.map(provider => networkNames[provider]).join(', ')}`}</p>}{!presentation && <span className="pill library-status-ready">Готово</span>}{(!presentation || current.title) && <h2>{current.title || current.text.split('\n')[0] || 'Без названия'}</h2>}<p className="swipe-text">{current.text || 'Заготовка с медиа'}</p>{editable && <Button variant="outline" disabled={blocked} onClick={() => { if (!blocked && !locked.current) onEdit(current); }}>Открыть редактор</Button>}</div>
@@ -271,8 +273,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
                 {vkSelectionStale&&<p role="alert" className="notice">Сообщество VK изменилось или недоступно. Сними выбор и выбери VK заново.</p>}
                 {providerOptions.map(provider=>{const issue=issueFor(provider);return issue?<p key={provider} className="mini-note">{issue}</p>:null;})}
                 {presentation&&planningOnly&&<p className="notice" role="note">Пост сохранится с датой, но автоматически не отправится.</p>}
-                {presentation&&<p className="mini-note">Смахни по тексту: вправо — в календарь, влево — в архив. «Позже» — пропустить сейчас.</p>}
-                <p id="swipe-instructions" className={presentation ? 'sr-only' : 'mini-note'}>{presentation?'Свайп вправо — в календарь, влево — в архив. «Позже» — пропустить сейчас.':'Свайп вправо — одобрить, влево — отклонить.'} Стрелки работают, когда выбрана карточка.</p>
+                <p id="swipe-instructions" className={presentation ? 'sr-only' : 'mini-note'}>{presentation?'Свайп по тексту вправо — в календарь, влево — в архив. «Позже» — пропустить сейчас.':'Свайп вправо — одобрить, влево — отклонить.'} Стрелки работают, когда выбрана карточка.</p>
                 <div className="swipe-actions">
                     <Button variant="outline" disabled={blocked} onClick={() => decide('reject')}>{presentation ? <><Archive/>В архив</> : 'Не нравится'}</Button>
                     <Button variant="outline" aria-label={presentation ? 'Посмотреть позже' : undefined} disabled={blocked} onClick={skip}>{presentation && <Clock3/>}Позже</Button>
