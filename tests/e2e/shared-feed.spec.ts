@@ -163,9 +163,14 @@ async function openOnlyMonthPost(page:Page) {
  const event = page.locator('.month-day .calendar-event');
  await expect(event).toHaveCount(1);
  const pick = page.locator('.month-day').filter({has:page.locator('.calendar-event')}).locator('.month-pick');
- await event.or(pick).filter({visible:true}).click();
- if (await page.locator('.month-details').isVisible()) {
+ // Assert the final layout of each configured viewport, even while the sidebar is transitioning.
+ if (page.viewportSize()!.width <= 850) {
+  await expect(pick).toBeVisible();
+  await pick.click();
   await page.locator('.month-details .agenda button').click();
+ } else {
+  await expect(event).toBeVisible();
+  await event.click();
  }
 }
 
