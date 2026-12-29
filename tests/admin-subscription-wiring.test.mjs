@@ -30,3 +30,18 @@ test('quote route uses read-only transaction and exact authenticated session, no
  assert.match(source,/accessMode:\s*'read only'/);assert.match(source,/isolationLevel:\s*'repeatable read'/);assert.match(source,/sessionTokenHash\(rawToken\)/);assert.match(source,/eq\(sessions.sessionVersion,users.sessionVersion\)/);assert.match(source,/actor.role!=='USER'/);assert.match(source,/!actor.verifiedAt/);assert.match(source,/hasManualAccess\(actor,actor.now\)/);assert.match(source,/validPromoQuoteRequest/);
  assert.doesNotMatch(source,/\.(?:insert|update|delete)\(|createMonthlyInvoice\(|confirmPayment\(|fetch\(|console\./);
 });
+
+test('new subscription owner route wrappers reject alternate ADMIN before any existing auth bootstrap or business work',()=>{
+ const s=text('lib/server/billing/admin-subscription.ts');
+ assert.match(s,/async function preflightSubscriptionOwner/);
+ assert.match(s,/accessMode:\s*'read only'/);
+ assert.match(s,/actor\.role!=='ADMIN'\s*\|\|\s*actor\.exactOwner!==true/);
+ assert.match(s,/async function requireLockedSubscriptionOwner/);
+ assert.match(s,/eq\(users\.id,actorId\),eq\(users\.email,getOwnerEmail\(\)\)/);
+ for(const name of ['listSubscriptionSettings','updateSubscriptionSettings','listPromoCodes','createPromoCode','updatePromoCode','listTrials','grantTrial']){
+  const start=s.indexOf('export async function '+name+'(');assert.ok(start>=0,name);
+  assert.match(s.slice(start,start+180),/return with(?:Audited)?SubscriptionOwner\(/,name);
+ }
+ assert.match(s,/await preflightSubscriptionOwner\(request\);\s*return withAdmin\(request,async \(tx,actor\) => \{\s*await requireLockedSubscriptionOwner\(tx,actor\)/);
+ assert.match(s,/await preflightSubscriptionOwner\(request\);\s*return withAuditedAdmin\(request,randomUUID\(\),async \(tx,actor\) => \{\s*await requireLockedSubscriptionOwner\(tx,actor\)/);
+});

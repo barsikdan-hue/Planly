@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, sql } from 'drizzle-orm';
-import { accountEmailVerifications, billingEntitlements, billingInvoices, testPromoCodes, testSubscriptionSettings, testTrialGrants, users } from '../../../db/schema.ts';
+import { and, desc, eq, gt, sql } from 'drizzle-orm';
+import { getDb } from '../../../db/index.ts';
+import type { AdminAuditMutation } from '../../contracts/admin-audit.ts';
+import { accountEmailVerifications, billingEntitlements, billingInvoices, sessions, testPromoCodes, testSubscriptionSettings, testTrialGrants, users } from '../../../db/schema.ts';
 import { hasManualAccess } from '../../manual-access.ts';
 import { PayloadLimitError, readBoundedJson } from '../analytics/body.ts';
-import { ForbiddenError } from '../auth/access.ts';
+import { ForbiddenError, rejectIdentitySelectors } from '../auth/access.ts';
 import { withAdmin, type AuthTransaction } from '../auth/admin.ts';
 import { withAuditedAdmin } from '../auth/admin-audit.ts';
-import { UnauthorizedError } from '../auth/owner.ts';
+import { requestCookie, UnauthorizedError } from '../auth/owner.ts';
+import { SESSION_COOKIE_NAME, sessionTokenHash } from '../auth/session.ts';
 import { getOwnerEmail } from '../env.ts';
 import { monthlyTariff } from './invoices.ts';
 import { addUtcDays, parseNewPromo, parsePromoPatch, parseSubscriptionSettings, parseTrialGrant,
@@ -28,6 +31,44 @@ export function subscriptionError(error: unknown): Response {
   if (error instanceof SubscriptionInputError || error instanceof SyntaxError) return subscriptionJson({error:'Проверь данные запроса.'},422);
   if (error instanceof PayloadLimitError) return subscriptionJson({error:'Запрос слишком большой.'},413);
   return subscriptionJson({error:'Не удалось сохранить данные. Обнови страницу перед повтором.'},503);
+}
+// The new owner controls are intentionally narrower than legacy ADMIN
+// operations. Read-only preflight rejects an alternate ADMIN even before
+// requireApiOwner's normal legacy-owner bootstrap; recheck exact identity
+// again under the existing actor lock before any business read or write.
+async function preflightSubscriptionOwner(request:Request) {
+  rejectIdentitySelectors(request);
+  const rawToken=requestCookie(request,SESSION_COOKIE_NAME);
+  if (!rawToken || !/^[A-Za-z0-9_-]{43}$/.test(rawToken)) throw new UnauthorizedError();
+  const tokenHash=sessionTokenHash(rawToken), ownerEmail=getOwnerEmail();
+  await getDb().transaction(async tx=>{
+    await tx.execute(sql`set local statement_timeout = '3000ms'`);
+    const [actor]=await tx.select({role:users.role,exactOwner:sql<boolean>`${users.email} = ${ownerEmail}`})
+      .from(sessions).innerJoin(users,eq(sessions.userId,users.id))
+      .where(and(eq(sessions.tokenHash,tokenHash),gt(sessions.expiresAt,sql<Date>`transaction_timestamp()`),eq(sessions.sessionVersion,users.sessionVersion),
+        eq(users.authInitialized,true),eq(users.accessState,'ACTIVE'))).limit(1);
+    if (!actor) throw new UnauthorizedError();
+    if (actor.role!=='ADMIN'||actor.exactOwner!==true) throw new ForbiddenError();
+  },{isolationLevel:'repeatable read',accessMode:'read only'});
+}
+async function requireLockedSubscriptionOwner(tx:AuthTransaction,actorId:string) {
+  // withAdmin / withAuditedAdmin has already locked this authorized actor row.
+  const [owner]=await tx.select({id:users.id}).from(users).where(and(eq(users.id,actorId),eq(users.email,getOwnerEmail()))).limit(1);
+  if (!owner) throw new ForbiddenError();
+}
+async function withSubscriptionOwner<T>(request:Request,work:(tx:AuthTransaction,actor:string)=>Promise<T>):Promise<T> {
+  await preflightSubscriptionOwner(request);
+  return withAdmin(request,async (tx,actor) => {
+    await requireLockedSubscriptionOwner(tx,actor);
+    return work(tx,actor);
+  });
+}
+async function withAuditedSubscriptionOwner<T>(request:Request,work:(tx:AuthTransaction,actor:string)=>Promise<{result:T;event:AdminAuditMutation}>):Promise<T> {
+  await preflightSubscriptionOwner(request);
+  return withAuditedAdmin(request,randomUUID(),async (tx,actor) => {
+    await requireLockedSubscriptionOwner(tx,actor);
+    return work(tx,actor);
+  });
 }
 function requireTestMutation(request: Request) {
   if (subscriptionMode() !== 'TEST') throw new SubscriptionUnavailable();
@@ -53,10 +94,10 @@ async function readSettings(tx: AuthTransaction) {
   return settingsDto(row);
 }
 export async function listSubscriptionSettings(request: Request) {
-  return withAdmin(request,async tx => { requireGet(request); const mode=subscriptionMode(); return {mode,settings:mode==='TEST' ? await readSettings(tx) : settingsDto()}; });
+  return withSubscriptionOwner(request,async tx => { requireGet(request); const mode=subscriptionMode(); return {mode,settings:mode==='TEST' ? await readSettings(tx) : settingsDto()}; });
 }
 export async function updateSubscriptionSettings(request: Request) {
-  return withAuditedAdmin(request,randomUUID(),async (tx,actor) => {
+  return withAuditedSubscriptionOwner(request,async (tx,actor) => {
     requireTestMutation(request);
     const next=parseSubscriptionSettings(await input(request));
     const [existing]=await tx.select().from(testSubscriptionSettings).where(eq(testSubscriptionSettings.id,1)).for('update');
@@ -74,7 +115,7 @@ function promoDto(row: typeof testPromoCodes.$inferSelect, now: Date, mode: Subs
     createdAt:row.createdAt.toISOString(),expiresAt:row.expiresAt.toISOString(),status,simulatedAmountKopeks:simulatedPromoAmount(monthlyTariff.amountKopeks,row.discountPercent,status,mode)};
 }
 export async function listPromoCodes(request: Request) {
-  return withAdmin(request,async (tx,actor) => {
+  return withSubscriptionOwner(request,async (tx,actor) => {
     requireGet(request); const mode=subscriptionMode();
     if (mode!=='TEST') return {mode,promos:[]};
     const now=await currentTime(tx,actor);
@@ -83,7 +124,7 @@ export async function listPromoCodes(request: Request) {
   });
 }
 export async function createPromoCode(request: Request) {
-  return withAuditedAdmin(request,randomUUID(),async (tx,actor) => {
+  return withAuditedSubscriptionOwner(request,async (tx,actor) => {
     requireTestMutation(request);
     const body=await input(request), settings=await readSettings(tx), next=parseNewPromo(body,settings), now=await currentTime(tx,actor);
     const [row]=await tx.insert(testPromoCodes).values({...next,createdAt:now,expiresAt:addUtcDays(now,next.validDays)})
@@ -93,7 +134,7 @@ export async function createPromoCode(request: Request) {
   });
 }
 export async function updatePromoCode(request: Request, id: string) {
-  return withAuditedAdmin(request,randomUUID(),async (tx,actor) => {
+  return withAuditedSubscriptionOwner(request,async (tx,actor) => {
     requireTestMutation(request);
     if (!promoId.test(id)) throw new SubscriptionInputError();
     const patch=parsePromoPatch(await input(request));
@@ -111,7 +152,7 @@ function trialDto(row: Pick<typeof testTrialGrants.$inferSelect,'userId'|'starts
   return {userId:row.userId,startsAt:row.startsAt.toISOString(),endsAt:row.endsAt.toISOString(),active:eligible&&trialActive(row.startsAt,row.endsAt,now)};
 }
 export async function listTrials(request: Request) {
-  return withAdmin(request,async (tx,actor) => {
+  return withSubscriptionOwner(request,async (tx,actor) => {
     requireGet(request); const mode=subscriptionMode();
     if (mode!=='TEST') return {mode,trials:[]};
     const now=await currentTime(tx,actor);
@@ -125,7 +166,7 @@ export async function listTrials(request: Request) {
   });
 }
 export async function grantTrial(request: Request) {
-  return withAuditedAdmin(request,randomUUID(),async (tx,actor) => {
+  return withAuditedSubscriptionOwner(request,async (tx,actor) => {
     requireTestMutation(request);
     const {userId}=parseTrialGrant(await input(request));
     if (userId===actor) throw new ForbiddenError();
