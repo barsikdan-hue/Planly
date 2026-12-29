@@ -209,6 +209,114 @@ function normalizedSchema(name) {
     .filter(line => !/^\\(?:un)?restrict [A-Za-z0-9]+$/.test(line)).join('\n');
 }
 
+// Compare every dump byte except the existing random psql restriction keys.
+// PostgreSQL 17 may flatten associative CHECK expression groups when a dump
+// is parsed again (native proof in PR154 for different, VK-only constraints).
+// Here that is only a hypothesis. Admit a mismatch solely for the six exact
+// public CHECK names introduced by the pinned J31 subscription migration,
+// and require PostgreSQL's own reparse to prove it on this synthetic source.
+const j31Checks = new Map([
+  ['test_subscription_settings', new Set(['test_subscription_settings_singleton', 'test_subscription_settings_bounds'])],
+  ['test_promo_codes', new Set(['test_promo_code_format', 'test_promo_bounds', 'test_promo_expiry'])],
+  ['test_trial_grants', new Set(['test_trial_grant_duration'])],
+]);
+let schemaMismatch = null;
+
+async function verifyRestoredSchema(sourceName, targetName, sourceOid, targetOid, original, restored) {
+  if (original === restored) return [];
+  const left = original.split('\n'), right = restored.split('\n');
+  const approved = [], samples = [];
+  let table = null, object = null, differences = 0, rejected = 0;
+  // The dump contains only our synthetic fixture. Report no raw DDL, error
+  // messages, rows, DSNs or credentials; only bounded public names/hashes.
+  const hashLine = line => line === undefined ? null : sha(line);
+  const parse = line => /^    CONSTRAINT ([a-z_]+) (CHECK .+?)(,?)$/.exec(line ?? '');
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    if (left[i]?.startsWith('-- Name: ')) {
+      const header = /^-- Name: ([a-z0-9_]{1,63}); Type: TABLE; Schema: public; Owner: -$/.exec(left[i]);
+      table = header ? header[1] : null;
+      const publicObject = /^-- Name: ([a-z0-9_ ]{1,100}); Type: ([A-Z ]{1,40}); Schema: public; Owner: -$/.exec(left[i]);
+      object = publicObject ? publicObject[1] : null;
+    }
+    if (left[i] === right[i]) continue;
+    differences++;
+    const a = parse(left[i]), z = parse(right[i]);
+    const known = Boolean(table && a && z && a[1] === z[1] && a[3] === z[3] && j31Checks.get(table)?.has(a[1]));
+    if (samples.length < 8) samples.push({
+      line: i + 1, public_object: object, public_table: table,
+      check: a?.[1]?.slice(0, 63) ?? z?.[1]?.slice(0, 63) ?? null,
+      allowed_j31_name: known, source_line_sha256: hashLine(left[i]), restored_line_sha256: hashLine(right[i]),
+    });
+    if (known) approved.push({ table, name: a[1], original: a[2], restored: z[2] });
+    else rejected++;
+  }
+  schemaMismatch = { phase: 'strict dump comparison', source_lines: left.length,
+    restored_lines: right.length, differences, rejected, samples,
+    source_schema_sha256: sha(original), restored_schema_sha256: sha(restored) };
+  assert.equal(left.length, right.length, 'Schema-only definition mismatch');
+  assert.equal(rejected, 0, 'Schema-only definition mismatch');
+  assert.ok(approved.length > 0 && approved.length <= 6, 'Schema-only definition mismatch');
+  assert.equal(new Set(approved.map(x => x.table + '.' + x.name)).size, approved.length, 'Schema-only definition mismatch');
+  assert.ok(owned.includes(sourceName) && owned.includes(targetName) && sourceName !== targetName, 'Schema-only definition mismatch');
+  assert.match(sourceName, /^planly_dr_src_[a-f0-9]{32}$/);
+  assert.match(targetName, /^planly_dr_dst_[a-f0-9]{32}$/);
+  assert.notEqual(sourceOid, targetOid);
+
+  async function check(db, tableName, name) {
+    const rows = (await db.query("SELECT pg_get_constraintdef(c.oid, false) AS definition, c.contype, c.convalidated, c.connoinherit, c.conislocal, c.coninhcount, c.condeferrable, c.condeferred, c.conparentid::text AS conparentid, c.conkey::text AS conkey FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND t.relname=$1 AND c.conname=$2", [tableName, name])).rows;
+    assert.equal(rows.length, 1, 'Schema-only definition mismatch');
+    return rows[0];
+  }
+  const flags = ({ definition, ...rest }) => rest;
+  const targetChecks = await withDb(targetName, async db => {
+    schemaMismatch.phase = 'target catalog identity';
+    assert.equal(await fixtureIdentity(targetName, db), targetOid, 'Schema-only definition mismatch');
+    const list = [];
+    for (const x of approved) {
+      schemaMismatch.check = x.table + '.' + x.name;
+      list.push(await check(db, x.table, x.name));
+    }
+    return list;
+  });
+  await withDb(sourceName, async db => {
+    schemaMismatch.phase = 'source catalog identity';
+    assert.equal(await fixtureIdentity(sourceName, db), sourceOid, 'Schema-only definition mismatch');
+    await db.query('BEGIN');
+    try {
+      for (let i = 0; i < approved.length; i++) {
+        const x = approved[i];
+        schemaMismatch.check = x.table + '.' + x.name;
+        schemaMismatch.phase = 'source and restored catalog CHECKs';
+        const before = await check(db, x.table, x.name), after = targetChecks[i];
+        assert.equal(before.contype, 'c', 'Schema-only definition mismatch');
+        assert.equal(before.convalidated, true, 'Schema-only definition mismatch');
+        assert.equal(before.connoinherit, false, 'Schema-only definition mismatch');
+        assert.equal(before.conislocal, true, 'Schema-only definition mismatch');
+        assert.equal(before.coninhcount, 0, 'Schema-only definition mismatch');
+        assert.equal(before.condeferrable, false, 'Schema-only definition mismatch');
+        assert.equal(before.condeferred, false, 'Schema-only definition mismatch');
+        assert.equal(before.conparentid, '0', 'Schema-only definition mismatch');
+        assert.equal(before.definition, x.original, 'Schema-only definition mismatch');
+        assert.equal(after.definition, x.restored, 'Schema-only definition mismatch');
+        assert.deepEqual(flags(before), flags(after), 'Schema-only definition mismatch');
+
+        schemaMismatch.phase = 'same-PG17 source CHECK reparse';
+        const temporary = 'dr_reparse_' + randomUUID().replaceAll('-', '');
+        // Duplicate only the source catalog definition on its own table. NOT
+        // VALID avoids scanning rows for our temporary duplicate; exact original
+        // CHECK remains validated and active, rollback is unconditional.
+        await db.query('ALTER TABLE public.' + ident(x.table) + ' ADD CONSTRAINT ' + ident(temporary) + ' ' + before.definition + ' NOT VALID');
+        const replay = await check(db, x.table, temporary);
+        assert.deepEqual(flags(replay), { ...flags(after), convalidated: false }, 'Schema-only definition mismatch');
+        assert.ok(replay.definition.endsWith(' NOT VALID'), 'Schema-only definition mismatch');
+        assert.equal(replay.definition.slice(0, -' NOT VALID'.length), after.definition, 'Schema-only definition mismatch');
+      }
+    } finally { await db.query('ROLLBACK'); }
+  });
+  schemaMismatch.phase = 'verify exact source schema after rollback';
+  return approved.map(x => x.table + '.' + x.name);
+}
+
 try {
   assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Existing hosted CI only');
   assert.equal(process.env.PLANLY_SYNTHETIC_RESTORE, 'isolated-ci');
@@ -259,12 +367,16 @@ try {
   dockerPg('pg_restore', target, ['--single-transaction', '--exit-on-error', '--no-owner', '--no-acl'], dump);
 
   stage = 'compare restored schema, all records, journal and sequences';
-  assert.equal(sha(normalizedSchema(target)), sha(schema), 'Schema-only definition mismatch');
+  const restoredSchema = normalizedSchema(target);
+  const reparsedChecks = await verifyRestoredSchema(source, target, sourceOid, targetOid, schema, restoredSchema);
+  assert.equal(sha(normalizedSchema(source)), sha(schema), 'Schema-only definition mismatch after source rollback');
+  schemaMismatch = null;
   const after = await withDb(target, db => finalSnapshot(db, expected));
   assert.deepEqual(after, before, 'Restored logical data differs from source');
   assert.deepEqual(await withDb(source, db => finalSnapshot(db, expected)), before, 'Source changed during backup/restore');
   result = { status: 'SYNTHETIC_TEST_SUBSCRIPTION_LOGICAL_RESTORE_PASS', migrations: expected.length, forward_populated_j30_j31:true, legacy_rows_preserved:true,
     tables: before.records.length, sequences: before.sequences.length, schema_sha256: sha(schema),
+    restored_schema_sha256: sha(restoredSchema), reparsed_check_constraints: reparsedChecks,
     dump_sha256: sha(dump), archive_bytes: dump.length, same_disposable_server: true,
     actual_accept_data_restored: false, whole_vps_recovery_proven: false };
 } catch (error) {
@@ -278,7 +390,7 @@ try {
     'Synthetic shared expiry', 'Synthetic admin audit','Synthetic TEST settings','Synthetic TEST promo','Synthetic TEST trial', 'Schema-only definition mismatch',
     'Restored logical data differs from source', 'Source changed during backup/restore',
   ].find(label => typeof error?.message === 'string' && error.message.startsWith(label));
-  failure = { stage, code, ...(assertion ? { assertion } : {}) };
+  failure = { stage, code, ...(assertion ? { assertion } : {}), ...(schemaMismatch ? { schema_mismatch: schemaMismatch } : {}) };
 } finally {
   for (const {folder,parent} of prefixFolders.reverse()) {
     try {
