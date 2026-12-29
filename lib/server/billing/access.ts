@@ -4,7 +4,7 @@ import type { BillingAccess, BillingMode } from '../../contracts/billing.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
 import { getOwnerEmail } from '../env.ts';
 import { readM2Features } from '../auth/account-config.ts';
-import { subscriptionMode, trialActive, trialCovers } from './subscription-rules.ts';
+import { subscriptionMode, trialActive, trialHandoffAllowed } from './subscription-rules.ts';
 
 export class BillingWriteDenied extends Error {
   readonly unavailable: boolean;
@@ -28,7 +28,7 @@ export async function requireBillingWrite(tx: AuthTransaction, userId: string, p
   if (access.mode === 'OWNER_LEGACY') return;
   if (access.mode === 'TRIAL') {
     const start = new Date(access.trialStartedAt ?? ''), end = new Date(access.trialThrough ?? '');
-    if (!trialActive(start,end,clock.at) || publicationDueTimes.some(due => !Number.isFinite(+due) || (due <= clock.at && !trialCovers(start,end,due,clock.at)))) throw new BillingWriteDenied(false);
+    if (!trialHandoffAllowed(start,end,clock.at,publicationDueTimes)) throw new BillingWriteDenied(false);
     return;
   }
 

@@ -21,7 +21,7 @@ test('admin POST/PATCH implementations authenticate, audit and gate TEST-only wi
  assert.match(source,/for\('update'\)/);assert.match(source,/onConflictDoNothing/);assert.match(source,/simulatedPromoAmount/);
 });
 test('trial is separate from paid entitlement and respects worker publication due time',()=>{
- const access=text('lib/server/billing/access.ts');assert.match(access,/testTrialGrants/);assert.match(access,/mode:\s*'TRIAL'/);assert.match(access,/trialCovers/);assert.match(access,/subscriptionMode\(\).*'TEST'/s);
+ const access=text('lib/server/billing/access.ts');assert.match(access,/testTrialGrants/);assert.match(access,/mode:\s*'TRIAL'/);assert.match(access,/trialHandoffAllowed\(start,end,clock.at,publicationDueTimes\)/);assert.match(access,/subscriptionMode\(\).*'TEST'/s);
  assert.match(text('lib/server/billing/access-summary.ts'),/trialThrough/);assert.match(text('components/account/billing-status.tsx'),/TRIAL/);
 });
 

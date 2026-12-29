@@ -50,3 +50,13 @@ test('quote boundary uses its own explicit CSRF marker, not admin mutation marke
  assert.equal(m.validPromoQuoteRequest(make(),origin),true);
  for(const r of [make({origin:'https://evil.test'}),make({'x-planly-promo-quote':'0','x-planly-admin-subscription':'1'}),make({'x-user-id':'forged'}),make({},'GET'),make({},'POST','?userId=other')])assert.equal(m.validPromoQuoteRequest(r,origin),false);
 });
+
+test('trial worker handoff requires all supplied times due by database clock and within exclusive trial',async()=>{
+ const m=await rules(); assert.equal(typeof m.trialHandoffAllowed,'function','trial worker handoff guard missing');
+ const start=new Date('2027-01-01T10:00:00Z'), now=new Date('2027-01-03T10:00:00Z'), end=new Date('2027-01-08T10:00:00Z');
+ assert.equal(m.trialHandoffAllowed(start,end,now,[]),true,'draft/scheduling admission with no handoff due time');
+ assert.equal(m.trialHandoffAllowed(start,end,now,[start,new Date(+now-1),now]),true);
+ for(const due of [new Date(+start-1),new Date(+now+1),new Date(+end-1),end,new Date(+end+1),new Date(NaN)]) assert.equal(m.trialHandoffAllowed(start,end,now,[due]),false,`deny ${due}`);
+ assert.equal(m.trialHandoffAllowed(start,end,end,[]),false,'exclusive expiry even without due time');
+ assert.equal(m.trialHandoffAllowed(start,end,now,[start,end]),false,'one invalid target fails entire admission');
+});

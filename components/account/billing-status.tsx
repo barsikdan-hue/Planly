@@ -21,7 +21,7 @@ export function BillingStatus({ access, now, testMode }: {
     <section className="billing-status" data-enabled={owner || active || trial} aria-label="Доступ">
       <h2>{title}</h2>
       {owner && <p>Для этого аккаунта продление не требуется.</p>}
-      {trial && trialEnd && <p>Пробный доступ до <time dateTime={trialEnd.toISOString()}>{date.format(trialEnd)} МСК</time>. Это не оплаченный период.</p>}
+      {trial && trialEnd && <p>Пробный доступ до <time dateTime={trialEnd.toISOString()}>{date.format(trialEnd)} МСК</time>. Это не оплаченный период. Если администратор ограничил доступ аккаунта, он может закончиться раньше.</p>}
       {!owner && !trial && end && <p>{active ? 'Оплачено до' : end <= now ? 'Оплаченный период закончился' : 'Конец оплаченного периода'}{' '}
         <time dateTime={end.toISOString()}>{date.format(end)} МСК</time></p>}
       {access?.mode === 'READ_ONLY' && <p>Сейчас доступен только просмотр.</p>}

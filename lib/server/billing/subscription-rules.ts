@@ -74,6 +74,12 @@ export function quotePersistedPromo(row: { active:boolean; expiresAt:Date; disco
 }
 export function trialActive(start: Date, end: Date, now: Date): boolean { return Number.isFinite(+start) && Number.isFinite(+end) && Number.isFinite(+now) && start <= now && now < end; }
 export function trialCovers(start: Date, end: Date, due: Date, now: Date): boolean { return trialActive(start,end,now) && Number.isFinite(+due) && start <= due && due <= now; }
+// An empty list is normal draft/schedule admission. A supplied due time is
+// a worker handoff: require it to be due on the authoritative DB clock, and
+// the complete due-to-now interval to fit inside the active trial.
+export function trialHandoffAllowed(start:Date,end:Date,now:Date,dueTimes:readonly Date[]):boolean {
+  return trialActive(start,end,now) && dueTimes.every(due=>trialCovers(start,end,due,now));
+}
 function validSubscriptionRequest(request: Request, origin: string, method: readonly string[], marker: string): boolean {
   const site = request.headers.get('sec-fetch-site');
   if (!method.includes(request.method) || origin !== subscriptionAcceptOrigin || request.headers.get('origin') !== origin || request.headers.get(marker) !== '1' || request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' || (site && site !== 'same-origin') || new URL(request.url).search) return false;
