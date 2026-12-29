@@ -7,14 +7,14 @@ import { readBoundedJson } from '../analytics/body.ts';
 import { ForbiddenError, rejectIdentityPayload, rejectIdentitySelectors } from './access.ts';
 import { readAccountOrigin, readM2Features } from './account-config.ts';
 import { readAccountVerification } from './account-verification.ts';
-import { legalDocuments, LegalUnavailable } from './legal.ts';
+import { testLegalDocuments, LegalUnavailable } from './legal.ts';
 import { requestCookie, UnauthorizedError } from './owner.ts';
 import { SESSION_COOKIE_NAME, sessionTokenHash } from './session.ts';
 import { testMarketingStatus, withdrawTestMarketingReceipt } from './test-marketing-choice.ts';
 
 function requireFixture() {
   // The same existing isolated TEST document gate; never a LIVE consent API.
-  if (!legalDocuments()) throw new LegalUnavailable();
+  if (!testLegalDocuments()) throw new LegalUnavailable();
   const features = readM2Features();
   if (features.kind === 'CONFIG_UNAVAILABLE') throw new Error('TEST_CONSENT_UNAVAILABLE');
   return features;
