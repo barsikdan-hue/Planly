@@ -18,9 +18,11 @@ test('owner does not see renewal or inherited dates', () => {
 });
 test('paid status displays the Moscow date and distinguishes sandbox', () => {
   const page = render('PAID','2026-12-12T22:30:00Z',true);
-  assert.match(page,/Подписка активна/);
+  assert.match(page,/Проверочный период действует/);
   assert.match(page,/13 декабря.*01:30 МСК/);
-  assert.match(page,/Тестовый режим оплаты/);
+  assert.match(page,/Приём реальных платежей не подключён/);
+  assert.match(page,/Проверка оплаты — деньги не списываются/);
+  assert.doesNotMatch(page,/Тестовый режим|TEST/);
 });
 test('read-only access can have a future end date without having expired', () => {
   const page = render('READ_ONLY','2026-12-13T21:00:00Z');

@@ -55,12 +55,12 @@ export default async function BillingPage() {
         intent={{ purpose: access.mode === 'PAID' ? 'RENEW' : 'SUBSCRIBE', expectedPaidThrough: access.paidThrough }}
         initialInvoice={pending[0] ? toCheckoutInvoice(pending[0], config) : null} />)}
     {payments.length > 0 && <section aria-labelledby="billing-history">
-      <h2 id="billing-history">Последние оплаты</h2>
+      <h2 id="billing-history">{mode==='TEST'?'История проверок оплаты':'Последние оплаты'}</h2>
       <ul className="billing-history">
         {payments.map(payment => <li key={payment.invId.toString()}>
           <strong>Счёт №{payment.invId.toString()} · {(payment.amountKopeks / 100).toLocaleString('ru-RU')} ₽</strong>
-          <span>Оплачен {moscowDate.format(payment.confirmedAt)} МСК</span>
-          <span>Период до {moscowDate.format(payment.endsAt)} МСК</span>
+          <span>{mode==='TEST'?'Проверка подтверждена':'Оплачен'} {moscowDate.format(payment.confirmedAt)} МСК</span>
+          <span>{mode==='TEST'?'Проверочный период до':'Период до'} {moscowDate.format(payment.endsAt)} МСК</span>
         </li>)}
       </ul>
     </section>}

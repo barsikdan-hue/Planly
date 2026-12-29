@@ -10,14 +10,14 @@ test('checkout reuses the same operation after a lost response and waits for exp
     } } });
   });
   await page.goto('/billing');
-  await expect(page.getByText('Тестовый тариф — 1 000 ₽ за 30 дней.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Предварительный тариф — 1 000 ₽ за 30 дней.', { exact: false })).toBeVisible();
   const prepare = page.getByRole('button', { name: 'Подготовить счёт' });
   await prepare.click();
   await expect(page.getByRole('alert')).toContainText('этого же счёта');
   await expect(prepare).toHaveCount(0);
   await expect(page.getByRole('button')).toHaveCount(1);
   await page.getByRole('button', { name: 'Повторить запрос счёта' }).click();
-  const pay = page.getByRole('button', { name: 'Перейти к оплате' });
+  const pay = page.getByRole('button', { name: 'Проверить оплату' });
   await expect(pay).toBeVisible();
   await expect(page.locator('form[method="post" i]')).toHaveAttribute('action', 'https://auth.robokassa.ru/Merchant/Index.aspx');
   expect(operations).toHaveLength(2);
@@ -61,10 +61,10 @@ test('an active subscription renews explicitly, and stale checkout asks for refr
   await page.goto('/billing-renew');
   expect(submitted).toEqual([]);
   await expect(page.getByRole('button', { name: 'Подготовить счёт' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Продлить подписку' }).click();
+  await page.getByRole('button', { name: 'Проверить продление' }).click();
   await expect(page.getByRole('alert')).toContainText('Доступ изменился');
   await expect(page.getByRole('button', { name: 'Обновить статус' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Перейти к оплате' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Проверить оплату' })).toHaveCount(0);
   expect(submitted).toEqual([expect.objectContaining({
     purpose: 'RENEW', expectedPaidThrough: '2027-01-18T14:04:00.000Z',
   })]);
