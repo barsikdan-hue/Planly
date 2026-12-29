@@ -68,6 +68,7 @@ test('billing rows identify actual mode, enumerated local receipt/period state a
   assert.equal(result.summary?.grossConfirmedKopeks,'100000');
   assert.equal(result.items[0].receiptStatus,'LOCAL_CONFIRMED');
   assert.equal(result.items[0].subscriptionStatus,'ACTIVE_LOCAL_PERIOD');
+  assert.equal(shapeBillingPage([{...invoice,starts_at:new Date('2027-01-01T00:00:00Z'),subscription_status:'FUTURE_LOCAL_PERIOD'}],clock,'TEST',live,summary).items[0].subscriptionStatus,'FUTURE_LOCAL_PERIOD');
   assert.equal(JSON.stringify(result).includes('SECRET'),false);
   assert.throws(()=>shapeBillingPage([{...invoice,mode:'TEST'}],clock,'TEST',live,summary));
   assert.throws(()=>shapeBillingSummary({month:'2026-12-01',paid_count:'0',receipt_count:'0',gross_kopeks:'100000'},clock));
@@ -82,9 +83,9 @@ test('billing summary zero is a measured selected ledger, not unavailable or pro
   const result=shapeBillingSummary({month:'2026-12-01',paid_count:'0',receipt_count:'0',gross_kopeks:'0'},clock);
   assert.deepEqual(result,{monthStartMoscow:'2026-12-01',recordedActivePaidUsers:0,confirmedReceiptCount:0,grossConfirmedKopeks:'0'});
   assert.throws(()=>shapeBillingSummary({month:'2026-11-01',paid_count:'0',receipt_count:'0',gross_kopeks:'0'},clock));
-  assert.equal(shapeConnections([{provider:'VK',connection_status:'CONNECTED',count:'3'}]).find(x=>x.provider==='vk')?.connected,3);
+  assert.deepEqual(shapeConnections([{provider:'VK',connection_status:'CONNECTED',enabled:true,count:'3'},{provider:'VK',connection_status:'CONNECTED',enabled:false,count:'2'}]).find(x=>x.provider==='vk'),{provider:'vk',connected:5,connectedEnabled:3,connectedDisabled:2,disconnected:0,error:0});
   assert.equal(shapeConnections([]).find(x=>x.provider==='telegram')?.connected,0);
-  assert.throws(()=>shapeConnections([{provider:'BAD',connection_status:'CONNECTED',count:'1'}]));
+  assert.throws(()=>shapeConnections([{provider:'BAD',connection_status:'CONNECTED',enabled:true,count:'1'}]));
 });
 
 test('SQL uses bound filters, registered scope, exact cursor, bounded rows and local ledger only',()=>{
@@ -102,6 +103,7 @@ test('SQL uses bound filters, registered scope, exact cursor, bounded rows and l
   assert.match(q.sql,/p.invoice_id=i.id AND p.user_id=i.user_id AND p.mode=i.mode/);
   assert.match(q.sql,/b.payment_id=p.id AND b.user_id=p.user_id AND b.mode=p.mode/);
   assert.ok(q.params.includes('TEST'));
+  assert.match(q.sql,/WHEN b.starts_at>clock.ts THEN 'FUTURE_LOCAL_PERIOD'/);
   const s=dialect.sqlToQuery(billingSummarySql('owner@example.test','LIVE'));
   assert.match(s.sql,/confirmed_at <= clock.ts/);
   assert.match(s.sql,/b.starts_at <= clock.ts AND clock.ts < b.ends_at AND clock.ts < e.paid_through/);

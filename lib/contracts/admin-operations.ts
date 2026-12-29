@@ -19,7 +19,7 @@ export type AdminOperationsPublications = {
   items:AdminOperationsPublication[]; nextCursor:string|null;
 };
 export const operationReceiptStatuses = ['LOCAL_CONFIRMED','PENDING','INCONSISTENT'] as const;
-export const operationSubscriptionStatuses = ['ACTIVE_LOCAL_PERIOD','EXPIRED_LOCAL_PERIOD','NO_LOCAL_PERIOD','INCONSISTENT'] as const;
+export const operationSubscriptionStatuses = ['ACTIVE_LOCAL_PERIOD','EXPIRED_LOCAL_PERIOD','FUTURE_LOCAL_PERIOD','NO_LOCAL_PERIOD','INCONSISTENT'] as const;
 export type AdminOperationsInvoice = {
   id:string; userId:string; mode:BillingMode; amountKopeks:number; currency:'RUB';
   status:'PENDING'|'CONFIRMED'; createdAt:string; confirmedAt:string|null; startsAt:string|null;
@@ -34,7 +34,7 @@ export type AdminOperationsBilling = {
   status:'CONFIG_UNAVAILABLE'|'LOCAL_LEDGER_ONLY'; items:AdminOperationsInvoice[];
   nextCursor:string|null; providerReconciled:false; summary:AdminOperationsBillingSummary|null;
 };
-export type AdminOperationsConnection = { provider:AdminOperationProvider; connected:number; disconnected:number; error:number };
+export type AdminOperationsConnection = { provider:AdminOperationProvider; connected:number; connectedEnabled:number; connectedDisabled:number; disconnected:number; error:number };
 export type AdminOperationsStatus = {
   asOf:string; database:'REACHABLE'; dispatch:'BLOCKED'|'ENABLED_CONFIG';
   redis:'REACHABLE'|'UNAVAILABLE'|'UNKNOWN'; redisObservedAt:string|null; redisLatencyMs:number|null;

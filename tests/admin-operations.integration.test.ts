@@ -30,7 +30,7 @@ test('native isolated DB: real publication metadata, exact cursor, attention, se
     assert.equal((await getPublications(req('publications',foreignToken))).status,403);
     await db.insert(socialAccounts).values([
       {id:account,userId:agent,provider:'TELEGRAM',displayName:'PRIVATE '+marker,providerAccountId:'PRIVATE '+marker,enabled:true,connectionStatus:'CONNECTED'},
-      {id:otherAccount,userId:foreign,provider:'MAX',displayName:'PRIVATE '+marker,providerAccountId:'PRIVATE '+marker,enabled:true,connectionStatus:'CONNECTED'},
+      {id:otherAccount,userId:foreign,provider:'MAX',displayName:'PRIVATE '+marker,providerAccountId:'PRIVATE '+marker,enabled:false,connectionStatus:'CONNECTED'},
     ]);
     await db.insert(posts).values([
       {id:postA,userId:agent,baseText:'PRIVATE '+marker,status:'READY'},
@@ -83,6 +83,13 @@ test('native isolated DB: real publication metadata, exact cursor, attention, se
       assert.equal(BigInt(live.summary.grossConfirmedKopeks),BigInt(before.summary.grossConfirmedKopeks)+100000n);
     }
     assert.ok(!JSON.stringify(live).includes(marker));assert.ok(!live.items.some((x:{id:string})=>x.id===testInvoice.id));
+    const [futureInvoice]=await db.insert(billingInvoices).values({userId:agent,operationId:randomUUID(),requestHash:'fixture',mode:'LIVE',amountKopeks:100000,currency:'RUB',tariffVersion:1,status:'CONFIRMED'}).returning();
+    const [futurePayment]=await db.insert(billingPayments).values({invoiceId:futureInvoice.id,userId:agent,mode:'LIVE',confirmedAt:now}).returning();
+    const futureEnd=new Date(later.getTime()+86400000);
+    await db.insert(billingPeriods).values({paymentId:futurePayment.id,userId:agent,mode:'LIVE',startsAt:later,endsAt:futureEnd});
+    await db.update(billingEntitlements).set({paidThrough:futureEnd}).where(eq(billingEntitlements.userId,agent));
+    r=await getBilling(req('billing?mode=LIVE&limit=100'));assert.equal(r.status,200);
+    assert.equal((await r.json()).items.find((x:{id:string})=>x.id===futureInvoice.id)?.subscriptionStatus,'FUTURE_LOCAL_PERIOD');
     r=await getBilling(req('billing?mode=TEST&limit=100'));assert.equal(r.status,200);
     const testLedger=await r.json(),testRecord=testLedger.items.find((x:{id:string})=>x.id===testInvoice.id);
     assert.equal(testRecord.receiptStatus,'PENDING');assert.equal(testRecord.confirmedAt,null);
@@ -93,7 +100,8 @@ test('native isolated DB: real publication metadata, exact cursor, attention, se
     assert.equal(system.database,'REACHABLE');assert.equal(system.dispatch,'BLOCKED');assert.equal(system.worker,'UNKNOWN');
     assert.equal(system.workerAdmission,'BLOCKED_CONFIG');assert.equal(system.redis,'REACHABLE');
     assert.ok(system.redisLatencyMs>=0);assert.equal(system.provider,'NOT_CHECKED');assert.equal(system.host,null);
-    assert.ok(system.connections.some((x:{provider:string;connected:number})=>x.provider==='telegram'&&x.connected>=1));
+    assert.ok(system.connections.some((x:{provider:string;connectedEnabled:number})=>x.provider==='telegram'&&x.connectedEnabled>=1));
+    assert.ok(system.connections.some((x:{provider:string;connectedDisabled:number})=>x.provider==='max'&&x.connectedDisabled>=1));
     assert.ok(new Date(system.lastRecordedPublicationAt.telegram)>=earlier);
     assert.ok(!JSON.stringify(system).includes(marker));
   } finally {

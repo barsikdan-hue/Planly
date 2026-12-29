@@ -152,7 +152,8 @@ export function billingPageSql(ownerEmail:string,page:OperationsPage) {
             OR e.user_id IS NULL OR e.paid_through<b.ends_at THEN 'INCONSISTENT'
           WHEN b.starts_at<=clock.ts AND clock.ts<b.ends_at AND clock.ts<e.paid_through THEN 'ACTIVE_LOCAL_PERIOD'
           WHEN b.ends_at<=clock.ts THEN 'EXPIRED_LOCAL_PERIOD'
-          ELSE 'NO_LOCAL_PERIOD' END AS subscription_status
+          WHEN b.starts_at>clock.ts THEN 'FUTURE_LOCAL_PERIOD'
+          ELSE 'INCONSISTENT' END AS subscription_status
       FROM billing_invoices i
       JOIN users u ON u.id=i.user_id AND u.role='USER' AND u.auth_initialized AND lower(trim(u.email))<>${ownerEmail}
       LEFT JOIN billing_payments p ON p.invoice_id=i.id AND p.user_id=i.user_id AND p.mode=i.mode
@@ -235,10 +236,10 @@ export function shapeBillingPage(rows:Record<string,unknown>[],clock:Date,config
 }
 
 export function connectionsSql(ownerEmail:string) {
-  return sql`SELECT a.provider,a.connection_status,count(*)::text AS count
+  return sql`SELECT a.provider,a.connection_status,a.enabled,count(*)::text AS count
     FROM social_accounts a JOIN users u ON u.id=a.user_id
     WHERE u.role='USER' AND u.auth_initialized AND lower(trim(u.email))<>${ownerEmail}
-    GROUP BY a.provider,a.connection_status`;
+    GROUP BY a.provider,a.connection_status,a.enabled`;
 }
 export function lastRecordedPublicationsSql(ownerEmail:string) {
   return sql`SELECT p.provider,max(p.published_at) AS last_recorded_at
@@ -252,12 +253,18 @@ export function lastRecordedPublicationsSql(ownerEmail:string) {
     GROUP BY p.provider`;
 }
 export function shapeConnections(rows:Record<string,unknown>[]):AdminOperationsConnection[] {
-  const result=operationProviders.map(provider=>({provider,connected:0,disconnected:0,error:0}));
+  const result=operationProviders.map(provider=>({provider,connected:0,connectedEnabled:0,connectedDisabled:0,disconnected:0,error:0}));
   const seen=new Set<string>();
   for(const row of rows) {
     const p=provider(row.provider),s=enumeration(row.connection_status,['CONNECTED','DISCONNECTED','ERROR']).toLowerCase() as 'connected'|'disconnected'|'error';
-    if(seen.has(p+':'+s))return invalid();seen.add(p+':'+s);
-    result.find(item=>item.provider===p)![s]=nonNegative(row.count);
+    const enabled=bool(row.enabled),key=p+':'+s+':'+enabled;
+    if(seen.has(key))return invalid();seen.add(key);
+    const item=result.find(x=>x.provider===p)!,n=nonNegative(row.count);
+    item[s]=nonNegative(item[s]+n);
+    if(s==='connected') {
+      const split=enabled?'connectedEnabled':'connectedDisabled';
+      item[split]=nonNegative(item[split]+n);
+    }
   }
   return result;
 }
