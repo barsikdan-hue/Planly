@@ -39,7 +39,7 @@ type Io = Readonly<{
 }>;
 const nativeIo:Io = Object.freeze({resolve4,makeRequest:(options,cb)=>request(options,cb),now:()=>performance.now()});
 type HoldCode = 'TRANSPORT_DISABLED'|'INVALID_SYNTHETIC_SCOPE'|'TICKET_SPENT'|'INTENT_UNVERIFIED'|
-  'ALLOCATION_ACK_UNCERTAIN'|'ALLOCATION_IDENTITY_UNVERIFIED'|'UPLOAD_URL_INVALID'|'ACCESS_KEY_INVALID'|
+  'ALLOCATION_NOT_DISPATCHED'|'ALLOCATION_ACK_UNCERTAIN'|'ALLOCATION_IDENTITY_UNVERIFIED'|'UPLOAD_URL_INVALID'|'ACCESS_KEY_INVALID'|
   'UPLOAD_ORIGIN_UNVERIFIED'|'UPLOAD_NOT_DISPATCHED'|'UPLOAD_ACK_UNCERTAIN';
 type Hold = Readonly<{kind:'HOLD';code:HoldCode;canRetryMutation:false;video?:Video}>;
 type ReviewRequired = Readonly<{kind:'REVIEW_REQUIRED';code:'UPLOAD_ORIGIN_UNVERIFIED';canRetryMutation:false;video:Video;ticket:object;decisionBinding:Binding;accessKeyPresent:boolean;queryPresent:boolean}>;
@@ -89,7 +89,7 @@ type Destination=Readonly<{hostname:string;path:string;hostSha256:string;queryPr
 // signed query is used unchanged. Actual OAuth tokens are forbidden everywhere.
 function destination(raw:unknown,secrets:readonly string[]):Destination|null {
   try {
-    if(typeof raw!=='string'||raw.length>8192||/[\s\x00-\x1f\x7f\\#]/.test(raw)||/%(?![a-f0-9]{2})/i.test(raw))return null;
+    if(typeof raw!=='string'||raw.length>8192||/[^\x21-\x7e]/.test(raw)||/[\\#]/.test(raw)||/%(?![a-f0-9]{2})/i.test(raw))return null;
     const match=/^https:\/\/([a-z0-9.-]+)([/?].*)?$/.exec(raw);
     if(!match||!publicHostname(match[1]))return null;
     const parsed=new URL(raw),hostname=match[1];
@@ -113,12 +113,13 @@ async function bounded<T>(fn:()=>T|Promise<T>,ms:number):Promise<T|null> {
   catch{return null;}finally{if(timer)clearTimeout(timer);}
 }
 async function pinnedJson(io:Io,d:{hostname:string;path:string},contentType:string,body:Buffer,beforeWrite:()=>Promise<boolean>):Promise<Exchange> {
+  let started=false;
   try {
     const ips=await bounded(()=>io.resolve4(d.hostname),4000);
     if(!Array.isArray(ips)||ips.length<1||ips.length>32||ips.some(ip=>!publicIPv4(ip)))return noExchange;
     const ip=[...new Set(ips)].sort()[0];
     return await new Promise<Exchange>(resolve=>{
-      let complete=false,started=false,timer:ReturnType<typeof setTimeout>|undefined,req:ClientRequest|undefined;
+      let complete=false,timer:ReturnType<typeof setTimeout>|undefined,req:ClientRequest|undefined;
       const finish=(status:number,raw:unknown=null)=>{
         if(complete)return;complete=true;if(timer)clearTimeout(timer);try{req?.destroy();}catch{/* never lose dispatch classification */}resolve({status,raw,started});
       };
@@ -149,7 +150,7 @@ async function pinnedJson(io:Io,d:{hostname:string;path:string},contentType:stri
         req.once('error',()=>finish(0));
       }catch{finish(0);}
     });
-  }catch{return noExchange;}
+  }catch{return {status:0,raw:null,started};}
 }
 function allocation(raw:unknown,groupId:number):Video|undefined {
   const r=field(raw,'response'),id=field(r,'video_id');
@@ -188,18 +189,20 @@ function session(input:SyntheticUploadOptions,policy:SyntheticUploadPolicy,io:Io
     async begin():Promise<Hold|ReviewRequired>{
       if(!enabled)return hold('TRANSPORT_DISABLED');
       if(began)return hold('TICKET_SPENT');began=true;
-      let allocatedVideo:Video|undefined;
+      let allocatedVideo:Video|undefined,transportAttempted=false;
       try {
         if(!valid||sha(bytes)!==media.mediaSha256||process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')return hold('INVALID_SYNTHETIC_SCOPE');
         // Validate exact media format prior to allocating. No second allocation
         // even when a failure occurred before first wire write.
-        await encodeVkVideoUpload(new File([bytes],'video.mp4',{type:'video/mp4'}),media);
+        try{await encodeVkVideoUpload(new File([bytes],'video.mp4',{type:'video/mp4'}),media);}catch{return hold('INVALID_SYNTHETIC_SCOPE');}
         const i=intent('ALLOCATE',null,null,null);
         if(await bounded(()=>authorize(i),4000)!==true||await bounded(()=>reserveIntent(i),4000)!==true)return hold('INTENT_UNVERIFIED');
         const body=new URLSearchParams(encodeVkVideoMethod(groupId,{kind:'allocate'}).form);
         body.set('access_token',access);body.set('v','5.199');
+        transportAttempted=true;
         const r=await pinnedJson(io,{hostname:API_HOST,path:'/method/video.save'},'application/x-www-form-urlencoded',Buffer.from(body.toString()),async()=>await authorize(i)===true);
-        if(r.status!==200||!r.started||!record(r.raw)||owns(r.raw,'error')||!owns(r.raw,'response')||
+        if(!r.started)return hold('ALLOCATION_NOT_DISPATCHED');
+        if(r.status!==200||!record(r.raw)||owns(r.raw,'error')||!owns(r.raw,'response')||
             ['owner_id','video_id','upload_url','access_key'].some(k=>owns(r.raw,k)))return hold('ALLOCATION_ACK_UNCERTAIN');
         const envelope=field(r.raw,'response');
         if(!record(envelope)||owns(envelope,'error')||owns(envelope,'response'))return hold('ALLOCATION_ACK_UNCERTAIN');
@@ -214,7 +217,7 @@ function session(input:SyntheticUploadOptions,policy:SyntheticUploadPolicy,io:Io
         const at=io.now();const timer=setTimeout(()=>{if(pending?.ticket===ticket)pending=null;},TICKET_MS);timer.unref();
         pending={ticket,destination:dest,video,binding,at,timer};
         return Object.freeze({kind:'REVIEW_REQUIRED',code:'UPLOAD_ORIGIN_UNVERIFIED',canRetryMutation:false,video,ticket,decisionBinding:binding,accessKeyPresent:keyPresent,queryPresent:dest.queryPresent});
-      }catch{return hold('ALLOCATION_ACK_UNCERTAIN',allocatedVideo);}
+      }catch{return hold(transportAttempted?'ALLOCATION_ACK_UNCERTAIN':'ALLOCATION_NOT_DISPATCHED',allocatedVideo);}
       finally{access='';refresh='';}
     },
     async upload(ticket:unknown):Promise<Hold|UploadAck>{

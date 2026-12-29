@@ -21,7 +21,7 @@ function fixture(opts={}){
   const rec={options,body:null,destroyed:false};requests.push(rec);events.push('request:'+options.servername);
   req.destroy=()=>{rec.destroyed=true;};
   req.end=body=>{
-   rec.body=Buffer.from(body);events.push('write:'+options.servername);
+   rec.body=Buffer.from(body);events.push('write:'+options.servername);if(api&&opts.apiEndThrows)throw Error('fixture write entered');
    const res=new EventEmitter();res.statusCode=api?(opts.apiStatus??200):(opts.uploadStatus??200);res.destroy=()=>{};
    queueMicrotask(()=>{onResponse(res);res.emit('data',Buffer.from(JSON.stringify(response)));res.emit('end');});
   };
@@ -35,12 +35,12 @@ function fixture(opts={}){
  }
  const options={...base(),
   async reserveIntent(i){intents.push(i);events.push('intent:'+i.stage);return opts.denyStage!==i.stage},
-  async authorize(i){events.push('authorize:'+i.stage);return opts.denyFresh!==i.stage},
+  async authorize(i){events.push('authorize:'+i.stage);return opts.denyFresh!==i.stage&&!(opts.apiDenyAfterReserve&&i.stage==='ALLOCATE'&&intents.some(r=>r.stage==='ALLOCATE'))},
   async reviewOrigin(p){approvals.push(p);events.push('review');if(opts.advance)now+=opts.advance;
    if(opts.denyReview)return null;
    return {...p.decisionBinding,kind:'APPROVE_SYNTHETIC_ONLY',evidenceSha256:'c'.repeat(64),syntheticOnly:true,...opts.overrideDecision};
   },...opts.input};
- const io={now:()=>now,async resolve4(h){events.push('resolve:'+h);return h===host&&opts.ips?opts.ips:['8.8.8.8']},makeRequest};
+ const io={now:()=>now,async resolve4(h){events.push('resolve:'+h);return h==='api.vk.com'&&opts.apiIps?opts.apiIps:h===host&&opts.ips?opts.ips:['8.8.8.8']},makeRequest};
  const session=createOfflineVkSyntheticUploadSession(options,{...policy,...opts.policy},io);
  return {session,requests,events,approvals,intents,options};
 }
@@ -78,7 +78,7 @@ test('wrong object, envelope, key and unsafe or OAuth-bearing URL never mint upl
   [{...defaultAllocation,video_id:999},'ALLOCATION_ACK_UNCERTAIN'],
   [{response:{...defaultAllocation.response,response:{video_id:999}}},'ALLOCATION_ACK_UNCERTAIN'],
   [{response:{...defaultAllocation.response,access_key:null}},'ACCESS_KEY_INVALID'],
-  ...['http://a.example.com/a','https://127.0.0.1/a','https://2130706433/a','https://a.example.com:443/a','https://x@a.example.com/a','https://a.example.com/a#x','https://a.example.com/a?%2561ccess_token=secret','https://a.example.com/a?x='+encodeURIComponent(token),'https://a.example.com/'+encodeURIComponent(refresh),'https://a.example.com/a?x=%250d%250a'].map(upload_url=>[{response:{...defaultAllocation.response,upload_url}},'UPLOAD_URL_INVALID'])
+  ...['http://a.example.com/a','https://127.0.0.1/a','https://2130706433/a','https://a.example.com:443/a','https://x@a.example.com/a','https://a.example.com/a#x','https://a.example.com/a?%2561ccess_token=secret','https://a.example.com/a?x='+encodeURIComponent(token),'https://a.example.com/'+encodeURIComponent(refresh),'https://a.example.com/a?x=%250d%250a','https://a.example.com/\u00e9?sig=opaque'].map(upload_url=>[{response:{...defaultAllocation.response,upload_url}},'UPLOAD_URL_INVALID'])
  ];
  for(const [allocation,code] of cases){const f=fixture({allocation});const a=await f.session.begin();assert.equal(a.kind,'HOLD');assert.equal(a.code,code);assert.equal(a.ticket,undefined);assert.equal(f.requests.length,1);assert.equal((await f.session.begin()).code,'TICKET_SPENT');}
 });
@@ -111,6 +111,20 @@ test('external durable stable operation survives a new session/lease; exact synt
  for(const policy of [{nonPrivateSyntheticApproved:false},{mediaReceiptSha256:'n/a'},{operationId:''},{groupId:999}]){const f=fixture({policy});assert.equal((await f.session.begin()).code,'INVALID_SYNTHETIC_SCOPE');assert.equal(f.requests.length,0);}
 });
 test('allocation pin/certificate failure and a reviewer exception do not leak credentials or dispatch',async()=>{
- const denied=fixture({tlsAuthorized:false});assert.equal((await denied.session.begin()).code,'ALLOCATION_ACK_UNCERTAIN');assert.ok(denied.requests.every(r=>!r.body));
+ const denied=fixture({tlsAuthorized:false});assert.equal((await denied.session.begin()).code,'ALLOCATION_NOT_DISPATCHED');assert.ok(denied.requests.every(r=>!r.body));
  const f=fixture({input:{reviewOrigin:async()=>{throw Error(url+token)}}}),a=await f.session.begin();const u=await f.session.upload(a.ticket);assert.equal(u.code,'UPLOAD_ORIGIN_UNVERIFIED');assert.equal(f.requests.length,1);assert.equal(JSON.stringify(u).includes(token),false);assert.equal(JSON.stringify(u).includes(url),false);
+});
+
+test('allocation no wire write is distinct from uncertain acknowledgement, never retry either',async()=>{
+ for(const opts of [{apiIps:[]},{apiIps:['127.0.0.1']},{apiDenyAfterReserve:true},{tlsAuthorized:false}]){
+  const f=fixture(opts),r=await f.session.begin();assert.equal(r.code,'ALLOCATION_NOT_DISPATCHED');assert.equal(r.canRetryMutation,false);assert.ok(f.requests.every(x=>!x.body));assert.equal((await f.session.begin()).code,'TICKET_SPENT');
+ }
+ for(const opts of [{apiEndThrows:true},{apiStatus:302},{apiStatus:429},{allocation:{error:{error_code:5}}}]){
+  const f=fixture(opts),r=await f.session.begin();assert.equal(r.code,'ALLOCATION_ACK_UNCERTAIN');assert.equal(r.canRetryMutation,false);assert.equal(f.requests.length,1);assert.ok(f.requests[0].body);assert.equal((await f.session.begin()).code,'TICKET_SPENT');
+ }
+});
+test('exact pinned wrong MP4 signature is scope invalid, and percent-encoded Unicode remains exact signed bytes',async()=>{
+ const wrong=Uint8Array.of(...bytes);wrong[4]=0;
+ const f=fixture({input:{bytes:wrong},policy:{mediaSha256:createHash('sha256').update(wrong).digest('hex')}});assert.equal((await f.session.begin()).code,'INVALID_SYNTHETIC_SCOPE');assert.equal(f.requests.length,0);assert.equal(f.intents.length,0);
+ const encoded='https://'+host+'/a%C3%A9?q=%E2%82%AC',g=fixture({allocation:{response:{...defaultAllocation.response,upload_url:encoded}}});const a=await g.session.begin();assert.equal((await g.session.upload(a.ticket)).kind,'UPLOAD_ACKNOWLEDGED');assert.equal(g.requests[1].options.path,'/a%C3%A9?q=%E2%82%AC');
 });
