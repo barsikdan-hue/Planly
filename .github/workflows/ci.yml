@@ -82,6 +82,12 @@ jobs:
       - name: Apply migrations
         run: pnpm db:migrate
 
+      - name: Rehearse J30 synthetic PostgreSQL logical backup and restore
+        env:
+          PLANLY_SYNTHETIC_RESTORE: isolated-ci
+          POSTGRES_FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: node tests/j30-synthetic-restore.mjs
+
       - name: Typecheck
         run: pnpm typecheck
 
