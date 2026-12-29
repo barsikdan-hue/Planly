@@ -6,7 +6,7 @@ type Failure = Extract<PublishResult, { ok: false }>;
 type ApiResult = { ok: true; result: unknown } | Failure;
 type CommunityMethod = 'GET_BY_ID' | 'EDITOR_LIST';
 type CommunityReason = 'TOKEN_INVALID' | 'VERSION_INVALID' | 'TRANSPORT_FAILED' | 'INVALID_JSON' | 'HTTP_REJECTED' | 'INVALID_ENVELOPE' | 'PROVIDER_REJECTED' | 'INVALID_COMMUNITY_ID' | 'GROUPS_NOT_ARRAY' | 'GROUP_COUNT_INVALID' | 'GROUP_ID_MISMATCH' | 'GROUP_TYPE_UNSUPPORTED' | 'GROUP_DEACTIVATED' | 'ROLE_PARTIAL' | 'ROLE_NOT_EDITOR_ADMIN' | 'EDITOR_LIST_INVALID' | 'EDITOR_TARGET_ABSENT' | 'EMPTY_DISPLAY_NAME' | 'UNEXPECTED_VALIDATOR';
-type CommunityDetail = { method: CommunityMethod; reason: CommunityReason; providerCode?: number | 'OTHER'; httpStatus?: number };
+type CommunityDetail = { method: CommunityMethod; reason: CommunityReason; providerCode?: number | 'OTHER'; httpStatus?: number; listTruncated?: boolean };
 type Transport = { token: string; fetchImpl?: typeof fetch; apiVersion?: string; onCommunityReadFailure?: (detail: CommunityDetail) => void };
 // Exact official numeric codes only; never preserve provider body, text, ID, or token.
 function communityCode(code: unknown): number | 'OTHER' {
@@ -82,12 +82,12 @@ export class VkCommunityValidationError extends Error {
   }
 }
 
-export async function validateVkCommunity(options: Transport & { communityId: string; oauthDiagnostic?: true }): Promise<{ destinationId: string; displayName: string }> {
+export async function validateVkCommunity(options: Transport & { communityId: string; oauthDiagnostic?: true; groupScopeGranted?: boolean }): Promise<{ destinationId: string; displayName: string }> {
   let detail: CommunityDetail | undefined;
   const report = (d: CommunityDetail) => {
     // Opt in only at the OAuth callback. Never alter the publication path or log raw provider data.
     if (options.oauthDiagnostic === true) {
-      try { console.warn(JSON.stringify({ event: 'VK_OAUTH_COMMUNITY_FAILURE', ...d })); } catch { /* diagnostic cannot change the auth outcome */ }
+      try { console.warn(JSON.stringify({ event: 'VK_OAUTH_COMMUNITY_FAILURE', ...d, ...(typeof options.groupScopeGranted === 'boolean' ? { groupScopeGranted: options.groupScopeGranted } : {}) })); } catch { /* diagnostic cannot change the auth outcome */ }
     }
   };
   const reject = (result: Failure, d: CommunityDetail): never => { report(d); throw new VkCommunityValidationError(result); };
@@ -118,7 +118,7 @@ export async function validateVkCommunity(options: Transport & { communityId: st
     const list = record(membership.result), items = list?.items, count = list?.count;
     if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || !Array.isArray(items) || items.length > 1000 || count < items.length || !items.every(validPositiveId) || new Set(items).size !== items.length || !items.includes(Number(options.communityId))) {
       const shape = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 && Array.isArray(items) && items.length <= 1000 && count >= items.length && items.every(validPositiveId) && new Set(items).size === items.length;
-      return reject(failure('AUTH', 'VK_POST_PERMISSION', 'VK did not confirm editor or administrator membership in the selected community.'), listDetail(shape ? 'EDITOR_TARGET_ABSENT' : 'EDITOR_LIST_INVALID'));
+      return reject(failure('AUTH', 'VK_POST_PERMISSION', 'VK did not confirm editor or administrator membership in the selected community.'), shape ? { ...listDetail('EDITOR_TARGET_ABSENT'), listTruncated: (count as number) > (items as unknown[]).length } : listDetail('EDITOR_LIST_INVALID'));
     }
   }
   const displayName = typeof group.name === 'string' && !group.name.includes(options.token) ? group.name.slice(0, 200) : 'VK';

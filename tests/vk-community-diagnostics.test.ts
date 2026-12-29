@@ -14,7 +14,7 @@ const cases:Case[]=[
   {name:'legacy array envelope',responses:[api([group])],expected:{method:'GET_BY_ID',reason:'GROUPS_NOT_ARRAY'},requests:1},
   {name:'partial role',responses:[api({groups:[{...group,is_admin:1}]})],expected:{method:'GET_BY_ID',reason:'ROLE_PARTIAL'},requests:1},
   {name:'explicit non-editor role',responses:[api({groups:[{...group,is_admin:0,admin_level:1}]})],expected:{method:'GET_BY_ID',reason:'ROLE_NOT_EDITOR_ADMIN'},requests:1},
-  {name:'editor list excludes requested group',responses:[api({groups:[group]}),api({count:1,items:[456]})],expected:{method:'EDITOR_LIST',reason:'EDITOR_TARGET_ABSENT'},requests:2},
+  {name:'editor list excludes requested group',responses:[api({groups:[group]}),api({count:1,items:[456]})],expected:{method:'EDITOR_LIST',reason:'EDITOR_TARGET_ABSENT',listTruncated:false},requests:2},
   {name:'malformed editor list',responses:[api({groups:[group]}),api({count:1,items:['123']})],expected:{method:'EDITOR_LIST',reason:'EDITOR_LIST_INVALID'},requests:2},
   {name:'unrecognized error fixed class',responses:[methodFailure(999999)],expected:{method:'GET_BY_ID',reason:'PROVIDER_REJECTED',providerCode:'OTHER',httpStatus:200},requests:1},
   {name:'unexpected group type representation',responses:[api({groups:[{...group,type:{toString:'invalid'}}]})],expected:{method:'GET_BY_ID',reason:'UNEXPECTED_VALIDATOR'},requests:1},
@@ -40,4 +40,12 @@ test('diagnostic logger failure cannot alter original auth result',async()=>{
  const prior=console.warn;console.warn=()=>{throw Error('logger failure');};
  try{await assert.rejects(validateVkCommunity({communityId:'123',token,oauthDiagnostic:true,fetchImpl:async()=>methodFailure(7)}),e=>e instanceof Error&&e.name==='VkCommunityValidationError');}
  finally{console.warn=prior;}
+});
+
+test('actual groups entitlement and truncated negative editor list are safe Booleans; never accept missing exact target',async()=>{
+ const events:string[]=[];let calls=0;const prior=console.warn;console.warn=(line:unknown)=>{events.push(String(line));};
+ try{
+  await assert.rejects(validateVkCommunity({communityId:'123',token,oauthDiagnostic:true,groupScopeGranted:true,fetchImpl:async()=>++calls===1?api({groups:[group]}):api({count:1001,items:[456]})}));
+  assert.equal(calls,2);assert.deepEqual(JSON.parse(events[0]),{event:'VK_OAUTH_COMMUNITY_FAILURE',method:'EDITOR_LIST',reason:'EDITOR_TARGET_ABSENT',listTruncated:true,groupScopeGranted:true});
+ }finally{console.warn=prior;}
 });
