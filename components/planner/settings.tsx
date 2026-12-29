@@ -21,7 +21,7 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
     showAdmin?: boolean;
     accounts: SocialAccountDto[];
     toggle: (id: string, value: boolean) => void | Promise<void>;
-    connect: (id: string, destinationId: string) => Promise<void>;
+    connect: (id: string, destinationId: string, consent?: 'video') => Promise<void>;
     disconnect?: (id: string) => Promise<void>;
     release?: (id:string)=>Promise<void>;
     accountBusy?: Record<string,boolean>;
@@ -84,6 +84,10 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
                     {invalid && <p role="alert" id={`hint-${account.id}`}>Укажи адрес группы, например @your_chat или t.me/your_chat. Для закрытого чата нужен отрицательный ID. Приглашения и ссылки на посты не подходят.</p>}
                     {telegram && address && address !== value.trim() && <p>Проверим в Telegram <strong>{address}</strong></p>}
                     <Action secondary disabled={busy || !address || !!connection && !connection.actions.includes('begin')} onClick={() => { if(connection)void connect(account.id,address);else void run(account.id, () => connect(account.id, address)); }}>{busy ? 'Подождите…' : connection ? 'Подтвердить через Mini App' : n === 'vk' ? (isConnected ? 'Переподключить через VK ID' : 'Подключить через VK ID') : 'Проверить и подключить'}</Action>
+                    {n === 'vk' && account.vkVideoConsentPilot && isConnected && account.enabled && account.providerAccountId && <>
+                        <Action secondary disabled={busy || `-${address}` !== account.providerAccountId} onClick={() => { void run(account.id, () => connect(account.id, address, 'video')); }}>Запросить доступ к видео через VK ID</Action>
+                        <p className="mini-note">Это необязательно для текста и фото. Сначала дождитесь завершения или отмены всех незавершённых публикаций VK. VK отдельно попросит разрешение на видео; публикация видео пока не включена.</p>
+                    </>}
                     {n === 'vk' && account.connectionStatus !== 'DISCONNECTED' && disconnect && <Action secondary disabled={busy} onClick={() => { void run(account.id, () => disconnect(account.id)); }}>Отключить VK</Action>}
                     {n === 'vk' && <p className="mini-note">Нужны разрешения на публикацию и фото. Видео VK пока не поддерживается.</p>}
                 </div>}
@@ -98,7 +102,7 @@ export function Settings({ name, saveName, accounts, toggle, connect, disconnect
     saveName: (name: string) => void | Promise<void>;
     accounts: SocialAccountDto[];
     toggle: (id: string, value: boolean) => void | Promise<void>;
-    connect: (id: string, destinationId: string) => Promise<void>;
+    connect: (id: string, destinationId: string, consent?: 'video') => Promise<void>;
     disconnect?: (id: string) => Promise<void>;
     release?: (id:string)=>Promise<void>;
     accountBusy?: Record<string,boolean>;
@@ -151,9 +155,10 @@ export function Settings({ name, saveName, accounts, toggle, connect, disconnect
             <summary>Как подготовить первую публикацию</summary>
             <ol>
                 <li>Открой <a href="#connections">Соцсети</a> и выбери площадку. Подтверди подключение, вернись в этот браузер и проверь название канала или сообщества. Включи публикации для него.</li>
-                <li>Открой <a href="#feed">Готовые посты</a>. Проверь текст, картинку, площадки и время по Москве. Нажми «В календарь» или смахни вправо, чтобы одобрить пост. Смахни влево для архива или нажми «Позже», чтобы отложить решение.</li>
+                <li>Для Telegram и MAX открой <a href="#feed">Готовые посты</a>. Проверь текст, картинку, площадки и время по Москве. Нажми «В календарь» или смахни вправо, чтобы одобрить пост. Смахни влево для архива или нажми «Позже», чтобы отложить решение.</li>
                 <li>Открой <a href="#calendar">Календарь</a> и выбери пост. До отправки можно изменить текст и время или снять пост с расписания. Повтори выбор для остальных дней недели. После отправки проверь результат отдельно для каждой сети.</li>
             </ol>
+            <p><b>Если подключён только VK.</b> В ленте «Готовые посты» выбор добавляет в календарь только Telegram или MAX. Для VK открой <a href="#content">Мои материалы</a> → «Заготовки» → «Общие». Если заготовка доступна и у тебя есть право записи, нажми «Добавить себе». В разделе «Мои» выбери копию и нажми «В календарь»: откроется редактор, отправки пока нет. Сними выбор с Telegram, выбери своё сообщество VK и проверь текст и вложения. Для VK подходят текст и фотографии JPEG/PNG, не видео. Только затем выбирай время.</p>
             {showBilling && <p><a href="/billing">Подписка</a> показывает срок доступа и историю оплат. В тестовом режиме не вводи реальные платёжные данные. Если деньги списались, а доступ не появился, сохрани номер счёта и не плати повторно.</p>}
             <p><strong>Если статус отправки неясен,</strong> проверь сам канал и не отправляй пост повторно до выяснения результата.</p>
             <p>Если нужна помощь, сообщи администратору площадку, время по Москве и текст ошибки. Не передавай пароль, коды входа, ссылки подтверждения или ключи бота.</p>

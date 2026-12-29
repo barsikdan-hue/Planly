@@ -8,7 +8,7 @@ import { orderedPostMedia } from '@/lib/post-media';
 import type { Media, Post } from '@/lib/planner';
 import type { CreateLibraryItemInput, LibraryItemDto } from '@/lib/contracts/library';
 import type { LibraryEditorFields } from '@/lib/client/library-editor-recovery';
-import { SharedLibrary, useLibrarySharing } from './shared-library';
+import { CatalogExpiryControl, SharedLibrary, useLibrarySharing } from './shared-library';
 
 type EditableContent = CreateLibraryItemInput & { status?: 'READY' | 'ARCHIVED' };
 type Editor = { id?: string; title: string; text: string; mediaIds: string[]; status: 'READY' | 'ARCHIVED' };
@@ -195,6 +195,7 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
                                     <Button variant="ghost" disabled={busy} onClick={() => edit(selected)}>Редактировать</Button>
                                     {selected.status === 'USED' && selected.sourcePostId && posts.some(post => post.id === selected.sourcePostId) && <Button variant="ghost" disabled={busy} onClick={() => openPublication(selected.sourcePostId!)}>Открыть публикацию</Button>}
                                     {sharing.admin && (selected.status === 'READY' || sharing.sourceIds.includes(selected.id)) && <Button variant="ghost" disabled={busy || sharing.busy} onClick={() => sharing.toggle(selected.id)}>{sharing.sourceIds.includes(selected.id) ? 'Убрать из общей библиотеки' : 'Добавить в общую библиотеку'}</Button>}
+                                    {sharing.admin && selected.status==='READY' && <CatalogExpiryControl key={`${selected.id}:${sharing.expiryBySource[selected.id]??'none'}`} expiry={sharing.expiryBySource[selected.id]} shared={sharing.sourceIds.includes(selected.id)} disabled={busy||sharing.busy} onSave={expiry=>sharing.saveExpiry(selected.id,expiry)}/>}
                                     <Button variant="ghost" disabled={busy} className="delete-button" onClick={() => { setDeleting(selected); setError(null); }}>Удалить</Button>
                                 </div>
                             </details>

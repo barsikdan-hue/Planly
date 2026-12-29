@@ -20,7 +20,7 @@ export class VkOAuthError extends Error {
   readonly diagnostic?: VkOAuthDiagnostic;
   readonly invalidGrantReason?: VkInvalidGrantReason;
   readonly tokenExchangeMetadata?: VkTokenExchangeMetadata;
-  constructor(code: 'AUTH' | 'CONFIG' | 'NOT_FOUND' | 'STATE' | 'VALIDATION', diagnostic?: VkOAuthDiagnostic, invalidGrantReason?: VkInvalidGrantReason, tokenExchangeMetadata?: VkTokenExchangeMetadata) {
+  constructor(code: 'AUTH' | 'CONFIG' | 'NOT_FOUND' | 'STATE' | 'VALIDATION' | 'PENDING_PUBLICATIONS', diagnostic?: VkOAuthDiagnostic, invalidGrantReason?: VkInvalidGrantReason, tokenExchangeMetadata?: VkTokenExchangeMetadata) {
     super(`VK authorization failed (${code})`);
     this.name = 'VkOAuthError';
     this.code = code;
@@ -47,6 +47,12 @@ export function parseVkRedirectUri(value: string): URL | null {
     // Missing or malformed configuration cannot establish a trusted origin.
   }
   return null;
+}
+
+// A consent pilot only: this never enables VK video transmission.
+export function vkVideoConsentPilotEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.LENTARO_VK_VIDEO_CONSENT_PILOT === 'true' &&
+    parseVkRedirectUri(env.VK_REDIRECT_URI ?? '')?.origin === 'https://accept.lentaro.ru';
 }
 
 export function getVkConfig(env: Record<string, string | undefined> = process.env): VkConfig {

@@ -1,0 +1,2 @@
+ALTER TYPE "public"."admin_audit_action" ADD VALUE 'LIBRARY_EXPIRE' BEFORE 'POST_RESCHEDULE';--> statement-breakpoint
+ALTER TYPE "public"."admin_audit_reason" ADD VALUE 'CATALOG_EXPIRY' BEFORE 'SCHEDULE_CHANGE';

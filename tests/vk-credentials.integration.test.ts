@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
@@ -9,8 +10,8 @@ type Envelope = { ciphertext: string; iv: string; tag: string; keyVersion: strin
 type Tokens = { accessToken: string; refreshToken: string; deviceId: string; scopes: string[] };
 type VkApi = {
   getVkAccessToken: (id: string, expectedDestinationId?: string) => Promise<string>;
-  startVkOAuth: (userId: string, accountId: string, communityId: string) => Promise<{ authorizationUrl: string }>;
-  completeVkOAuth: (userId: string, input: { state: string; code: string; deviceId: string }, validator: (token: string, communityId: string) => Promise<{ destinationId: string; displayName: string }>) => Promise<void>;
+  startVkOAuth: (userId: string, accountId: string, communityId: string, consent?: 'video') => Promise<{ authorizationUrl: string }>;
+  completeVkOAuth: (userId: string, input: { state: string; code: string; deviceId: string }, validator: (token: string, communityId: string) => Promise<{ destinationId: string; displayName: string }>) => Promise<'connected' | 'video-consent'>;
   disconnectVkAccount: (userId: string, accountId: string) => Promise<void>;
   sealVkPayload: (payload: unknown, context: { accountId: string; provider: string; purpose: string }, config: { encryptionKey: string; keyVersion: string }) => Envelope;
   getPool: () => Pool;
@@ -221,4 +222,55 @@ test('disconnect removes owned VK credentials and intents and preserves other ow
   const account = await pool.query('SELECT enabled,connection_status FROM social_accounts WHERE id=$1', [accountId]); assert.equal(account.rows[0].enabled, false); assert.equal(account.rows[0].connection_status, 'DISCONNECTED');
   const other = await pool.query("SELECT id,enabled,connection_status FROM social_accounts WHERE id IN ('vk-other-account','vk-telegram')"); assert.equal(other.rows.length, 2); assert.ok(other.rows.every(row => row.enabled && row.connection_status === 'CONNECTED'));
   assert.equal((await pool.query("SELECT account_id FROM vk_oauth_intents WHERE account_id='vk-other-account'")).rows.length, 1);
+}));
+
+// Native, disposable PostgreSQL only. No transport: a queued job commits while
+// OAuth is waiting on the same owner row lock used by normal scheduling.
+test('video reconnect cannot overtake a native scheduling transaction on its owner', async () => fixture(async (api, pool, key) => {
+  const pilot = process.env.LENTARO_VK_VIDEO_CONSENT_PILOT, redirect = process.env.VK_REDIRECT_URI;
+  process.env.LENTARO_VK_VIDEO_CONSENT_PILOT = 'true';
+  process.env.VK_REDIRECT_URI = 'https://accept.lentaro.ru/api/social-accounts/vk/callback';
+  const client = await pool.connect();
+  let callback: Promise<unknown> | undefined;
+  let calls = 0;
+  try {
+    await seed(api, pool, key, true);
+    const before = (await pool.query('SELECT ciphertext FROM vk_credentials WHERE account_id=$1',[accountId])).rows[0].ciphertext;
+    const url = new URL((await api.startVkOAuth(ownerId,accountId,'12345','video')).authorizationUrl);
+    const holder = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[ownerId]);
+    globalThis.fetch=async()=>{calls++;return Response.json({...freshGrant(),scope:'wall photos video'});};
+    callback = api.completeVkOAuth(ownerId,{state:url.searchParams.get('state')!,code:synthetic(),deviceId:synthetic()},validator);
+    // Attach rejection observer immediately but keep the original outcome.
+    void callback.catch(()=>{});
+    let blocked=false;
+    const deadline=Date.now()+2000;
+    do {
+      blocked=(await pool.query(
+        "SELECT EXISTS(SELECT 1 FROM pg_stat_activity a WHERE a.pid<>pg_backend_pid() AND a.datname=current_database() AND a.wait_event_type='Lock' AND $1::integer=ANY(pg_blocking_pids(a.pid)) AND a.query LIKE 'SELECT role,access_state%') AS blocked",
+        [holder]
+      )).rows[0].blocked;
+      if(!blocked)await delay(20);
+    } while(!blocked && Date.now()<deadline);
+    assert.ok(blocked,'callback must wait on scheduling owner lock');
+    await client.query("INSERT INTO posts(id,user_id,base_text,status) VALUES ('vk-pilot-native-post',$1,'Fixture','READY')",[ownerId]);
+    await client.query("SELECT id FROM social_accounts WHERE id=$1 FOR UPDATE",[accountId]);
+    await client.query("INSERT INTO post_targets(id,post_id,social_account_id,scheduled_at) VALUES ('vk-pilot-native-target','vk-pilot-native-post',$1,now()+interval '1 hour')",[accountId]);
+    await client.query("INSERT INTO publications(id,user_id,post_id,post_target_id,provider,status,scheduled_at,idempotency_key,social_binding_revision,social_binding_destination_id) VALUES ('vk-pilot-native-publication',$1,'vk-pilot-native-post','vk-pilot-native-target','VK','SCHEDULED',now()+interval '1 hour','vk-pilot-native-idem',0,'-12345')",[ownerId]);
+    await client.query('COMMIT');
+    await assert.rejects(callback,error=>error instanceof Error && 'code' in error && error.code==='PENDING_PUBLICATIONS');
+    assert.equal(calls,0,'no VK exchange while queued work exists');
+    await assert.rejects(()=>api.startVkOAuth(ownerId,accountId,'12345','video'),error=>error instanceof Error && 'code' in error && error.code==='PENDING_PUBLICATIONS');
+    const actual=(await pool.query('SELECT a.binding_revision,c.ciphertext,p.status,p.social_binding_revision FROM social_accounts a JOIN vk_credentials c ON c.account_id=a.id JOIN post_targets t ON t.social_account_id=a.id JOIN publications p ON p.post_target_id=t.id WHERE a.id=$1',[accountId])).rows[0];
+    assert.equal(actual.binding_revision,0);
+    assert.equal(actual.ciphertext,before);
+    assert.equal(actual.status,'SCHEDULED');
+    assert.equal(actual.social_binding_revision,0);
+  } finally {
+    await client.query('ROLLBACK').catch(()=>undefined);client.release();
+    if(callback)await callback.catch(()=>{});
+    if(pilot===undefined)delete process.env.LENTARO_VK_VIDEO_CONSENT_PILOT;else process.env.LENTARO_VK_VIDEO_CONSENT_PILOT=pilot;
+    if(redirect===undefined)delete process.env.VK_REDIRECT_URI;else process.env.VK_REDIRECT_URI=redirect;
+  }
 }));

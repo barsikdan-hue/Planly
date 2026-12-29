@@ -7,6 +7,8 @@ import { ensureOwnerSocialAccounts, listSocialAccounts } from '../../../lib/serv
 import { listLibraryItems } from '../../../lib/server/library-items.ts';
 import { canManageVkConnections } from '../../../lib/server/vk/agent-access.ts';
 
+import { vkVideoConsentPilotEnabled } from '../../../lib/server/vk/config.ts';
+
 export async function GET(request: Request): Promise<Response> {
   try {
     const owner = await requireApiOwner(request);
@@ -19,8 +21,13 @@ export async function GET(request: Request): Promise<Response> {
       listSocialAccounts(owner.id),
       listLibraryItems(owner.id),
     ]);
-    const accounts = canManageVkConnections(owner) ? socialAccounts : socialAccounts.map(account =>
-      account.provider === 'vk' ? { ...account, vkConnectionUnavailable: true as const } : account);
+    const canManageVk = canManageVkConnections(owner);
+    const accounts = socialAccounts.map(account => {
+      if (account.provider !== 'vk') return account;
+      if (!canManageVk) return { ...account, vkConnectionUnavailable: true as const };
+      return account.enabled && account.connectionStatus === 'CONNECTED' && vkVideoConsentPilotEnabled()
+        ? { ...account, vkVideoConsentPilot: true as const } : account;
+    });
     return json({ profile, posts, media, socialAccounts: accounts, libraryItems });
   } catch (error) {
     return apiError(error);
