@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useRef, useState } from 'react';
 import type { InvoiceDto, InvoiceIntent } from '../../lib/contracts/billing.ts';
 
@@ -47,17 +48,21 @@ export function BillingCheckout({ initialInvoice, testMode, intent }: {
   }
 
   return <>
-    <p>{testMode ? 'Тестовый тариф — 1 000 ₽ за 30 дней. Продление вручную, без автосписания. При досрочном продлении 30 дней добавятся к текущему сроку.' : '1 000 ₽ за календарный месяц. Продление вручную.'}</p>
+    <p>{testMode ? 'Предварительный тариф — 1 000 ₽ за 30 дней. Проверка оплаты — деньги не списываются. Продление вручную, без автосписания. При досрочном продлении 30 дней добавятся к текущему проверочному сроку.' : '1 000 ₽ за календарный месяц. Продление вручную.'}</p>
     {error && <p className="login-error" role="alert">{error}</p>}
     {!invoice && !review && <form onSubmit={event => { event.preventDefault(); void prepareInvoice(); }}>
-      <button type="submit" disabled={busy}>{retry ? (busy ? 'Проверяем счёт…' : 'Повторить запрос счёта') : (busy ? 'Готовим счёт…' : intent.purpose === 'RENEW' ? 'Продлить подписку' : 'Подготовить счёт')}</button>
+      <button type="submit" disabled={busy}>{retry ? (busy ? 'Проверяем счёт…' : 'Повторить запрос счёта') : (busy ? 'Готовим счёт…' : intent.purpose === 'RENEW' ? (testMode?'Проверить продление':'Продлить подписку') : 'Подготовить счёт')}</button>
     </form>}
     {invoice?.checkout && <form method="post" action={invoice.checkout.action}>
       {Object.entries(invoice.checkout.fields).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
-      <p>Счёт №{invoice.invId} ожидает подтверждения.</p>
-      <button type="submit">Перейти к оплате</button>
+      <p>{testMode?'Проверочный счёт':'Счёт'} №{invoice.invId} ожидает подтверждения.</p>
+      <button type="submit">{testMode?'Проверить оплату':'Перейти к оплате'}</button>
     </form>}
-    {invoice?.status === 'PAID' && <p role="status">Счёт №{invoice.invId} оплачен.</p>}
+    {invoice?.status === 'PENDING' && <>
+      <p>Подготовка счёта не означает оплату и не меняет срок подписки.</p>
+      <Link href="/#settings" prefetch={false}>Вернуться без оплаты</Link>
+    </>}
+    {invoice?.status === 'PAID' && <p role="status">{testMode?'Проверка оплаты завершена. Деньги не списаны.':<>Счёт №{invoice.invId} оплачен.</>}</p>}
     {(invoice || review) && <form action="/billing" method="get"><button type="submit">Обновить статус</button></form>}
   </>;
 }

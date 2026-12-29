@@ -1,9 +1,10 @@
 import { and, eq, gt, lte, sql } from 'drizzle-orm';
-import { accountEmailVerifications, billingEntitlements, billingPeriods, users } from '../../../db/schema.ts';
+import { accountEmailVerifications, billingEntitlements, billingPeriods, testTrialGrants, users } from '../../../db/schema.ts';
 import type { BillingAccess, BillingMode } from '../../contracts/billing.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
 import { getOwnerEmail } from '../env.ts';
 import { readM2Features } from '../auth/account-config.ts';
+import { subscriptionMode, trialActive, trialHandoffAllowed } from './subscription-rules.ts';
 
 export class BillingWriteDenied extends Error {
   readonly unavailable: boolean;
@@ -25,6 +26,11 @@ export async function requireBillingWrite(tx: AuthTransaction, userId: string, p
   const access = await readBillingAccess(tx, userId, clock.at, mode);
   if (access.mode === 'READ_ONLY') throw new BillingWriteDenied(false);
   if (access.mode === 'OWNER_LEGACY') return;
+  if (access.mode === 'TRIAL') {
+    const start = new Date(access.trialStartedAt ?? ''), end = new Date(access.trialThrough ?? '');
+    if (!trialHandoffAllowed(start,end,clock.at,publicationDueTimes)) throw new BillingWriteDenied(false);
+    return;
+  }
 
   // Early renewals form one uninterrupted range. A later payment cannot bridge a lapse.
   for (const dueAt of publicationDueTimes) {
@@ -65,5 +71,12 @@ export async function readBillingAccess(
   if (!user.initialized || user.state !== 'ACTIVE') return { ...details, mode: 'READ_ONLY' };
   if (user.role === 'ADMIN' && user.email === getOwnerEmail()) return { ...details, mode: 'OWNER_LEGACY' };
   const eligible = user.role === 'USER' && details.emailVerified && user.paidThrough !== null && now < user.paidThrough;
-  return { ...details, mode: eligible ? 'PAID' : 'READ_ONLY' };
+  if (eligible) return { ...details, mode:'PAID' };
+  // Free trials are TEST accept only. They are never paid entitlements.
+  if (user.role==='USER' && details.emailVerified && mode==='TEST' && subscriptionMode()==='TEST') {
+    const [trial]=await tx.select({startsAt:testTrialGrants.startsAt,endsAt:testTrialGrants.endsAt})
+      .from(testTrialGrants).where(eq(testTrialGrants.userId,userId));
+    if (trial && trialActive(trial.startsAt,trial.endsAt,now)) return {...details,mode: 'TRIAL',trialStartedAt:trial.startsAt.toISOString(),trialThrough:trial.endsAt.toISOString()};
+  }
+  return { ...details, mode:'READ_ONLY' };
 }

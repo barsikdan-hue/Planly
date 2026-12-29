@@ -62,7 +62,9 @@ export async function submitPendingCreation(storage: RecoveryStorage, ownerId: s
       const terminal = error.status===410 && error.body && typeof error.body==='object' && 'code' in error.body && error.body.code==='DECISION_RESULT_DELETED';
       const destinationDenied = error.status === 403 && error.body && typeof error.body === 'object' &&
         'code' in error.body && error.body.code === 'POST_DESTINATION_DENIED';
-      const rejected = pending.input.swipeReview ? sourceRejected || typedValidation || terminal : [400,404,422].includes(error.status) || sourceRejected || destinationDenied;
+      const publicationDenied = error.status === 503 && error.body && typeof error.body === 'object' &&
+        'code' in error.body && error.body.code === 'PUBLICATION_DISABLED' && 'commitApplied' in error.body && error.body.commitApplied === false;
+      const rejected = publicationDenied || (pending.input.swipeReview ? sourceRejected || typedValidation || terminal : [400,404,422].includes(error.status) || sourceRejected || destinationDenied);
       if ((!options.isCurrent || options.isCurrent()) && rejected) completePendingCreation(storage, ownerId, pending.key);
     }
     throw error;
@@ -79,11 +81,18 @@ export async function submitPendingCreation(storage: RecoveryStorage, ownerId: s
       // Acknowledgement clears transient source together with the unsaved ID.
       // Neither change means publish-now needs a fresh timestamp.
       currentFields.sourceLibraryItemId = pending.editor.sourceLibraryItemId ?? null;
+      // The acknowledged identity may have acquired a server schedule snapshot
+      // during hydration. It is not by itself a local edit to the frozen request.
+      if (pending.editor.scheduleBaseline) currentFields.scheduleBaseline = pending.editor.scheduleBaseline;
+      else delete currentFields.scheduleBaseline;
     }
     const unchanged = JSON.stringify(currentFields) === JSON.stringify(editorFields(pending.editor)) && intent === pending.intent;
     try {
       const desired = unchanged ? pending.input : input();
-      if (canonicalCreationInput(desired) !== canonicalCreationInput(pending.input)) saved = await savePost(desired, saved.id);
+      if (canonicalCreationInput(desired) !== canonicalCreationInput(pending.input)) {
+        const originalSchedule = pending.input.targets.map(target => ({ provider: target.provider, scheduledAt: target.scheduledAt }));
+        saved = await savePost({ ...desired, expectedSchedule: originalSchedule }, saved.id);
+      }
     } catch (error) { updateError = error; }
   }
   return { saved, pending, belongsToEditor, updateError };

@@ -1,11 +1,10 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { FileText } from 'lucide-react';
-import { networkNames, type Media, type Post } from '@/lib/planner';
+import { networkNames, targetLabel, publicationLabel, calendarEntries, hasMixedSchedule, type Media, type Post } from '@/lib/planner';
 import { isSocialAccountConnected, isSocialAccountUsable, type SocialAccountDto } from '@/lib/contracts/planner';
 import { orderedPostMedia } from '@/lib/post-media';
 
-const statusLabels = { draft: 'Черновик', scheduled: 'Запланировано', published: 'Опубликовано', failed: 'Ошибка', held: 'На паузе' };
 const formatDate = (date: Date) => date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Europe/Moscow' });
 
 export function Dashboard({ posts, media, accounts, navigate, openPost, createPost }: {
@@ -26,7 +25,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
         const timer = setInterval(() => setNow(Date.now()), 60000);
         return () => clearInterval(timer);
     }, []);
-    const planned = new Set(posts.filter(post => ['scheduled', 'published'].includes(post.status)).map(post => post.date));
+    const planned = new Set(calendarEntries(posts).filter(post => ['scheduled', 'published'].includes(post.status)).map(post => post.date));
     const days = Array.from({ length: 7 }, (_, index) => {
         const date = new Date(now + index * 86400000);
         const key = date.toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
@@ -66,7 +65,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
             {upcoming.length ? <ul className="dashboard-posts">{upcoming.map(post => {
                 const asset = orderedPostMedia(post.mediaIds, media)[0];
                 const title = post.title?.trim() || post.text.split('\n')[0] || 'Без названия';
-                const statuses = new Set(post.targets.map(target => target.status));
+                const statuses = new Set(post.targets.map(targetLabel));
                 return <li key={post.id}>
                     <button className="dashboard-post" onClick={() => openPost(post)}>
                         <span className="dashboard-thumbnail" aria-hidden="true">
@@ -74,12 +73,12 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                             {asset?.type.startsWith('image/') && <img src={asset.url} alt=""/>}
                             {asset?.type.startsWith('video/') && <video src={asset.url} muted playsInline preload="metadata"/>}
                         </span>
-                        <span className="dashboard-post-date">{formatDate(new Date(`${post.date}T12:00:00Z`))}<span>{post.time}</span></span>
+                        <span className="dashboard-post-date">{hasMixedSchedule(post) ? 'Разное расписание' : <>{formatDate(new Date(`${post.date}T12:00:00Z`))}<span>{post.time}</span></>}</span>
                         <strong>{title}</strong>
                         <span>{post.networks.map(network => networkNames[network]).join(' / ')}</span>
                         <span>{statuses.size > 1
-                            ? post.targets.map(target => `${networkNames[target.network]}: ${statusLabels[target.status]}`).join(' · ')
-                            : statusLabels[post.targets[0]?.status ?? post.status]}</span>
+                            ? post.targets.map(target => `${networkNames[target.network]}: ${targetLabel(target)}`).join(' · ')
+                            : publicationLabel(post)}</span>
                     </button>
                 </li>;
             })}</ul> : <p className="dashboard-empty">Пока нет запланированных публикаций.</p>}

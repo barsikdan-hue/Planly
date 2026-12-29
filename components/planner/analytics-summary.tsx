@@ -3,8 +3,8 @@ import {useEffect,useState} from 'react';
 import type {AnalyticsDto,AnalyticsProvider} from '../../lib/contracts/analytics';
 import type {AnalyticsOwnerContext} from '../../lib/client/analytics-state';
 import {loadAnalytics} from '../../lib/client/planly-api';
-export function AnalyticsSummary({data,loading,error,provider='max'}:{provider?:AnalyticsProvider;data:AnalyticsDto|null;loading:boolean;error:string|null}) {
-  return <section className="analytics-real-summary" aria-live="polite"><p>{(data?.provider??provider)==='telegram'?'Реакции Telegram':'Просмотры MAX'} · накопительно</p>
+export function AnalyticsSummary({data,loading,error,provider='max',collecting=false}:{provider?:AnalyticsProvider;collecting?:boolean;data:AnalyticsDto|null;loading:boolean;error:string|null}) {
+  return <section className="analytics-real-summary" aria-live="polite"><p>{(data?.provider??provider)==='telegram'?'Реакции Telegram':(data?.provider??provider)==='vk'?'Просмотры ВКонтакте':'Просмотры MAX'} · накопительно</p>
     {loading&&<p role="status">Загрузка статистики…</p>}{error&&<p role="alert">{error}</p>}
     {data && <>
       <strong>{data.observedCount > 0 && data.total != null ? data.total.toLocaleString('ru-RU') : '—'}</strong>
@@ -15,7 +15,7 @@ export function AnalyticsSummary({data,loading,error,provider='max'}:{provider?:
       {data.rows.some(row=>row.metric.stale) && <p>На этой странице есть данные старше 24 часов.</p>}
     </>}
     {data?.totalOverflow&&<p>Сумма превышает точность счётчика; смотри значения отдельных постов.</p>}
-    {data?.provider==='telegram'&&data.eligibleCount>0&&data.observedCount===0&&<p>сбор реакций ещё не дал данных</p>}
+    {collecting&&data?.provider==='telegram'&&data.eligibleCount>0&&data.observedCount===0&&<p>сбор реакций ещё не дал данных</p>}
   </section>;
 }
 export function DashboardAnalytics({ownerContext}:{ownerContext:AnalyticsOwnerContext}) {

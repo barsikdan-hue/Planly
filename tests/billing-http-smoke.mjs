@@ -10,6 +10,9 @@ import { openAccountMail } from "../lib/server/auth/mail-envelope.ts";
 import { accountMailOutbox, accountEmailVerifications, billingEntitlements, billingInvoices, billingPayments, billingPeriods, users } from '../db/schema.ts';
 import { createOwnerSession, SESSION_COOKIE_NAME } from '../lib/server/auth/session.ts';
 
+import { requireHttpFixture } from '../tests/helpers/disposable-fixture.mjs';
+await requireHttpFixture();
+
 const database = new URL(process.env.DATABASE_URL || '');
 assert.ok(['localhost', '127.0.0.1'].includes(database.hostname) && database.pathname === '/planly_test');
 assert.ok(process.env.OWNER_EMAIL?.endsWith('@example.test'));
@@ -19,7 +22,7 @@ const publicOrigin = 'https://billing.example.test';
 const env = { ...process.env, PLANLY_PUBLIC_ORIGIN: publicOrigin,
   ACCOUNT_MAIL_ENCRYPTION_KEY: mailKey.toString('base64'), ACCOUNT_MAIL_KEY_VERSION: 'fixture', NODE_ENV: 'production',
   LENTARO_ACCOUNT_ENROLLMENT_ENABLED: 'true', LENTARO_BILLING_ENFORCEMENT_ENABLED: 'true',
-  LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_MERCHANT_LOGIN: 'lentaro-fixture',
+  LENTARO_LEGAL_FIXTURE: 'true', LENTARO_BILLING_MODE: 'TEST', ROBOKASSA_HASH_ALGORITHM: 'sha256', ROBOKASSA_MERCHANT_LOGIN: 'lentaro-fixture',
   ROBOKASSA_TEST_PASSWORD1: 'fixture-checkout-secret', ROBOKASSA_TEST_PASSWORD2: 'fixture-result-secret',
 };
 const db = getDb(), ids = [randomUUID(), randomUUID()];
@@ -47,7 +50,16 @@ try {
     method: 'POST', headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const signup = await auth('register', credentials);
+  const documents = await request('/api/legal');
+  assert.equal(documents.status, 200, 'isolated TEST documents');
+  const { terms, policy, pdConsent, marketingConsent } = await documents.json();
+  const legal = {
+    terms: { version: terms.version, hash: terms.hash, accepted: true },
+    policy: { version: policy.version, hash: policy.hash, read: true },
+    pdConsent: { version: pdConsent.version, hash: pdConsent.hash, accepted: false },
+    marketingConsent: { version: marketingConsent.version, hash: marketingConsent.hash, accepted: false },
+  };
+  const signup = await auth('register', { ...credentials, legal });
   assert.equal(signup.status, 202, 'registration');
   const [agent] = await db.select({ id: users.id }).from(users).where(eq(users.email, credentials.email));
   assert.ok(agent, 'registration persisted');
@@ -72,7 +84,10 @@ try {
   const cookies = [cookie.split(';')[0], SESSION_COOKIE_NAME + '=' + await createOwnerSession(ids[1])];
   const before = await request('/billing', { headers: { cookie: cookies[0] } });
   assert.equal(before.status, 200);
-  assert.ok((await before.text()).includes('Оплаченный доступ не действует'));
+  const beforePage = await before.text();
+  assert.ok(beforePage.includes('Проверочный доступ не действует'));
+  assert.ok(beforePage.includes('Приём реальных платежей не подключён'));
+  assert.ok(!beforePage.includes('История проверок оплаты'));
   for (const [index, cookie] of cookies.entries()) {
     const bootstrap = await request('/api/bootstrap', { headers: { cookie } });
     assert.equal(bootstrap.status, 200);
@@ -137,8 +152,9 @@ try {
   const billingPages = await Promise.all(cookies.map(cookie => request('/billing', { headers: { cookie } })));
   assert.ok(billingPages.every(page => page.status === 200));
   const [payer, other] = await Promise.all(billingPages.map(page => page.text()));
-  assert.ok(payer.includes('Последние оплаты') && payer.includes('Подписка активна'));
-  assert.ok(!other.includes('Последние оплаты') && other.includes('Оплаченный доступ не действует'));
+  assert.ok(payer.includes('История проверок оплаты') && payer.includes('Проверочный период действует'));
+  assert.ok(!other.includes('История проверок оплаты') && other.includes('Проверочный доступ не действует'));
+  assert.ok(payer.includes('Проверка подтверждена') && !other.includes('Проверка подтверждена'));
   const periods = await db.select().from(billingPeriods).where(inArray(billingPeriods.userId, ids));
   assert.equal(periods.length, 1);
   assert.equal(periods[0].userId, ids[0]);

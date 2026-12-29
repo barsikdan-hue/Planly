@@ -15,7 +15,7 @@ export const schedulingPlanCommitInputSchema = z.object({operationId:z.string().
     .min(1).max(20).refine(rows=>distinct(rows.map(row=>row.postId))),
 }).strict();
 export const schedulingPlanReceiptSchema = z.object({operationId:z.string().uuid(),appliedAt:z.string().datetime({offset:true}),
-  rows:z.array(z.object({postId,targetIds:z.array(postId).min(1).max(2).refine(distinct),scheduledAt:z.string().datetime({offset:true})}).strict()).min(1).max(20).refine(rows=>distinct(rows.map(row=>row.postId))),
+  rows:z.array(z.object({postId,fingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional(),targetIds:z.array(postId).min(1).max(2).refine(distinct),scheduledAt:z.string().datetime({offset:true})}).strict()).min(1).max(20).refine(rows=>distinct(rows.map(row=>row.postId))),
 }).strict();
 export type PlanSettings = Pick<SlotQuery,'startDate'|'endDate'|'weekdays'|'times'>;
 export type SchedulingPlanPreviewInput = z.infer<typeof schedulingPlanPreviewInputSchema>;

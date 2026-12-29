@@ -1,7 +1,9 @@
 import { z } from 'zod';
-import { blankPost, type Media, type Post } from '../planner.ts';
+import { blankPost, sameTargetSchedule, type Media, type Post } from '../planner.ts';
 
-export type EditorFields = Pick<Post, 'id' | 'text' | 'networks' | 'date' | 'time' | 'mediaIds' | 'overrides' | 'sourceLibraryItemId'>;
+import { targetScheduleSnapshotSchema } from '../contracts/planner.ts';
+
+export type EditorFields = Pick<Post, 'id' | 'text' | 'networks' | 'date' | 'time' | 'mediaIds' | 'overrides' | 'sourceLibraryItemId' | 'scheduleBaseline' | 'scheduleOverride'>;
 export type RecoveryStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const editorUiSchema = z.object({ publishMode: z.enum(['now', 'scheduled']) }).strict();
 export type EditorUiIntent = z.infer<typeof editorUiSchema>;
@@ -18,6 +20,11 @@ const recoverySchema = z.object({
   ui: optionalEditorUiSchema,
   editor: z.object({
     id: z.string().max(200), text: z.string(), date: z.string().max(10), time: z.string().max(5),
+    scheduleBaseline: z.preprocess(value => {
+      const parsed = targetScheduleSnapshotSchema.safeParse(value);
+      return parsed.success ? parsed.data : undefined;
+    }, targetScheduleSnapshotSchema.optional()),
+    scheduleOverride: z.boolean().optional(),
     sourceLibraryItemId: z.string().min(1).max(200).nullable().optional(),
     networks: z.array(z.enum(['telegram', 'max', 'vk'])).max(3).refine(values => new Set(values).size === values.length),
     mediaIds: z.array(z.string().min(1).max(200)).refine(values => new Set(values).size === values.length),
@@ -34,6 +41,8 @@ export function editorFields(post: EditorFields): EditorFields {
     if (post.overrides[network] !== undefined) overrides[network] = post.overrides[network];
   }
   return { id: post.id, text: post.text, networks: [...post.networks], date: post.date, time: post.time,
+    ...(post.id && post.scheduleBaseline ? { scheduleBaseline: post.scheduleBaseline.map(target => ({ ...target })) } : {}),
+    ...(post.id && post.scheduleOverride ? { scheduleOverride: true } : {}),
     mediaIds: [...post.mediaIds], overrides, sourceLibraryItemId: post.sourceLibraryItemId ?? null };
 }
 
@@ -82,15 +91,25 @@ export function clearSavedRecovery(storage: RecoveryStorage, ownerId: string, su
   } catch { return false; }
 }
 
-export function restoreRecovery(fields: EditorFields, posts: Post[], media: Pick<Media, 'id'>[]): {
-  draft: Post; missingPost: boolean; missingMediaCount: number;
+export function restoreRecovery(fields: EditorFields, posts: Post[], media: Pick<Media, 'id'>[], preservePendingTiming = false): {
+  draft: Post; missingPost: boolean; missingMediaCount: number; scheduleRefreshed: boolean;
 } {
   const currentPost = fields.id ? posts.find(post => post.id === fields.id) : undefined;
   const available = new Set(media.map(item => item.id));
   const mediaIds = fields.mediaIds.filter(id => available.has(id));
-  return { draft: { ...(currentPost ?? blankPost()), ...editorFields(fields), id: currentPost?.id ?? '', mediaIds,
+  // Legacy caches have no evidence of what schedule they originally displayed.
+  // Never replay their timing over a current scheduled server post. Likewise
+  // if admin/another tab changed the baseline, retain content but refresh timing.
+  const currentBaseline = preservePendingTiming ? fields.scheduleBaseline : currentPost?.scheduleBaseline;
+  const scheduleRefreshed = !preservePendingTiming && !!currentBaseline &&
+    (fields.scheduleBaseline ? !sameTargetSchedule(fields.scheduleBaseline, currentBaseline)
+      : currentBaseline.some(target => target.scheduledAt !== null));
+  const recoveredFields = editorFields(fields);
+  return { draft: { ...(currentPost ?? blankPost()), ...recoveredFields, id: currentPost?.id ?? '', mediaIds,
+    scheduleBaseline: currentPost && !scheduleRefreshed ? fields.scheduleBaseline ?? currentBaseline : currentBaseline, scheduleOverride: currentPost && !scheduleRefreshed ? fields.scheduleOverride : undefined,
+    ...(scheduleRefreshed && currentPost ? { date: currentPost.date, time: currentPost.time, networks: [...currentPost.networks] } : {}),
     sourceLibraryItemId: fields.id ? null : fields.sourceLibraryItemId ?? null },
-    missingPost: !!fields.id && !currentPost, missingMediaCount: fields.mediaIds.length - mediaIds.length };
+    missingPost: !!fields.id && !currentPost, missingMediaCount: fields.mediaIds.length - mediaIds.length, scheduleRefreshed };
 }
 
 export function shouldReplaceEditor(current: Post, next: Post, posts: Post[]): boolean {

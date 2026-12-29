@@ -18,9 +18,11 @@ test('owner does not see renewal or inherited dates', () => {
 });
 test('paid status displays the Moscow date and distinguishes sandbox', () => {
   const page = render('PAID','2026-12-12T22:30:00Z',true);
-  assert.match(page,/Подписка активна/);
+  assert.match(page,/Проверочный период действует/);
   assert.match(page,/13 декабря.*01:30 МСК/);
-  assert.match(page,/Тестовый режим оплаты/);
+  assert.match(page,/Приём реальных платежей не подключён/);
+  assert.match(page,/Проверка оплаты — деньги не списываются/);
+  assert.doesNotMatch(page,/Тестовый режим|TEST/);
 });
 test('read-only access can have a future end date without having expired', () => {
   const page = render('READ_ONLY','2026-12-13T21:00:00Z');
@@ -32,4 +34,16 @@ test('read-only access can have a future end date without having expired', () =>
 test('unknown mode is not represented as an expired subscription', () => {
   assert.match(render(null),/Статус доступа недоступен/);
   assert.doesNotMatch(render(null),/закончился|только просмотр/);
+});
+
+test('unpaid TEST and LIVE states are distinct and never imply a successful real payment',()=>{
+  const simulated=render('READ_ONLY',null,true);
+  assert.match(simulated,/Проверочный доступ не действует/);
+  assert.match(simulated,/Приём реальных платежей не подключён/);
+  assert.match(simulated,/data-enabled="false"/);
+  assert.doesNotMatch(simulated,/Подписка активна|Оплаченный доступ не действует/);
+  const real=render('READ_ONLY',null,false);
+  assert.match(real,/Оплаченный доступ не действует/);
+  assert.match(real,/data-enabled="false"/);
+  assert.doesNotMatch(real,/Проверочный доступ|Приём реальных платежей не подключён/);
 });

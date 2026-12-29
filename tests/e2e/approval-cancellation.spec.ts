@@ -53,6 +53,23 @@ for(const width of [1366,390,320])test(`target cancellation confirmation, immuta
   const without=await page.locator('.post-sheet').evaluate(el=>{el.querySelector('.approval-cancellation')?.remove();return {scrollLeft:el.scrollLeft,width:el.clientWidth,content:el.scrollWidth};});
   await info.attach('diagnostic-without-new-section',{body:JSON.stringify(without),contentType:'application/json'});
  }
+
+ // The published sibling has no cancellation control; its new timestamp and
+ // action must fit the actual row, not disappear outside the sheet at 320px.
+ const sibling=page.locator('.target-statuses > div').filter({has:page.getByRole('link',{name:'Открыть в MAX',exact:true})});
+ await expect(sibling).toBeVisible();
+ await expect(sibling.locator('time')).toHaveAttribute('datetime',time);
+ const rowGeometry=await sibling.evaluate(el=>{
+  const box=el.getBoundingClientRect();
+  const outside=Array.from(el.children).filter(child=>{
+   const rect=child.getBoundingClientRect();
+   return rect.left<box.left-1 || rect.right>box.right+1;
+  }).map(child=>child.tagName);
+  return {width:el.clientWidth,content:el.scrollWidth,outside};
+ });
+ await info.attach('target-row-geometry',{body:JSON.stringify(rowGeometry),contentType:'application/json'});
+ expect(rowGeometry.outside,'Every visible sibling control must fit its row').toEqual([]);
+ expect(rowGeometry.content,'Published target row must have no horizontal overflow').toBeLessThanOrEqual(rowGeometry.width+1);
  expect(geometry.scrollLeft,'Sheet must not horizontally scroll to the cancellation controls').toBe(0);expect(geometry.content).toBeLessThanOrEqual(geometry.width+1);
  await page.screenshot({path:info.outputPath(`cancelled-${width}.png`),fullPage:true});
  await page.getByRole('button',{name:'Дублировать в черновик',exact:true}).click();await expect(page.getByRole('heading',{name:'Создать пост',exact:true})).toBeVisible();expect(f.writes).toHaveLength(1);

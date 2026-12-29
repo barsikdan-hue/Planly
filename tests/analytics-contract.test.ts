@@ -18,7 +18,8 @@ test('historical identity requires an immutable numeric channel link', () => {
 });
 test('analytics queries cannot carry arbitrary provider IDs or URLs', () => {
   assert.equal(analyticsQuerySchema.safeParse({provider:'max',period:7,page:0}).success,true);
-  for(const input of [{provider:'vk',period:7,page:0},{provider:'max',period:8,page:0},{provider:'max',period:7,page:-1},{provider:'max',period:7,page:10001},{provider:'max',period:7,page:0,url:'https://evil.test'}]) assert.equal(analyticsQuerySchema.safeParse(input).success,false);
+  assert.equal(analyticsQuerySchema.safeParse({provider:'vk',period:7,page:0}).success,true);
+  for(const input of [{provider:'unknown',period:7,page:0},{provider:'vk',period:7,page:0,destinationId:'-123'},{provider:'max',period:8,page:0},{provider:'max',period:7,page:-1},{provider:'max',period:7,page:10001},{provider:'max',period:7,page:0,url:'https://evil.test'}]) assert.equal(analyticsQuerySchema.safeParse(input).success,false);
 });
 test('totals distinguish observed zero, missing data and overflow', () => {
   assert.deepEqual(summarizeObserved([null,null]),{observedCount:0,total:null,totalOverflow:false});
