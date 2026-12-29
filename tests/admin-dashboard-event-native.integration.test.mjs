@@ -47,15 +47,21 @@ test('native J30 dashboard: real event transitions, correlated health receipt, a
   const passed = [];
   try {
     await control.connect();
-    const version = (await control.query("select current_setting('server_version_num') as version")).rows[0].version;
-    assert.match(version,/^17\d{4}$/,'CI proof must use PostgreSQL 17');
+    const controlIdentity = (await control.query("select current_setting('server_version_num') as version, current_database() as db, current_user::text as role, inet_server_addr()::text as addr, inet_server_port() as port, pg_catalog.shobj_description(d.oid,'pg_database') as marker from pg_database d where d.datname=current_database()")).rows[0];
+    assert.match(controlIdentity.version,/^17\d{4}$/,'CI proof must use PostgreSQL 17');
+    assert.equal(controlIdentity.db,'planly_test');assert.equal(controlIdentity.role,'planly_test_runner');
+    assert.equal(controlIdentity.marker,process.env.PLANLY_TEST_FIXTURE_ID);
+    // The local client DSN is loopback-only, but Docker port mapping can
+    // report the server's bridge address. Compare the admitted control and
+    // child DB server endpoints, not a fictional literal server-side IP.
+    assert.ok(controlIdentity.addr && Number.isInteger(controlIdentity.port));
     await control.query('CREATE DATABASE "'+dbname+'" TEMPLATE template0'); created = true;
     const createdIdentity=(await control.query("select oid::text as oid, datdba=(select oid from pg_roles where rolname=current_user) as owned from pg_database where datname=$1",[dbname])).rows;
     assert.equal(createdIdentity.length,1); assert.equal(createdIdentity[0].owned,true); oid=createdIdentity[0].oid;
     await control.query('COMMENT ON DATABASE "'+dbname+'" IS \''+marker+'\'');
     pool=new Pool({connectionString:url.toString(),max:1,connectionTimeoutMillis:2500,statement_timeout:15000});
-    const identity=(await q("select current_database() as db, current_user::text as role, inet_server_addr()::text as addr, d.oid::text as oid, pg_catalog.shobj_description(d.oid,'pg_database') as marker, (select count(*)::int from pg_tables where schemaname='public') as objects from pg_database d where d.datname=current_database()")).rows[0];
-    assert.deepEqual(identity,{db:dbname,role:'planly_test_runner',addr:'127.0.0.1/32',oid,marker,objects:0});
+    const identity=(await q("select current_database() as db, current_user::text as role, inet_server_addr()::text as addr, inet_server_port() as port, d.oid::text as oid, pg_catalog.shobj_description(d.oid,'pg_database') as marker, (select count(*)::int from pg_tables where schemaname='public') as objects from pg_database d where d.datname=current_database()")).rows[0];
+    assert.deepEqual(identity,{db:dbname,role:'planly_test_runner',addr:controlIdentity.addr,port:controlIdentity.port,oid,marker,objects:0});
     step='exact J30 migrations';
     const journal=JSON.parse(readFileSync('drizzle/meta/_journal.json','utf8')).entries;
     assert.equal(journal.length,30);
