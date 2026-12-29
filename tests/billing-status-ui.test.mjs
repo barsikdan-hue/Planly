@@ -35,3 +35,15 @@ test('unknown mode is not represented as an expired subscription', () => {
   assert.match(render(null),/Статус доступа недоступен/);
   assert.doesNotMatch(render(null),/закончился|только просмотр/);
 });
+
+test('unpaid TEST and LIVE states are distinct and never imply a successful real payment',()=>{
+  const simulated=render('READ_ONLY',null,true);
+  assert.match(simulated,/Проверочный доступ не действует/);
+  assert.match(simulated,/Приём реальных платежей не подключён/);
+  assert.match(simulated,/data-enabled="false"/);
+  assert.doesNotMatch(simulated,/Подписка активна|Оплаченный доступ не действует/);
+  const real=render('READ_ONLY',null,false);
+  assert.match(real,/Оплаченный доступ не действует/);
+  assert.match(real,/data-enabled="false"/);
+  assert.doesNotMatch(real,/Проверочный доступ|Приём реальных платежей не подключён/);
+});

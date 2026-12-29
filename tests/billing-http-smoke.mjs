@@ -84,7 +84,10 @@ try {
   const cookies = [cookie.split(';')[0], SESSION_COOKIE_NAME + '=' + await createOwnerSession(ids[1])];
   const before = await request('/billing', { headers: { cookie: cookies[0] } });
   assert.equal(before.status, 200);
-  assert.ok((await before.text()).includes('Оплаченный доступ не действует'));
+  const beforePage = await before.text();
+  assert.ok(beforePage.includes('Проверочный доступ не действует'));
+  assert.ok(beforePage.includes('Приём реальных платежей не подключён'));
+  assert.ok(!beforePage.includes('История проверок оплаты'));
   for (const [index, cookie] of cookies.entries()) {
     const bootstrap = await request('/api/bootstrap', { headers: { cookie } });
     assert.equal(bootstrap.status, 200);
@@ -149,8 +152,9 @@ try {
   const billingPages = await Promise.all(cookies.map(cookie => request('/billing', { headers: { cookie } })));
   assert.ok(billingPages.every(page => page.status === 200));
   const [payer, other] = await Promise.all(billingPages.map(page => page.text()));
-  assert.ok(payer.includes('Последние оплаты') && payer.includes('Подписка активна'));
-  assert.ok(!other.includes('Последние оплаты') && other.includes('Оплаченный доступ не действует'));
+  assert.ok(payer.includes('История проверок оплаты') && payer.includes('Проверочный период действует'));
+  assert.ok(!other.includes('История проверок оплаты') && other.includes('Проверочный доступ не действует'));
+  assert.ok(payer.includes('Проверка подтверждена') && !other.includes('Проверка подтверждена'));
   const periods = await db.select().from(billingPeriods).where(inArray(billingPeriods.userId, ids));
   assert.equal(periods.length, 1);
   assert.equal(periods[0].userId, ids[0]);
