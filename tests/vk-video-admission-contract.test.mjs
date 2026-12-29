@@ -132,7 +132,7 @@ test('allocation malformed/secret-bearing URL/key holds without losing matching 
       { kind: 'HOLD', code: 'VK_VIDEO_UPLOAD_ORIGIN_UNVERIFIED', video: expectedVideo });
   }
   assert.deepEqual(inspectVkVideoAllocation({ ...allocation, access_key: syntheticOpaque }, -42),
-    { kind: 'HOLD', code: 'VK_VIDEO_ACCESS_KEY_CONTRACT_UNVERIFIED', video: expectedVideo });
+    { kind: 'HOLD', code: 'VK_VIDEO_UPLOAD_ORIGIN_UNVERIFIED', video: expectedVideo });
   for (const access_key of [null, '', 'a b', 'a\n', 1]) {
     assert.deepEqual(inspectVkVideoAllocation({ ...allocation, access_key }, -42),
       { kind: 'HOLD', code: 'VK_VIDEO_ACCESS_KEY_INVALID', video: expectedVideo });

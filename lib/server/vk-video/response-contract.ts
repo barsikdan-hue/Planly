@@ -10,7 +10,6 @@ type HoldCode =
   | 'VK_VIDEO_UPLOAD_URL_INVALID'
   | 'VK_VIDEO_UPLOAD_ORIGIN_UNVERIFIED'
   | 'VK_VIDEO_ACCESS_KEY_INVALID'
-  | 'VK_VIDEO_ACCESS_KEY_CONTRACT_UNVERIFIED'
   | 'VK_VIDEO_READ_IDENTITY_UNVERIFIED'
   | 'VK_VIDEO_PROCESSING_MARKER_INVALID'
   | 'VK_VIDEO_READINESS_UNVERIFIED'
@@ -103,7 +102,8 @@ export function inspectVkVideoAllocation(raw: unknown, expectedOwnerId: unknown)
     if (typeof key !== 'string' || !key.length || key.length > 8192 || /[\s\x00-\x1f\x7f]/.test(key)) {
       return { kind: 'HOLD', code: 'VK_VIDEO_ACCESS_KEY_INVALID', video };
     }
-    return { kind: 'HOLD', code: 'VK_VIDEO_ACCESS_KEY_CONTRACT_UNVERIFIED', video };
+    // Official upload uses the exact provider URL; a structurally valid object
+    // key is optional metadata, not proof of failure or origin authority.
   }
   return { kind: 'HOLD', code: 'VK_VIDEO_UPLOAD_ORIGIN_UNVERIFIED', video };
 }
