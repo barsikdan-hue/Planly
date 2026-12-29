@@ -135,3 +135,42 @@ test('promo creation and trial grant are explicit, with conflict not reported as
   assert.equal(get('select',n=>n.props.name==='trialUser').props.disabled,true);
   assert.equal(calls.filter(c=>c.method==='POST'&&c.url.endsWith('/trials')).length,2);
 });
+test('unavailable subscription mode never presents defaults or empty arrays as measured settings, codes, grants or eligible agents',async()=>{
+  const {AdminSubscriptionSettings}=load('admin-subscription-settings.tsx');
+  const disabled={mode:'UNAVAILABLE'};
+  mount(AdminSubscriptionSettings,{},(url,options)=>{
+    assert.equal(options.method,'GET');
+    if(url.endsWith('/subscription-settings'))return json({...disabled,settings});
+    if(url.endsWith('/promo-codes'))return json({...disabled,promos:[]});
+    if(url.endsWith('/trials'))return json({...disabled,trials:[]});
+    if(url.endsWith('/users'))return json({users});
+    throw new Error(url);
+  });
+  await app.settle();
+  assert.match(visible(),/Настройки пробного доступа недоступны/);
+  assert.match(visible(),/Реестр промокодов недоступен/);
+  assert.match(visible(),/Реестр пробного доступа недоступен/);
+  assert.doesNotMatch(visible(),/Промокодов пока нет|Выдач пробного доступа пока нет|Нет подходящих агентов|Настройки по умолчанию|TEST|UNAVAILABLE/);
+  assert.equal(all(tree(),n=>n.type==='form').length,0);
+  assert.equal(calls.length,4);assert.ok(calls.every(call=>call.method==='GET'));
+});
+test('refresh from measured subscription state to unavailable removes previously visible rows, defaults and write controls',async()=>{
+  const {AdminSubscriptionSettings}=load('admin-subscription-settings.tsx');
+  let mode='TEST';
+  mount(AdminSubscriptionSettings,{},(url,options)=>{
+    assert.equal(options.method,'GET');
+    if(url.endsWith('/subscription-settings'))return json({mode,settings});
+    if(url.endsWith('/promo-codes'))return json({mode,promos:mode==='TEST'?[promo]:[]});
+    if(url.endsWith('/trials'))return json({mode,trials:mode==='TEST'?[trial]:[]});
+    if(url.endsWith('/users'))return json({users});
+    throw new Error(url);
+  });
+  await app.settle();assert.match(visible(),/DEMO10/);assert.match(visible(),/Доступ действует/);
+  mode='UNAVAILABLE';get('button','Обновить').props.onClick();app.render();
+  assert.doesNotMatch(visible(),/DEMO10|Доступ действует/);
+  await app.settle();
+  assert.match(visible(),/Реестр промокодов недоступен/);
+  assert.match(visible(),/Реестр пробного доступа недоступен/);
+  assert.doesNotMatch(visible(),/DEMO10|Доступ действует|Промокодов пока нет|Выдач пробного доступа пока нет/);
+  assert.equal(all(tree(),n=>n.type==='form').length,0);
+});
