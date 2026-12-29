@@ -80,7 +80,7 @@ test('native isolated DB: real publication metadata, exact cursor, attention, se
     assert.equal(live.summary.recordedActivePaidUsers,before.summary.recordedActivePaidUsers+1);
     if(live.summary.monthStartMoscow===before.summary.monthStartMoscow){
       assert.equal(live.summary.confirmedReceiptCount,before.summary.confirmedReceiptCount+1);
-      assert.equal(BigInt(live.summary.grossConfirmedKopeks),BigInt(before.summary.grossConfirmedKopeks)+100000n);
+      assert.equal(BigInt(live.summary.grossConfirmedKopeks),BigInt(before.summary.grossConfirmedKopeks)+BigInt(100000));
     }
     assert.ok(!JSON.stringify(live).includes(marker));assert.ok(!live.items.some((x:{id:string})=>x.id===testInvoice.id));
     const [futureInvoice]=await db.insert(billingInvoices).values({userId:agent,operationId:randomUUID(),requestHash:'fixture',mode:'LIVE',amountKopeks:100000,currency:'RUB',tariffVersion:1,status:'CONFIRMED'}).returning();
