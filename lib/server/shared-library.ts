@@ -3,10 +3,11 @@ import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import { getDb } from '../../db/index.ts';
 import { libraryItems, libraryItemMedia, mediaAssets, sharedLibraryItems, sharedLibraryCopyReceipts, sessions, users } from '../../db/schema.ts';
 import type { LibraryItemDto } from '../contracts/library.ts';
-import { sharedLibraryCopyInputSchema, sharedLibraryOperationKeySchema, type SharedLibraryItemDto } from '../contracts/shared-library.ts';
+import { catalogShareActive, catalogPreviewTtl, sharedLibraryCopyInputSchema, sharedLibraryOperationKeySchema, type SharedLibraryItemDto } from '../contracts/shared-library.ts';
 import { requireApiOwner, requestCookie, UnauthorizedError } from './auth/owner.ts';
 import { SESSION_COOKIE_NAME, sessionTokenHash } from './auth/session.ts';
 import { withAdmin, type AuthTransaction } from './auth/admin.ts';
+import { withAuditedAdmin } from './auth/admin-audit.ts';
 import { getObjectStorage, readMediaObjectBytes } from './storage.ts';
 import { apiError, json } from './http.ts';
 import { hasManualAccess } from '../manual-access.ts';
@@ -57,7 +58,9 @@ export async function recheckSharedLibraryActor(tx:AuthTransaction,request:Reque
 type Source = typeof libraryItems.$inferSelect;
 type Asset = typeof mediaAssets.$inferSelect;
 async function lockSources(tx: AuthTransaction, ids: string[]): Promise<Source[]> {
-  return ids.length ? tx.select().from(libraryItems).where(inArray(libraryItems.id,ids)).orderBy(asc(libraryItems.id)).for('update') : [];
+  // Original source rows are read-only here, including when a caller copies them.
+  // FOR SHARE admits other readers but still conflicts with source edit/unshare/delete.
+  return ids.length ? tx.select().from(libraryItems).where(inArray(libraryItems.id,ids)).orderBy(asc(libraryItems.id)).for('share') : [];
 }
 async function loadMedia(tx: AuthTransaction, sources: Source[]): Promise<Map<string,Asset[]>> {
   const bySource = new Map(sources.map(s=>[s.id,[] as Asset[]]));
@@ -65,7 +68,7 @@ async function loadMedia(tx: AuthTransaction, sources: Source[]): Promise<Map<st
   const links=await tx.select().from(libraryItemMedia).where(inArray(libraryItemMedia.libraryItemId,sources.map(s=>s.id))).orderBy(asc(libraryItemMedia.libraryItemId),asc(libraryItemMedia.position));
   if(links.length>sources.length*20)corrupt();
   const mediaIds=[...new Set(links.map(l=>l.mediaId))].sort();
-  const assets=mediaIds.length?await tx.select().from(mediaAssets).where(inArray(mediaAssets.id,mediaIds)).orderBy(asc(mediaAssets.id)).for('update'):[];
+  const assets=mediaIds.length?await tx.select().from(mediaAssets).where(inArray(mediaAssets.id,mediaIds)).orderBy(asc(mediaAssets.id)).for('share'):[];
   const byId=new Map(assets.map(a=>[a.id,a])), sourceById=new Map(sources.map(s=>[s.id,s]));
   for(const link of links){
     const source=sourceById.get(link.libraryItemId)!,asset=byId.get(link.mediaId),ordered=bySource.get(source.id)!;
@@ -80,7 +83,7 @@ export async function lockSharedLibrarySource(tx:AuthTransaction,shareId:string)
   if(!initial)unavailable();
   const [source]=await lockSources(tx,[initial.sourceId]);
   const [share]=await tx.select().from(sharedLibraryItems).where(eq(sharedLibraryItems.id,shareId));
-  if(!share || !source || source.status!=='READY' || share.sourceId!==source.id)unavailable();
+  if(!share || !source || source.status!=='READY' || share.sourceId!==source.id || !catalogShareActive(share.expiresAt))unavailable();
   return source;
 }
 
@@ -121,27 +124,50 @@ export async function listSharedLibrary(request: Request): Promise<SharedLibrary
     const sources=await lockSources(tx,initial.map(s=>s.sourceId));
     // Re-read publication membership after the source lock, so a preceding
     // unshare/delete cannot leave a stale preview response.
-    const shares=await tx.select().from(sharedLibraryItems),shareBySource=new Map(shares.map(s=>[s.sourceId,s.id]));
+    const shares=await tx.select().from(sharedLibraryItems),now=new Date(),shareBySource=new Map(shares.filter(s=>catalogShareActive(s.expiresAt,now)).map(s=>[s.sourceId,s]));
     const ready=sources.filter(s=>s.status==='READY' && shareBySource.has(s.id));
     const attachments=await loadMedia(tx,ready);
-    return Promise.all(ready.sort((a,b)=>b.updatedAt.getTime()-a.updatedAt.getTime()||a.id.localeCompare(b.id)).map(async source=>({
-      id:shareBySource.get(source.id)!,title:source.title,text:source.bodyText,updatedAt:source.updatedAt.toISOString(),
-      media:await Promise.all(attachments.get(source.id)!.map(async a=>({name:a.originalName,mimeType:a.mimeType,previewUrl:await getObjectStorage().signedGetUrl(a.storageKey,300)}))),
-    })));
+    // Re-evaluate the exact deadline after awaits; never sign a URL for longer
+    // than the remaining full seconds. Subsecond expiry is treated as unavailable for previews.
+    const active=ready.filter(source=>catalogPreviewTtl(shareBySource.get(source.id)!.expiresAt)>0);
+    const projected=await Promise.all(active.sort((a,b)=>b.updatedAt.getTime()-a.updatedAt.getTime()||a.id.localeCompare(b.id)).map(async (source):Promise<SharedLibraryItemDto|null>=>{
+      const share=shareBySource.get(source.id)!;
+      const media=await Promise.all(attachments.get(source.id)!.map(async a=>{
+        const ttl=catalogPreviewTtl(share.expiresAt);if(!ttl)return null;
+        return {name:a.originalName,mimeType:a.mimeType,previewUrl:await getObjectStorage().signedGetUrl(a.storageKey,ttl)};
+      }));
+      if(!catalogShareActive(share.expiresAt)||media.some(a=>a===null))return null;
+      return {id:share.id,title:source.title,text:source.bodyText,updatedAt:source.updatedAt.toISOString(),...(share.expiresAt?{expiresAt:share.expiresAt.toISOString()}:{}),media:media.filter(a=>a!==null)};
+    }));
+    return projected.filter(item=>item!==null);
   });
 }
-export async function listAdminSharedLibrary(request: Request): Promise<string[]> {
-  return withAdmin(request,async(tx,userId)=>(await tx.select({sourceId:sharedLibraryItems.sourceId}).from(sharedLibraryItems)
-    .innerJoin(libraryItems,eq(sharedLibraryItems.sourceId,libraryItems.id)).where(eq(libraryItems.userId,userId)).orderBy(asc(sharedLibraryItems.sourceId))).map(s=>s.sourceId));
+export async function listAdminSharedLibrary(request: Request): Promise<{sourceIds:string[];expiryBySource?:Record<string,string>}> {
+  return withAdmin(request,async(tx,userId)=>{
+    const shares=await tx.select({sourceId:sharedLibraryItems.sourceId,expiresAt:sharedLibraryItems.expiresAt}).from(sharedLibraryItems)
+      .innerJoin(libraryItems,eq(sharedLibraryItems.sourceId,libraryItems.id)).where(eq(libraryItems.userId,userId)).orderBy(asc(sharedLibraryItems.sourceId));
+    const expiryBySource=Object.fromEntries(shares.filter(s=>s.expiresAt).map(s=>[s.sourceId,s.expiresAt!.toISOString()]));
+    return {sourceIds:shares.map(s=>s.sourceId),...(Object.keys(expiryBySource).length?{expiryBySource}:{})};
+  });
 }
-export async function setLibraryShared(request: Request, sourceId: string, shared: boolean): Promise<void> {
-  await withAdmin(request,async(tx,userId)=>{
+export async function setLibraryShared(request: Request, sourceId: string, shared: boolean, expiresAt?:string|null): Promise<void> {
+  await withAuditedAdmin(request,randomUUID(),async(tx,userId)=>{
     const [source]=await tx.select().from(libraryItems).where(and(eq(libraryItems.id,sourceId),eq(libraryItems.userId,userId))).for('update');
     if(!source)unavailable();
+    let changed:{id:string}[];
     if(shared){
       if(source.status!=='READY')throw new SharedLibraryError(409,'SHARED_SOURCE_NOT_READY','Only READY materials can be shared');
-      await tx.insert(sharedLibraryItems).values({id:randomUUID(),sourceId}).onConflictDoNothing({target:sharedLibraryItems.sourceId});
-    }else await tx.delete(sharedLibraryItems).where(eq(sharedLibraryItems.sourceId,sourceId));
+      const deadline=expiresAt===undefined?undefined:expiresAt===null?null:new Date(expiresAt);
+      if(deadline && (!Number.isFinite(deadline.getTime()) || deadline.getTime()<=Date.now()))throw new SharedLibraryError(422,'SHARED_EXPIRY_INVALID','Expiry must be in the future');
+      changed=await tx.insert(sharedLibraryItems).values({id:randomUUID(),sourceId,...(deadline!==undefined?{expiresAt:deadline}:{})}).onConflictDoNothing({target:sharedLibraryItems.sourceId}).returning({id:sharedLibraryItems.id});
+      if(!changed.length&&deadline!==undefined){
+        const [existing]=await tx.select().from(sharedLibraryItems).where(eq(sharedLibraryItems.sourceId,sourceId));
+        if(existing&&(existing.expiresAt?.getTime()??null)!==(deadline?.getTime()??null))changed=await tx.update(sharedLibraryItems).set({expiresAt:deadline}).where(eq(sharedLibraryItems.sourceId,sourceId)).returning({id:sharedLibraryItems.id});
+      }
+    }else{
+      changed=await tx.delete(sharedLibraryItems).where(eq(sharedLibraryItems.sourceId,sourceId)).returning({id:sharedLibraryItems.id});
+    }
+    return {result:undefined,event:{action:shared?'LIBRARY_SHARE':'LIBRARY_UNSHARE',subjectId:source.id,reason:'CATALOG_CHANGE',outcome:changed.length?'DB_COMMITTED':'NO_CHANGE'}};
   });
 }
 type CopyReceipt = typeof sharedLibraryCopyReceipts.$inferSelect;
@@ -165,7 +191,7 @@ export async function copySharedLibrary(request: Request, raw: unknown, operatio
       if(initial.length!==input.ids.length)unavailable();
       const sources=await lockSources(tx,initial.map(s=>s.sourceId));
       const shares=await tx.select().from(sharedLibraryItems).where(inArray(sharedLibraryItems.id,input.ids));
-      if(shares.length!==input.ids.length || sources.length!==input.ids.length || sources.some(s=>s.status!=='READY'))unavailable();
+      if(shares.length!==input.ids.length || sources.length!==input.ids.length || sources.some(s=>s.status!=='READY') || shares.some(s=>!catalogShareActive(s.expiresAt)))unavailable();
       const sourceById=new Map(sources.map(s=>[s.id,s])),shareById=new Map(shares.map(s=>[s.id,s]));
       await requireBillingWrite(tx,userId);
       const items=await copySharedLibrarySources(tx,userId,input.ids.map(id=>sourceById.get(shareById.get(id)!.sourceId)!),destinations,()=>storageDeadline=AbortSignal.timeout(60_000));

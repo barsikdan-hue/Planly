@@ -10,7 +10,26 @@ export function postEditBlockedReason(history: readonly PublicationHistory[]): s
 }
 
 export class PostEditConflictError extends Error {
-  constructor(message: string) { super(message); this.name = 'PostEditConflictError'; }
+  readonly code: 'POST_EDIT_BLOCKED' | 'POST_SCHEDULE_CHANGED';
+  constructor(message: string, code: 'POST_EDIT_BLOCKED' | 'POST_SCHEDULE_CHANGED' = 'POST_EDIT_BLOCKED') { super(message); this.name = 'PostEditConflictError'; this.code = code; }
+}
+
+export function assertPostScheduleCurrent(current: SavePostInput, input: SavePostInput): void {
+  const canonical = (targets: Pick<SavePostInput['targets'][number], 'provider' | 'scheduledAt'>[]) =>
+    JSON.stringify(targets.map(target => ({ provider: target.provider, scheduledAt: target.scheduledAt ? new Date(target.scheduledAt).toISOString() : null })).sort((a,b) => a.provider.localeCompare(b.provider)));
+  const mixed = new Set(current.targets.map(target => target.scheduledAt ? Date.parse(target.scheduledAt) : null)).size > 1;
+  if (input.expectedSchedule ? canonical(input.expectedSchedule) !== canonical(current.targets)
+      : mixed && input.status === 'READY' && canonical(input.targets) !== canonical(current.targets)) {
+    throw new PostEditConflictError('Расписание изменилось. Обнови страницу и проверь время площадок перед сохранением.', 'POST_SCHEDULE_CHANGED');
+  }
+}
+
+export function hasNewScheduledTime(input: SavePostInput): boolean {
+  const expected = input.expectedSchedule;
+  if (!expected) return true; // legacy explicit scheduling request
+  return input.targets.some(target => target.scheduledAt !== null &&
+    !expected.some(previous => previous.provider === target.provider &&
+      previous.scheduledAt !== null && Date.parse(previous.scheduledAt) === Date.parse(target.scheduledAt!)));
 }
 
 export function samePostInput(left: SavePostInput, right: SavePostInput): boolean {

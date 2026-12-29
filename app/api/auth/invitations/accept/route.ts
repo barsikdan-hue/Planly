@@ -8,10 +8,10 @@ export async function POST(request:Request) {
     const rate=await consumeInvitationRateLimit(request);
     if(!rate.allowed)return invitationJson({error:'Слишком много попыток. Попробуй позже.'},429,{'retry-after':String(rate.retryAfterSeconds)});
     const body:unknown=await request.json();rejectIdentityPayload(body);
-    const {token,password}=invitationAcceptSchema.parse(body);
+    const {token,password,legal,displayName}=invitationAcceptSchema.parse(body);
     const tokenRate=await consumeInvitationTokenRateLimit(token);
     if(!tokenRate.allowed)return invitationJson({error:'Слишком много попыток. Попробуй позже.'},429,{'retry-after':String(tokenRate.retryAfterSeconds)});
-    const rawSession=await acceptInvitation(token,password);
+    const rawSession=await acceptInvitation(token,password,legal,displayName);
     if (!rawSession) return invitationJson({ ok: true, verificationRequired: true }, 202);
     const response=NextResponse.json({ok:true},{headers:{'cache-control':'private, no-store','referrer-policy':'no-referrer'}});
     response.cookies.set(SESSION_COOKIE_NAME,rawSession,sessionCookieOptions());

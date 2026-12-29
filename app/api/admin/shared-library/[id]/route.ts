@@ -7,7 +7,7 @@ export async function POST(request: Request, context: {params:Promise<{id:string
   try {
     await requireApiOwner(request);
     const input=shareLibraryItemInputSchema.parse(await readJson(request));
-    await setLibraryShared(request,(await context.params).id,input.shared);
+    await setLibraryShared(request,(await context.params).id,input.shared,input.expiresAt);
     return json({shared:input.shared});
   }catch(error){return sharedLibraryApiError(error);}
 }

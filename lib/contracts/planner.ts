@@ -12,10 +12,17 @@ const scheduledInputTimestamp = scheduledTimestamp.or(z.string().refine(value =>
   return withSeconds !== value && scheduledTimestamp.safeParse(withSeconds).success;
 }, 'Invalid scheduled timestamp'));
 
+export const targetScheduleSnapshotSchema = z.array(z.object({
+  provider: providerSchema,
+  scheduledAt: scheduledInputTimestamp.nullable(),
+}).strict()).max(3).refine(values => new Set(values.map(value => value.provider)).size === values.length, 'Duplicate schedule target');
+export type TargetScheduleSnapshot = z.infer<typeof targetScheduleSnapshotSchema>;
+
 export const savePostInputSchema = z.object({
   title: z.string().trim().max(200).nullable().optional(),
   baseText: z.string().trim().max(20_000),
   status: postStatusSchema,
+  expectedSchedule: targetScheduleSnapshotSchema.optional(),
   expectedVkDestinationId: z.string().regex(/^-[1-9]\d{0,31}$/).optional(),
   targets: z.array(z.object({
     provider: providerSchema,

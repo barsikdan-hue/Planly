@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -61,6 +62,20 @@ test('invoice creation serializes retries and requires a verified active custome
       assert.ok(row && 'billing' in row);
       assert.deepEqual(row.billing, { mode: 'TEST', pending: 1, confirmed: 0, emailVerified: true, paidThrough: null });
       assert.doesNotMatch(JSON.stringify(row.billing), /mismatched|requestHash|operationId/);
+      assert.deepEqual(row.effectiveAccess, { canPublish: false, reason: 'ACCOUNT_BLOCKED' });
+      const change = async (action: 'restore' | 'block') => {
+        const response = await manageAccount(new Request('https://lentaro.example.test/api/admin/users/' + userId, {
+          method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ action }),
+        }), { params: Promise.resolve({ id: userId }) });
+        assert.equal(response.status, 200);
+        return (await response.json()).user;
+      };
+      const restored = await change('restore');
+      assert.deepEqual(restored.billing, row.billing);
+      assert.deepEqual(restored.effectiveAccess, { canPublish: false, reason: 'SUBSCRIPTION_REQUIRED' });
+      const reblocked = await change('block');
+      assert.deepEqual(reblocked.billing, row.billing);
+      assert.deepEqual(reblocked.effectiveAccess, { canPublish: false, reason: 'ACCOUNT_BLOCKED' });
       const deleteRequest = new Request('https://lentaro.example.test/api/admin/users/' + userId, {
         method: 'POST', headers: { cookie, 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'delete', confirmedEmail: userId + '@example.test' }),
