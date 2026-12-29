@@ -108,7 +108,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
     f.privateMedia.get(owner)!.push(...copiedMedia);
     const mediaIds=copiedMedia.map(asset=>asset.id);
     f.privateItems.get(owner)!.push({id:receipt.personalItemId!,title:source!.title,text:source!.text,mediaIds,status:'USED',sourcePostId:receipt.postId!,createdAt:stamp,updatedAt:stamp});
-    f.posts.get(owner)!.push({id:receipt.postId!,title:source!.title,baseText:source!.text,status:input.approval.planOnly?'DRAFT':'READY',...(input.approval.planOnly?{planOnly:true as const}:{}),mediaIds,createdAt:stamp,updatedAt:stamp,targets:input.approval.providers.map(provider=>({id:`target-${owner}-${input.shareId}-${provider}`,socialAccountId:`${owner}-${provider}`,provider,textOverride:null,scheduledAt:input.approval.scheduledAt,publication:input.approval.planOnly?null:{status:'SCHEDULED',remoteId:null,remoteUrl:null,error:null}}))});
+    f.posts.get(owner)!.push({id:receipt.postId!,title:source!.title,baseText:source!.text,status:input.approval.planOnly?'DRAFT':'READY',...(input.approval.planOnly?{planOnly:true as const,editBlockedReason:'Черновик с датой. Он не отправится автоматически. Для настоящей публикации создай отдельный пост.'}:{}),mediaIds,createdAt:stamp,updatedAt:stamp,targets:input.approval.providers.map(provider=>({id:`target-${owner}-${input.shareId}-${provider}`,socialAccountId:`${owner}-${provider}`,provider,textOverride:null,scheduledAt:input.approval.scheduledAt,publication:input.approval.planOnly?null:{status:'SCHEDULED',remoteId:null,remoteUrl:null,error:null}}))});
    }
    const result={receipt,replayed:false};f.results.set(key,result);
    await f.hold;
@@ -167,6 +167,10 @@ test('explicit plan-only capability saves a dated unsent draft and reports one a
  expect(feed.requests).toHaveLength(1);expect(feed.requests[0].input).toMatchObject({decision:'LIKE',approval:{planOnly:true,providers:['telegram']}});
  expect(feed.posts.get('feed-a')![0]).toMatchObject({status:'DRAFT',planOnly:true,targets:[{scheduledAt:feed.slot,publication:null}]});
  expect((await journal(page))[0]).toMatchObject({state:'confirmed',receipt:{planOnly:true}});
+ await page.evaluate(()=>{window.location.hash='calendar';});await expect(page.getByRole('heading',{name:'Календарь',exact:true})).toBeVisible();
+ await page.getByRole('tab',{name:'Месяц',exact:true}).click();
+ const entry=page.locator('.calendar-event').filter({hasText:'Черновик с датой · без отправки'});await expect(entry).toHaveCount(1);await expect(entry).toHaveAttribute('draggable','false');
+ expect(feed.requests).toHaveLength(1);await noOverflow(page);
 });
 
 test('a failed refresh keeps cached material visible but prevents using an unverified list',async({page,feed})=>{
