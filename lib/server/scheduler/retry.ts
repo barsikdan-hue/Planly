@@ -3,6 +3,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { getDb } from '../../../db/index.ts';
 import { posts, postTargets, publications } from '../../../db/schema.ts';
 import { lockOwnerSchedule } from '../planner-slots.ts';
+import { legacyStagePresent } from '../vk-video/legacy-stage-guard.ts';
 
 export const DEFAULT_RETRY_DELAYS_MS = [60_000, 300_000, 900_000, 3_600_000] as const;
 
@@ -40,6 +41,7 @@ export async function prepareTemporaryPublicationRetry(
     const row = history.find(item => item.id === publicationId);
     if (!row || row.status !== 'FAILED' || row.normalizedErrorType !== 'TEMPORARY' ||
       row.providerErrorCode === 'AMBIGUOUS_DELIVERY' || row.attemptCount >= attemptLimit) return { scheduled: false };
+    if (await legacyStagePresent(tx, identity.userId, identity.postId, row.postTargetId)) return { scheduled: false };
     const [target] = await tx.select().from(postTargets)
       .where(and(eq(postTargets.id, row.postTargetId), eq(postTargets.postId, identity.postId))).limit(1);
     if (!target?.active || !target.scheduledAt || target.scheduledAt.getTime() !== row.scheduledAt?.getTime()) return { scheduled: false };
