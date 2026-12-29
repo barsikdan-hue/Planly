@@ -104,18 +104,19 @@ async function snapshot(db, expected) {
     const { rows } = await db.query('SELECT last_value::text, is_called FROM ' + ident(schema) + '.' + ident(name));
     sequences.push({ sequence: schema + '.' + name, ...rows[0] });
   }
+  assert.equal(sequences.length, 2, 'Exact J30 sequence count');
   assert.ok(sequences.some(s => s.is_called) && sequences.some(s => !s.is_called), 'Both sequence states covered');
   assert.deepEqual(sequences.find(s => s.sequence === 'public.billing_invoices_inv_id_seq'),
-    { sequence: 'public.billing_invoices_inv_id_seq', last_value: '7', is_called: true });
+    { sequence: 'public.billing_invoices_inv_id_seq', last_value: '7', is_called: false }, 'Synthetic invoice sequence state');
   const expectedCounts = { 'public.users': 2, 'public.library_items': 1, 'public.posts': 1,
     'public.shared_library_items': 1, 'public.admin_audit_events': 1 };
   for (const row of records) {
     assert.equal(row.count, row.table === 'drizzle.__drizzle_migrations' ? 30 : (expectedCounts[row.table] ?? 0),
       'Unexpected fixture data in ' + row.table);
   }
-  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.users WHERE email LIKE '%@example.invalid' AND password_hash IS NULL")).rows[0].n, 2);
-  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.shared_library_items WHERE expires_at='2030-01-01T00:00:00Z'")).rows[0].n, 1);
-  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.admin_audit_events WHERE action='LIBRARY_EXPIRE' AND reason='CATALOG_EXPIRY'")).rows[0].n, 1);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.users WHERE email LIKE '%@example.invalid' AND password_hash IS NULL")).rows[0].n, 2, 'Synthetic passwordless identities');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.shared_library_items WHERE expires_at='2030-01-01T00:00:00Z'")).rows[0].n, 1, 'Synthetic shared expiry');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.admin_audit_events WHERE action='LIBRARY_EXPIRE' AND reason='CATALOG_EXPIRY'")).rows[0].n, 1, 'Synthetic admin audit');
   return { journal, records, sequences };
 }
 
@@ -170,7 +171,7 @@ try {
       + "INSERT INTO public.shared_library_items(id,source_id,expires_at) VALUES ('00000000-0000-4000-8000-000000000001','dr-library','2030-01-01T00:00:00Z');"
       + "INSERT INTO public.posts(id,user_id,title,base_text) VALUES ('dr-draft','dr-agent','Synthetic draft','Synthetic draft body');"
       + "INSERT INTO public.admin_audit_events(operation_id,actor_ref,subject_ref,action,reason,outcome) VALUES ('00000000-0000-4000-8000-000000000002',repeat('a',64),repeat('b',64),'LIBRARY_EXPIRE','CATALOG_EXPIRY','DB_COMMITTED');"
-      + "SELECT setval('public.billing_invoices_inv_id_seq',7,true);");
+      + "SELECT setval('public.billing_invoices_inv_id_seq',7,false);");
     return snapshot(db, expected);
   });
 
@@ -191,7 +192,16 @@ try {
     dump_sha256: sha(dump), archive_bytes: dump.length, same_disposable_server: true,
     actual_accept_data_restored: false, whole_vps_recovery_proven: false };
 } catch (error) {
-  failure = { stage, code: /^[A-Z0-9_]+$/.test(error?.code ?? '') ? error.code : 'FAILED' };
+  const code = /^[A-Z0-9_]+$/.test(error?.code ?? '') ? error.code : 'FAILED';
+  // Report only an allow-listed label, never arbitrary assertion text/diffs.
+  const assertion = code === 'ERR_ASSERTION' && [
+    'Migration journal differs from exact source', 'J30 public + migration journal tables',
+    'Exact J30 sequence count', 'Both sequence states covered', 'Synthetic invoice sequence state',
+    'Unexpected fixture data in ', 'Synthetic passwordless identities',
+    'Synthetic shared expiry', 'Synthetic admin audit', 'Schema-only definition mismatch',
+    'Restored logical data differs from source', 'Source changed during backup/restore',
+  ].find(label => typeof error?.message === 'string' && error.message.startsWith(label));
+  failure = { stage, code, ...(assertion ? { assertion } : {}) };
 } finally {
   for (const name of owned.reverse()) {
     try {
