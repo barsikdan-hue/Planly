@@ -63,7 +63,7 @@ export function vkProviderFailureReason(value: unknown): VkOAuthDiagnostic['reas
 // Never pass errors, URLs, grant bodies, state, codes, IDs or provider text to the logger.
 // Recheck allowlists here, rather than trusting mutable error properties at runtime.
 export function logVkOAuthFailure(error: unknown): void {
-  const codes: readonly unknown[] = ['AUTH', 'CONFIG', 'NOT_FOUND', 'STATE', 'VALIDATION'];
+  const codes: readonly unknown[] = ['AUTH', 'CONFIG', 'NOT_FOUND', 'STATE', 'VALIDATION', 'PENDING_PUBLICATIONS'];
   const stages: readonly unknown[] = ['CALLBACK', 'OAUTH_INTENT', 'TOKEN_EXCHANGE', 'GRANT_VALIDATION', 'COMMUNITY_VALIDATION', 'CREDENTIAL_PERSISTENCE'];
   const reasons: readonly unknown[] = ['FAILED', 'INVALID_SCOPE', 'INVALID_GRANT', 'INVALID_CLIENT', 'ACCESS_DENIED', 'PROVIDER_REJECTED', 'HTTP_REJECTED', 'INVALID_RESPONSE', 'TRANSPORT_FAILED', 'STATE_MISMATCH', 'MISSING_PUBLISHING_SCOPES'];
   const known = error instanceof VkOAuthError ? error : undefined;

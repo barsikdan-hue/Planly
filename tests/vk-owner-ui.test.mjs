@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { toast } from 'sonner';
 import { fixture, cleanup, deferred } from './helpers/library-editor-fixture.mjs';
 
-const originalToast = { success: toast.success, error: toast.error };
+const originalToast = { success: toast.success, error: toast.error, info: toast.info };
 afterEach(() => { cleanup(); Object.assign(toast, originalToast); });
 const authorizationUrl = 'https://id.vk.ru/authorize?client_id=fixture-app&scope=wall%20photos&state=fixture-public-state&code_challenge=fixture-public-challenge';
 const account = (provider, prefix = 'owner', extra = {}) => ({
@@ -156,3 +156,35 @@ for (const [marker, kind] of [['connected', 'success'], ['reconnect', 'error']])
     assert.equal(messages.length, 1, 'bootstrap polling cannot repeat an already consumed callback message');
   });
 }
+
+test('separate video button requests consent only for an actively eligible connected account',async()=>{
+  const {createHarness}=await import('./helpers/planner-hook-harness.mjs');
+  const {find}=await import('./helpers/library-editor-fixture.mjs');
+  const {SocialAccounts}=await import('../components/planner/settings.tsx');
+  const clicks=[]; const eligible=account('vk','owner',{vkVideoConsentPilot:true});
+  for(const [a,offers] of [[account('vk'),false],[{...eligible,enabled:false},false],[{...eligible,connectionStatus:'DISCONNECTED'},false],[eligible,true]]){
+    const h=createHarness(()=>SocialAccounts({accounts:[a],toggle:async()=>{},connect:async(...args)=>{clicks.push(args);}}));
+    const tree=h.render(), button=find(tree,n=>n.props?.children==='Запросить доступ к видео через VK ID');
+    assert.equal(!!button,offers); if(button){assert.equal(button.props.disabled,false);await button.props.onClick();}h.unmount();
+  }
+  assert.deepEqual(clicks,[['owner-vk','123','video']]);
+});
+test('planner only sends video consent for an explicitly eligible account; ordinary connect unchanged',async()=>{
+  const {value}=await openSettings(()=>Response.json({authorizationUrl}));
+  await value.app.find('Settings').props.connect('owner-vk','123','video');
+  assert.equal(value.requests.length,0);
+  value.snapshot.socialAccounts=accounts().map(a=>a.provider==='vk'?{...a,vkVideoConsentPilot:true}:a);
+  await value.poll();await value.app.find('Settings').props.connect('owner-vk','123','video');
+  assert.deepEqual(value.requests.map(x=>x.body),[{accountId:'owner-vk',communityId:'123',consent:'video'}]);
+});
+
+test('forged video-consent marker never claims entitlement or changes the server-owned account',async()=>{
+  const messages=captureMessages(),value=fixture({scheduled:true});value.snapshot.socialAccounts=accounts();
+  const url='https://planly.example.test/?vk=video-consent#settings';
+  Object.assign(window.location,{href:url,search:'?vk=video-consent',pathname:'/',hash:'#settings'});
+  window.history.replaceState=(_state,_title,location)=>{const u=new URL(String(location),url);Object.assign(window.location,{href:u.href,search:u.search});};
+  await value.settle();await value.navigate('settings');
+  assert.equal(messages.length,1);assert.equal(messages[0].kind,'info');
+  assert.ok(messages[0].message.includes('Проверьте'));assert.ok(!messages[0].message.includes('подтвердил'));
+  assert.deepEqual(value.app.find('Settings').props.accounts,accounts());assert.equal(value.requests.length,0);
+});

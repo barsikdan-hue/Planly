@@ -21,7 +21,7 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
     showAdmin?: boolean;
     accounts: SocialAccountDto[];
     toggle: (id: string, value: boolean) => void | Promise<void>;
-    connect: (id: string, destinationId: string) => Promise<void>;
+    connect: (id: string, destinationId: string, consent?: 'video') => Promise<void>;
     disconnect?: (id: string) => Promise<void>;
     release?: (id:string)=>Promise<void>;
     accountBusy?: Record<string,boolean>;
@@ -84,6 +84,10 @@ export function SocialAccounts({ accounts, toggle, connect, disconnect, release,
                     {invalid && <p role="alert" id={`hint-${account.id}`}>Укажи адрес группы, например @your_chat или t.me/your_chat. Для закрытого чата нужен отрицательный ID. Приглашения и ссылки на посты не подходят.</p>}
                     {telegram && address && address !== value.trim() && <p>Проверим в Telegram <strong>{address}</strong></p>}
                     <Action secondary disabled={busy || !address || !!connection && !connection.actions.includes('begin')} onClick={() => { if(connection)void connect(account.id,address);else void run(account.id, () => connect(account.id, address)); }}>{busy ? 'Подождите…' : connection ? 'Подтвердить через Mini App' : n === 'vk' ? (isConnected ? 'Переподключить через VK ID' : 'Подключить через VK ID') : 'Проверить и подключить'}</Action>
+                    {n === 'vk' && account.vkVideoConsentPilot && isConnected && account.enabled && account.providerAccountId && <>
+                        <Action secondary disabled={busy || `-${address}` !== account.providerAccountId} onClick={() => { void run(account.id, () => connect(account.id, address, 'video')); }}>Запросить доступ к видео через VK ID</Action>
+                        <p className="mini-note">Это необязательно для текста и фото. Сначала дождитесь завершения или отмены всех незавершённых публикаций VK. VK отдельно попросит разрешение на видео; публикация видео пока не включена.</p>
+                    </>}
                     {n === 'vk' && account.connectionStatus !== 'DISCONNECTED' && disconnect && <Action secondary disabled={busy} onClick={() => { void run(account.id, () => disconnect(account.id)); }}>Отключить VK</Action>}
                     {n === 'vk' && <p className="mini-note">Нужны разрешения на публикацию и фото. Видео VK пока не поддерживается.</p>}
                 </div>}
@@ -98,7 +102,7 @@ export function Settings({ name, saveName, accounts, toggle, connect, disconnect
     saveName: (name: string) => void | Promise<void>;
     accounts: SocialAccountDto[];
     toggle: (id: string, value: boolean) => void | Promise<void>;
-    connect: (id: string, destinationId: string) => Promise<void>;
+    connect: (id: string, destinationId: string, consent?: 'video') => Promise<void>;
     disconnect?: (id: string) => Promise<void>;
     release?: (id:string)=>Promise<void>;
     accountBusy?: Record<string,boolean>;

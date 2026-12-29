@@ -204,8 +204,8 @@ export function validatedSocialConnectionLaunch(provider:string,value:string):st
   return value;
 }
 
-export function startVkConnection(accountId: string, communityId: string): Promise<{ authorizationUrl: string }> {
-  return request('/api/social-accounts/vk/start', jsonRequest('POST', { accountId, communityId }));
+export function startVkConnection(accountId: string, communityId: string, consent?: 'video'): Promise<{ authorizationUrl: string }> {
+  return request('/api/social-accounts/vk/start', jsonRequest('POST', { accountId, communityId, ...(consent === 'video' ? { consent } : {}) }));
 }
 
 export function disconnectVkConnection(accountId: string): Promise<SocialAccountDto> {
