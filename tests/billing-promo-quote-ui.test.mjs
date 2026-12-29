@@ -18,8 +18,8 @@ const fixture={mode:'READ_ONLY',paidThrough:null,emailVerified:true};
 const now=new Date('2026-12-29T05:10:00.000Z');
 const quote={originalAmountKopeks:100000,quotedAmountKopeks:90000,discountPercent:10,usesPerUser:1,validUntil:'2027-01-29T05:10:00.000Z',paymentAvailable:false,redemptionAvailable:false,usageEnforced:false};
 const json=value=>Response.json(value);
-function mount(access=fixture,testMode=true,responder=()=>json({quote})){
-  respond=responder;app=hooks.createHarness(()=>BillingStatus({access,now,testMode}));app.render();
+function mount(access=fixture,testMode=true,responder=()=>json({quote}),promoEligible=true){
+  respond=responder;app=hooks.createHarness(()=>BillingStatus({access,now,testMode,promoEligible}));app.render();
 }
 afterEach(()=>{app?.unmount();app=null;origin='https://accept.lentaro.ru';calls=[];});
 function traverse(node,predicate){if(Array.isArray(node))return node.flatMap(item=>traverse(item,predicate));if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...traverse(node.props?.children,predicate)];}
@@ -73,4 +73,55 @@ test('an in-flight quote issues no duplicate request and does not restore an old
   assert.equal(get('button',n=>n.props.type==='submit').props.disabled,true);
   await input('NEWCODE');pending.resolve(json({quote}));await app.settle();
   assert.doesNotMatch(visible(),/900,00 ₽/);assert.equal(calls.length,1);assert.equal(get('input').props.value,'NEWCODE');
+});
+test('client also hides the quote when authoritative page eligibility denies it',async()=>{
+  mount(fixture,true,()=>json({quote}),false);await app.settle();
+  assert.ok(!get('form'));assert.equal(calls.length,0);
+});
+test('server page derives quote eligibility from authenticated current USER, database clock and access',async()=>{
+  const pageSource=readFileSync(new URL('../app/billing/page.tsx',import.meta.url),'utf8');
+  const compiled=ts.transpileModule(pageSource,{reportDiagnostics:true,compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}});
+  assert.equal(compiled.diagnostics?.filter(item=>item.category===ts.DiagnosticCategory.Error).length,0);
+  const manualSource=readFileSync(new URL('../lib/manual-access.ts',import.meta.url),'utf8');
+  const manual={};runInNewContext(ts.transpileModule(manualSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:manual,Date});
+  const result={},env={LENTARO_BILLING_MODE:'TEST',PLANLY_PUBLIC_ORIGIN:'https://accept.lentaro.ru'};
+  const valid={email:'agent@example.invalid',role:'USER',state:'ACTIVE',initialized:true,accessExpiresAt:null,clock:now};
+  let row=valid,billingAccess=fixture,reads=0;
+  const schema=new Proxy({},{get(_target,key){return new Proxy({},{get(_other,field){return key+'.'+field;}});}});
+  const db={select(fields){
+    if(Object.hasOwn(fields,'role')&&Object.hasOwn(fields,'accessExpiresAt')){
+      reads++;return {from:()=>({where:()=>({limit:async()=>row?[row]:[]})})};
+    }
+    const chain={from:()=>chain,innerJoin:()=>chain,where:()=>chain,orderBy:()=>chain,limit:async()=>[]};
+    return chain;
+  }};
+  runInNewContext(compiled.outputText,{exports:result,process:{env},Date,Intl,require(id){
+    if(id==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'fragment'};
+    if(id==='next/link')return {__esModule:true,default:'a'};
+    if(id==='next/navigation')return {notFound:()=>{throw new Error('notFound');}};
+    if(id==='drizzle-orm')return {and:()=>true,desc:()=>true,eq:()=>true,sql:()=>({mapWith:()=>true})};
+    if(id==='@/db/index')return {getDb:()=>db};
+    if(id==='@/db/schema')return schema;
+    if(id==='@/lib/server/auth/account-config')return {readM2Features:()=>({kind:'ENFORCED'})};
+    if(id==='@/lib/server/auth/next-owner')return {requireOwner:async()=>({id:'agent-id',email:'agent@example.invalid'})};
+    if(id==='@/lib/server/billing/access')return {readBillingAccess:async()=>billingAccess};
+    if(id==='@/lib/server/billing/invoices')return {readOpenInvoices:async()=>[]};
+    if(id==='@/lib/server/billing/checkout')return {readCheckoutConfig:()=>null,toCheckoutInvoice:()=>null};
+    if(id==='@/lib/server/billing/subscription-rules')return {subscriptionMode:()=>env.PLANLY_PUBLIC_ORIGIN==='https://accept.lentaro.ru'&&env.LENTARO_BILLING_MODE==='TEST'?'TEST':'UNAVAILABLE'};
+    if(id==='@/lib/server/env')return {getOwnerEmail:()=>'owner@example.invalid'};
+    if(id==='@/lib/manual-access')return manual;
+    if(id==='@/components/account/billing-checkout')return {BillingCheckout:'billing-checkout'};
+    if(id==='@/components/account/billing-status')return {BillingStatus:'billing-status'};
+    if(id.endsWith('.css'))return {};
+    throw new Error(id);
+  }});
+  const eligible=async()=>traverse(await result.default(),n=>n.type==='billing-status')[0].props.promoEligible;
+  assert.equal(await eligible(),true);assert.equal(reads,1);
+  for(const candidate of [null,{...valid,role:'ADMIN'},{...valid,email:'owner@example.invalid'},{...valid,state:'BLOCKED'},{...valid,initialized:false},{...valid,accessExpiresAt:now},{...valid,accessExpiresAt:new Date(+now-1)}]){
+    row=candidate;assert.equal(await eligible(),false);
+  }
+  row={...valid,accessExpiresAt:new Date(+now+1)};assert.equal(await eligible(),true);
+  billingAccess={...fixture,emailVerified:false};assert.equal(await eligible(),false);
+  billingAccess=fixture;env.LENTARO_BILLING_MODE='LIVE';assert.equal(await eligible(),false);
+  env.LENTARO_BILLING_MODE='TEST';env.PLANLY_PUBLIC_ORIGIN='https://stage.lentaro.ru';assert.equal(await eligible(),false);
 });

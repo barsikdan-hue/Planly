@@ -27,10 +27,11 @@ function parseQuote(raw:unknown):Quote {
 }
 function formattedAmount(kopeks:number):string {return money.format(kopeks/100);}
 
-export function BillingStatus({ access, now, testMode }: {
+export function BillingStatus({ access, now, testMode, promoEligible=false }: {
   access: BillingAccess | null;
   now: Date;
   testMode: boolean;
+  promoEligible?: boolean;
 }) {
   const owner = access?.mode === 'OWNER_LEGACY';
   const active = access?.mode === 'PAID';
@@ -45,7 +46,7 @@ export function BillingStatus({ access, now, testMode }: {
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const request=useRef<AbortController|null>(null);
-  const mayQuote=testMode&&onAccept&&!owner&&access?.emailVerified===true;
+  const mayQuote=testMode&&promoEligible&&onAccept&&!owner&&access?.emailVerified===true;
   useEffect(()=>{
     // This is a presentation gate only. The API independently checks the
     // exact accept origin, mode, user/session and manual-access eligibility.
