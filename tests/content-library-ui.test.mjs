@@ -380,3 +380,49 @@ for (const refetchFails of [false, true]) test(`source refresh reconciles a conc
   assert.equal(cache.getItem('planly:pending-create:v1:owner'), null);
   await route('#create'); assert.equal(h.composer().draft.text, '');
 });
+
+test('Materials navigation presents three consistent accessible tabs and reaches each actual route', async () => {
+  const { h, handlers, route } = await app();
+  const content = workspace(h);
+  const tabsFor = tree => {
+    const list = nodes(tree, n => n.props?.role === 'tablist' && n.props?.['aria-label'] === 'Библиотека');
+    assert.equal(list.length, 1, 'Materials tablist must stay present');
+    return nodes(list[0], n => n.props?.role === 'tab');
+  };
+  const names = ['Заготовки', 'Публикации', 'Медиа'];
+  const ids = ['prepared', 'publications', 'media'];
+  const assertTabs = (tree, selected) => {
+    const tabs = tabsFor(tree);
+    assert.deepEqual(tabs.map(text), names);
+    assert.deepEqual(tabs.map(t => t.props['aria-selected']), ids.map(id => id === selected));
+    assert.deepEqual(tabs.map(t => t.props.tabIndex), ids.map(id => id === selected ? 0 : -1));
+    for (const [i, tab] of tabs.entries()) {
+      assert.equal(tab.props['aria-controls'], ids[i] + '-panel');
+      assert.ok(nodes(tree, n => n.props?.id === ids[i] + '-panel' && n.props?.['aria-labelledby'] === ids[i] + '-tab').length, 'Missing tab panel reference');
+    }
+  };
+  const sync = async hash => {
+    assert.equal(window.location.hash, hash);
+    handlers.get('hashchange')(); await h.settle();
+  };
+  assertTabs(content.tree, 'prepared');
+  await click(content, 'Публикации'); await sync('#content/publications'); content.render();
+  assertTabs(content.tree, 'publications');
+  await click(content, 'Медиа'); await sync('#media');
+  const mediaNode = h.find('MediaLibrary');
+  assert.ok(mediaNode, 'Keep the direct MediaLibrary route and existing integration');
+  const html = renderToStaticMarkup(mediaNode);
+  assert.match(html, /aria-label="Библиотека"/);
+  for (const id of ids) {
+    assert.match(html, new RegExp('id="'+id+'-tab"'));
+    assert.match(html, new RegExp('id="'+id+'-panel"'));
+  }
+  assert.match(html, /id="media-tab"[^>]*aria-selected="true"/);
+  assert.match(html, /<h1>Медиатека<\/h1>/);
+  mediaNode.props.onMaterialsTabChange('prepared'); await sync('#content');
+  content.render(); assertTabs(content.tree, 'prepared');
+  await route('#media');
+  const direct = h.find('MediaLibrary'); assert.ok(direct);
+  direct.props.onMaterialsTabChange('publications'); await sync('#content/publications');
+  content.render(); assertTabs(content.tree, 'publications');
+});

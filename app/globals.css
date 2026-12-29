@@ -349,7 +349,8 @@
 /* Personal library list and preview */
 .content-library .library-heading{margin-bottom:20px;align-items:center}
 .library-navigation{display:flex;align-items:center;gap:12px;border-bottom:1px solid #dce5f1;margin-bottom:18px}
-.library-navigation .library-tabs{margin:0;gap:10px}
+.library-navigation .library-tabs{margin:0;gap:10px;flex:1;min-width:0;flex-wrap:nowrap}
+@media(max-width:767px){.library-navigation .library-tabs{gap:4px}.library-navigation .library-tabs>button{min-width:0;padding-inline:8px;font-size:12px}}
 .library-navigation button{border-radius:0;color:#52637d}
 .library-navigation [aria-selected=true]{border-bottom:2px solid #335ff0;color:#174cdc;font-weight:650}
 .library-browser-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}

@@ -85,3 +85,50 @@ test('title search finds the displayed name and notifications open this failed p
   await page.getByRole('menuitem',{name:'Ошибка: '+named}).click();
   const sheet=page.getByRole('dialog');await expect(sheet).toBeVisible();await expect(sheet).toContainText('Спрос зимой другой');await expect(sheet).not.toContainText('Другой текст');
 });
+
+test('Materials keeps Prepared, Publications and Media tabs through route navigation', async ({ page }) => {
+    const viewport = page.viewportSize()!;
+    await page.goto('/#content');
+    const tabs = page.getByRole('tablist', { name: 'Библиотека', exact: true });
+    const prepared = tabs.getByRole('tab', { name: 'Заготовки', exact: true });
+    const publications = tabs.getByRole('tab', { name: 'Публикации', exact: true });
+    const media = tabs.getByRole('tab', { name: 'Медиа', exact: true });
+    const assertSelected = async (id: 'prepared' | 'publications' | 'media', hash: RegExp) => {
+      await expect(page).toHaveURL(hash);
+      await expect(tabs).toBeVisible();
+      await expect(tabs.getByRole('tab')).toHaveCount(3);
+      for (const [tab, key] of [[prepared, 'prepared'], [publications, 'publications'], [media, 'media']] as const) {
+        const panel = page.locator('#' + key + '-panel');
+        await expect(tab).toBeVisible();
+        await expect(tab).toHaveAttribute('aria-selected', String(key === id));
+        await expect(tab).toHaveAttribute('tabindex', key === id ? '0' : '-1');
+        await expect(tab).toHaveAttribute('aria-controls', key + '-panel');
+        await expect(panel).toHaveAttribute('aria-labelledby', key + '-tab');
+        if (key === id) await expect(panel).toBeVisible();
+        else await expect(panel).toBeHidden();
+        const bounds = await tab.boundingBox();
+        expect(bounds).not.toBeNull();
+        expect(bounds!.x).toBeGreaterThanOrEqual(0);
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width + 1);
+      }
+    };
+    await assertSelected('prepared', /#content$/);
+    await publications.click(); await assertSelected('publications', /#content\/publications$/);
+    await media.click(); await assertSelected('media', /#media$/);
+    await expect(page.getByRole('heading', { name: 'Медиатека', level: 1 })).toBeVisible();
+    await page.goBack(); await assertSelected('publications', /#content\/publications$/);
+    await page.goForward(); await assertSelected('media', /#media$/);
+    await page.reload(); await assertSelected('media', /#media$/);
+    await prepared.click(); await assertSelected('prepared', /#content$/);
+    // Exact deep link and keyboard navigation across the different workspaces.
+    await page.goto('/#media'); await assertSelected('media', /#media$/);
+    await media.focus();
+    await media.press('Home'); await assertSelected('prepared', /#content$/);
+    await expect(prepared).toBeFocused();
+    await prepared.press('ArrowRight'); await assertSelected('publications', /#content\/publications$/);
+    await expect(publications).toBeFocused();
+    await publications.press('End'); await assertSelected('media', /#media$/);
+    await expect(media).toBeFocused();
+    await media.press('ArrowLeft'); await assertSelected('publications', /#content\/publications$/);
+    await expect(publications).toBeFocused();
+});
