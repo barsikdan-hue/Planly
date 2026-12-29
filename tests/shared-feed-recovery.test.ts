@@ -55,3 +55,26 @@ test('displayed actor mismatch cannot dispatch or discard an uncertain original 
  await assert.rejects(m.submitSharedDecision(s,owner,input,()=>true,async()=>new Response(JSON.stringify({code:'SHARED_FEED_ACTOR_CHANGED'}),{status:409})));
  assert.deepEqual(m.readSharedJournal(s,owner).pending[0].input,input);assert.equal(m.readSharedJournal(s,other).pending.length,0);
 });
+
+test('blocked accept fresh refusal releases only the exact pending key and explains no publication',async()=>{
+ const m=await api(),s=new Storage();const sent:string[]=[];
+ const denied=(body:unknown)=>{sent.push(JSON.stringify(body));return Promise.resolve(new Response(JSON.stringify({code:'PUBLICATION_DISABLED',commitApplied:false}),{status:503}));};
+ await assert.rejects(m.submitSharedDecision(s,owner,input,()=>true,denied),e=>{const x=e as Error&{status:number;code:string;definitive:boolean};assert.equal(x.status,503);assert.equal(x.code,'PUBLICATION_DISABLED');assert.equal(x.definitive,true);assert.match(x.message,/Пост не создан/);return true;});
+ const journal=m.readSharedJournal(s,owner);assert.equal(journal.pending.length,0);assert.equal(journal.history[0].state,'refused');assert.deepEqual(journal.history[0].input,input);assert.equal(sent.length,1);
+});
+test('legacy blocked response remains recoverable until exact same-key definitive refusal, never generic 503',async()=>{
+ const m=await api(),s=new Storage();const sent:string[]=[];
+ await assert.rejects(m.submitSharedDecision(s,owner,input,()=>true,async body=>{sent.push(JSON.stringify(body));return new Response(JSON.stringify({code:'PUBLICATION_DISABLED'}),{status:503});}));
+ assert.equal(m.readSharedJournal(s,owner).pending.length,1);
+ for(const body of [{code:'PUBLICATION_DISABLED',commitApplied:true},{code:'PUBLICATION_DISABLED',commitApplied:'false'},{code:'OTHER_ERROR',commitApplied:false}]){
+  await assert.rejects(m.retrySharedDecision(s,owner,input.operationId,()=>true,async raw=>{sent.push(JSON.stringify(raw));return new Response(JSON.stringify(body),{status:503});}));assert.equal(m.readSharedJournal(s,owner).pending.length,1);
+ }
+ await assert.rejects(m.retrySharedDecision(s,owner,input.operationId,()=>true,async raw=>{sent.push(JSON.stringify(raw));return new Response(JSON.stringify({code:'PUBLICATION_DISABLED',commitApplied:false}),{status:503});}));
+ assert.equal(m.readSharedJournal(s,owner).pending.length,0);assert.equal(m.readSharedJournal(s,owner).history[0].state,'refused');assert.ok(sent.every(x=>x===JSON.stringify(input)));
+});
+test('VK known destination conflict and media refusal expose exact typed operator errors',async()=>{
+ const m=await api();for(const [status,code,copy] of [[409,'VK_DESTINATION_CHANGED',/Сообщество VK изменилось/],[422,'VK_MEDIA_FORMAT',/VK поддерживает/]] as const){
+  const s=new Storage();await assert.rejects(m.submitSharedDecision(s,owner,input,()=>true,async()=>new Response(JSON.stringify({code}),{status})),e=>{const x=e as Error&{status:number;code:string;definitive:boolean};assert.equal(x.status,status);assert.equal(x.code,code);assert.equal(x.definitive,true);assert.match(x.message,copy);return true;});
+  assert.equal(m.readSharedJournal(s,owner).pending.length,0);assert.equal(m.readSharedJournal(s,owner).history[0].state,'refused');
+ }
+});
