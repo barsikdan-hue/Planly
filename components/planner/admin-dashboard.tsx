@@ -177,7 +177,7 @@ function Diagnostics({ data, status }: { data: DashboardData; status: AdminDashb
         <div><dt>Ожидают ≥ {displayCount(data.overdueThreshold)} мин</dt><dd>{displayCount(data.overdue)}</dd></div>
       </>}
     </dl>
-    <p className="admin-dashboard-note"><Link href="/admin/notifications">Открыть ошибки</Link> · <Link href="/admin/publications">Очередь публикаций</Link></p>
+    <p className="admin-dashboard-note"><Link href="/admin/notifications">Открыть ошибки</Link> · <Link href="/admin/publications?filter=queue">Очередь публикаций</Link></p>
     <p className="admin-dashboard-note">Категории могут пересекаться; незавершённая отправка не означает зависание.</p>
   </section>;
 }

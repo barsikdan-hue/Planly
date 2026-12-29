@@ -232,3 +232,12 @@ test('independent analytics route stays reachable when dashboard data is unavail
   const row=directions().find(n=>n.props['data-admin-direction']==='analytics');
   assert.equal(all(row,n=>n.type==='a')[0]?.props.href,'/admin/analytics');
 });
+test('dashboard diagnostics opens the queue filter, not every publication',async()=>{
+  init(()=>Response.json(valid()));await app.settle();
+  const diagnostics=one(n=>n.props?.['aria-labelledby']==='admin-attention-heading');
+  const queue=all(diagnostics,n=>n.type==='a'&&visible(n)==='Очередь публикаций');
+  assert.equal(queue.length,1);
+  assert.equal(queue[0].props.href,'/admin/publications?filter=queue');
+  const overview=directions().find(n=>n.props['data-admin-direction']==='publications');
+  assert.equal(all(overview,n=>n.type==='a')[0].props.href,'/admin/publications');
+});
