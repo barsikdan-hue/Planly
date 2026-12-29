@@ -104,7 +104,7 @@ test('owner dashboard reads explicit real-payment ledger, hides simulated figure
   assert.doesNotMatch(statusText,/Redis Не подтверждено|Хост \/ VPS Не подтверждено|Оповещения о сбоях Канал не подключён/);
   assert.doesNotMatch(statusText,/Система исправна|Всё работает|Работает без сбоев/);
   assert.match(visible(one(n=>n.props?.['aria-labelledby']==='admin-attention-heading')), /Защитный запрет не был активен.*проверь настройки/i);
-  const expected={users:'/admin/users',billing:'/admin/payments',publications:'/admin/publications',analytics:'#admin-kpis',promos:'/admin/subscriptions',invitations:'/admin/invitations',notifications:'/admin/notifications',system:'/admin/system',audit:'/admin/audit'};
+  const expected={users:'/admin/users',billing:'/admin/payments',publications:'/admin/publications',analytics:'/admin/analytics',promos:'/admin/subscriptions',invitations:'/admin/invitations',notifications:'/admin/notifications',system:'/admin/system',audit:'/admin/audit'};
   assert.deepEqual(Object.fromEntries(directions().map(n=>[n.props['data-admin-direction'],all(n,x=>x.type==='a')[0]?.props.href])),expected);
   assert.ok(!directions().some(n=>n.props['data-admin-direction']==='features'));
   const audit=all(directions().find(n=>n.props['data-admin-direction']==='audit'),n=>n.type==='a');
@@ -165,7 +165,7 @@ test('owner-only pages render dashboard/journal behind the existing admin layout
   assert.match(auditApi,/await listAdminAudit\(request\)/);
   assert.match(auditService,/function listAdminAudit[\s\S]*?return withAdmin\(request,/);
   assert.match(page,/await requireOwner\(\)/);assert.match(page,/role !== 'ADMIN'/);assert.match(page,/accessState !== 'ACTIVE'/);assert.match(page,/<AdminDashboard\s*\/>/);
-  for(const href of ['/admin','/admin/users','/admin/invitations','/admin/help','/admin/payments','/admin/publications','/admin/subscriptions','/admin/notifications','/admin/system','/admin/audit'])assert.ok(tabs.includes(`href: '${href}'`));
+  for(const href of ['/admin','/admin/users','/admin/invitations','/admin/help','/admin/payments','/admin/publications','/admin/subscriptions','/admin/notifications','/admin/system','/admin/audit','/admin/analytics'])assert.ok(tabs.includes(`href: '${href}'`));
 });
 
 test('verified TEST protective effect does not infer a stopped worker or exact expected-disabled configuration',async()=>{
@@ -224,4 +224,11 @@ test('missing or replayed receipt and a slow delivery cannot make old diagnostic
   const near = valid(); near.asOf = new Date(fixtureNow - 43999).toISOString();
   init(() => { monotonicNow += 1001; return Response.json(near); }); await app.settle();
   assert.equal(sampleState(), 'STALE');
+});
+
+test('independent analytics route stays reachable when dashboard data is unavailable',async()=>{
+  init(()=>Response.json({}, {status:503}));await app.settle();
+  assert.equal(kpis().length,0);
+  const row=directions().find(n=>n.props['data-admin-direction']==='analytics');
+  assert.equal(all(row,n=>n.type==='a')[0]?.props.href,'/admin/analytics');
 });

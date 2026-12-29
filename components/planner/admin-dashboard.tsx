@@ -132,7 +132,7 @@ function SummaryCards({ data, live }: { data: DashboardData; live: LiveBilling |
         <p>Неоднозначный исход: <strong>{displayCount(data.ambiguous)}</strong> · Переподключение: <strong>{displayCount(data.reconnect)}</strong></p><Link href="/admin/notifications">Разобрать ошибки</Link>
       </Kpi>
     </div>
-    <details className="admin-dashboard-note"><summary>Как считаются показатели</summary><p>Пользователи и публикации — записи текущей базы. Оплата — только реальные локальные записи, валовые поступления. Без сверки с платёжной системой. Действующий оплаченный период не гарантирует доступ. Доля оплат, чистая выручка и удержание не измеряются.</p>{live && <p>Реестр платежей на {snapshotFormat.format(new Date(live.asOf))} МСК.</p>}</details>
+    <details className="admin-dashboard-note"><summary>Как считаются показатели</summary><p>Пользователи и публикации — записи текущей базы. Оплата — только реальные локальные записи, валовые поступления. Без сверки с платёжной системой. Действующий оплаченный период не гарантирует доступ. Общая конверсия пользователей, чистая выручка и удержание не измеряются. Аналитика подтверждений счетов и продлений — в отдельном разделе.</p>{live && <p>Реестр платежей на {snapshotFormat.format(new Date(live.asOf))} МСК.</p>}</details>
   </section>;
 }
 function WeeklyChart({ data }: { data: DashboardData }) {
@@ -206,20 +206,20 @@ const directions = [
   { id: 'users', title: 'Пользователи', description: 'Агенты, доступ и карточка пользователя.', href: '/admin/users', action: 'Открыть агентов' },
   { id: 'billing', title: 'Подписки и платежи', description: 'Реестр платежей и сроков подписки.', href: '/admin/payments', action: 'Открыть платежи' },
   { id: 'publications', title: 'Публикации', description: 'Очередь, статусы и проблемные отправки.', href: '/admin/publications', action: 'Открыть публикации' },
-  { id: 'analytics', title: 'Аналитика', description: 'Обзор записей и динамика публикаций.', href: '#admin-kpis', action: 'К показателям' },
+  { id: 'analytics', title: 'Аналитика', description: 'Подтверждения выставленных счетов и продления периодов.', href: '/admin/analytics', action: 'Открыть аналитику' },
   { id: 'promos', title: 'Промокоды и пробный период', description: 'Настройки скидок и пробного доступа.', href: '/admin/subscriptions', action: 'Настроить' },
   { id: 'invitations', title: 'Приглашения', description: 'Создать приглашение и посмотреть его статус.', href: '/admin/invitations', action: 'Открыть приглашения' },
   { id: 'notifications', title: 'Уведомления', description: 'Текущие ошибки и события, требующие внимания.', href: '/admin/notifications', action: 'Открыть уведомления' },
   { id: 'system', title: 'Состояние системы', description: 'Проверка приложения, базы и Redis.', href: '/admin/system', action: 'Проверить систему' },
   { id: 'audit', title: 'Журнал действий', description: 'Записанные административные операции и их исходы.', href: '/admin/audit', action: 'Открыть журнал' },
 ] as const;
-function Directions({ snapshotAvailable }: { snapshotAvailable: boolean }) {
+function Directions() {
   return <section className="admin-dashboard-section" aria-labelledby="admin-directions-heading">
     <div className="admin-section-title"><h2 id="admin-directions-heading">Управление сервисом</h2></div>
-    <div className="admin-direction-grid">{directions.filter(item => !item.href.startsWith('#') || snapshotAvailable).map(item =>
+    <div className="admin-direction-grid">{directions.map(item =>
       <article className="admin-direction" key={item.id} data-admin-direction={item.id}>
         <h3>{item.title}</h3><p>{item.description}</p>
-        {item.href.startsWith('#') ? <a href={item.href}>{item.action} <span aria-hidden="true">↑</span></a> : <Link href={item.href}>{item.action} <span aria-hidden="true">→</span></Link>}
+        <Link href={item.href}>{item.action} <span aria-hidden="true">→</span></Link>
       </article>
     )}</div>
   </section>;
@@ -249,7 +249,6 @@ export function AdminDashboard() {
     return () => { active = false; clearTimeout(timeout); clearTimeout(billingTimeout); controller.abort(); billingController.abort(); };
   }, [requestId]);
 
-  const available = state.kind === 'ready';
   return <main className="admin-shell admin-dashboard"><div className="admin-dashboard-inner">
     <header className="admin-dashboard-header"><div><span className="admin-dashboard-eyebrow">ВЛАДЕЛЕЦ LENTARO</span><h1>Панель администратора</h1><p>Обзор сервиса и работа с агентами.</p></div>
       <div className="admin-dashboard-header-actions">{state.kind !== 'forbidden' && state.kind !== 'unauthorized' && <Link href="/admin/invitations">Пригласить коллегу</Link>}<button type="button" data-admin-refresh="true" onClick={() => setRequestId(value => value + 1)} disabled={state.kind === 'loading'}>Обновить сводку</button></div>
@@ -263,7 +262,7 @@ export function AdminDashboard() {
       {state.kind === 'loading' ? <p role="status">Загрузка сводки…</p> : <div role="alert"><h2>{state.kind === 'unauthorized' ? 'Сессия истекла' : state.kind === 'forbidden' ? 'Сводка доступна только владельцу' : 'Сводка временно недоступна'}</h2><p>{state.kind === 'unauthorized' ? 'Войди заново.' : state.kind === 'forbidden' ? 'Нет доступа к показателям.' : 'Нет достоверных данных. Попробуй обновить сводку.'}</p>{state.kind === 'unauthorized' && <Link href="/login">Войти</Link>}</div>}
     </section>}
     {state.kind === 'error' && <SystemStatus status={unavailableStatus} />}
-    {state.kind !== 'forbidden' && state.kind !== 'unauthorized' && <Directions snapshotAvailable={available} />}
+    {state.kind !== 'forbidden' && state.kind !== 'unauthorized' && <Directions />}
     <p className="admin-dashboard-help"><Link href="/admin/help">Помощь при проблемах со входом, соцсетями и публикациями</Link></p>
   </div></main>;
 }

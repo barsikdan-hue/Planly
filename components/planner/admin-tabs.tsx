@@ -8,6 +8,7 @@ const sections = [
   { href: '/admin/users', label: 'Агенты' },
   { href: '/admin/invitations', label: 'Приглашения' },
   { href: '/admin/payments', label: 'Платежи' },
+  { href: '/admin/analytics', label: 'Аналитика' },
   { href: '/admin/publications', label: 'Публикации' },
   { href: '/admin/subscriptions', label: 'Промокоды и доступ' },
   { href: '/admin/notifications', label: 'Уведомления' },

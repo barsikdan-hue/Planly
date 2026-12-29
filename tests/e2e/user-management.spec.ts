@@ -209,7 +209,7 @@ test('configured owner sees real dashboard metrics and recovers without stale or
     await expect(page.locator('[data-admin-direction="users"] a')).toHaveAttribute('href', '/admin/users');
     await expect(page.locator('[data-admin-direction="billing"] a')).toHaveAttribute('href', '/admin/payments');
     await expect(page.locator('[data-admin-direction="publications"] a')).toHaveAttribute('href', '/admin/publications');
-    await expect(page.locator('[data-admin-direction="analytics"] a')).toHaveAttribute('href', '#admin-kpis');
+    await expect(page.locator('[data-admin-direction="analytics"] a')).toHaveAttribute('href', '/admin/analytics');
     await expect(page.locator('[data-admin-direction="features"]')).toHaveCount(0);
     await expect(page.locator('[data-admin-direction="system"] a')).toHaveAttribute('href', '/admin/system');
     await expect(page.locator('[data-admin-direction="promos"] a')).toHaveAttribute('href', '/admin/subscriptions');
@@ -226,7 +226,7 @@ test('configured owner sees real dashboard metrics and recovers without stale or
     await expect(page.locator('[data-kpi]')).toHaveCount(0);
     await expect(page.locator('[data-dashboard-day]')).toHaveCount(0);
     await expect(page.locator('[data-status-sample]')).toHaveAttribute('data-status-sample', 'UNKNOWN');
-    await expect(page.locator('[data-admin-direction="analytics"] a')).toHaveCount(0);
+    await expect(page.locator('[data-admin-direction="analytics"] a')).toHaveAttribute('href', '/admin/analytics');
     fail = false; const recovered = fetchDashboard(); await refresh.click(); expect((await recovered).status()).toBe(200);
     await expect(page.locator('[data-kpi]')).toHaveCount(4);
     await page.unroute('**/api/admin/dashboard');
@@ -234,6 +234,7 @@ test('configured owner sees real dashboard metrics and recovers without stale or
     // No provider calls, trial grants, payment actions or dispatch are made here.
     const realOperations = [
       {href:'/admin/payments', endpoint:'/api/admin/operations/billing', heading:'Подписки и платежи', ready:'Снимок:'},
+      {href:'/admin/analytics', endpoint:'/api/admin/operations/billing', heading:'Аналитика', ready:'Снимок:'},
       {href:'/admin/publications', endpoint:'/api/admin/operations/publications', heading:'Публикации', ready:'Снимок:'},
       {href:'/admin/notifications', endpoint:'/api/admin/operations/publications', heading:'Уведомления', ready:'Снимок:'},
       {href:'/admin/system', endpoint:'/api/admin/operations/status', heading:'Состояние системы', ready:'Снимок базы:'},
