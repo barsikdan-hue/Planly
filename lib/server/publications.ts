@@ -5,6 +5,8 @@ import { getDb } from '../../db/index.ts';
 import { posts, postTargets, publications, socialAccounts } from '../../db/schema.ts';
 import { capturePublicationBinding } from './social-connections/publication-authorization.ts';
 import { lockOwnerSchedule } from './planner-slots.ts';
+import { legacyStagePresent } from './vk-video/legacy-stage-guard.ts';
+import { PostEditConflictError } from './post-editability.ts';
 
 export type PublicationQueueChange = {
   publicationId: string;
@@ -40,6 +42,13 @@ export async function reconcilePostPublicationsInTx(
   // Common transactional boundary (including batch, shared feed and scheduling plans).
   // Throw before creating work; the caller's Post/targets/receipts roll back together.
   if (post.status === 'READY' && targetRows.some(({ target }) => target.active && target.scheduledAt)) requirePublicationEnabled();
+
+  // Callers hold the owner/Post/history locks or own a fresh insertion.
+  // Never reuse an open sibling, tombstone a stored attempt, or mint a new
+  // publication ID when any history on this Post has retained stage facts.
+  if (await legacyStagePresent(tx, userId, postId)) {
+    throw new PostEditConflictError('Публикация требует проверки результата. Повторно не отправлена.');
+  }
 
   const publicationRows = await tx.select().from(publications)
     .where(and(eq(publications.postId, postId), eq(publications.userId, userId)));

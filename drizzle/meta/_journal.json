@@ -211,6 +211,20 @@
       "when": 1798486857686,
       "tag": "0029_catalog_expiration_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798520324597,
+      "tag": "0030_vk_video_publication_stages",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798520324598,
+      "tag": "0031_vk_video_mutation_intents",
+      "breakpoints": true
     }
   ]
 }

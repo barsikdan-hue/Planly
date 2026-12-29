@@ -73,17 +73,18 @@ async function fixtureIdentity(name, db) {
 
 function expectedJournal() {
   const journal = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8'));
-  assert.equal(journal.entries.length, 30, 'This rehearsal covers J30 only');
+  assert.equal(journal.entries.length, 32, 'This rehearsal covers J32 only');
   const rows = journal.entries.map((e, i) => {
     assert.equal(e.idx, i);
     assert.match(e.tag, /^\d{4}_[a-z0-9_]+$/);
     return { id: i + 1, hash: sha(readFileSync('drizzle/' + e.tag + '.sql')),
       created_at: String(e.when) };
   });
-  assert.deepEqual(rows.slice(-2).map(x => [x.hash, x.created_at]), [
+  assert.deepEqual(rows.slice(28,30).map(x => [x.hash, x.created_at]), [
     ['2a248f44d4d5f98a6d18c1d590f3689723146dad25bffedfcc0ef3564aac96f6', '1798486780787'],
     ['7614624de191c0e2a6e4c730858bfbbc542664b9a2b28bc9046efd5c16c46255', '1798486857686'],
   ], 'Exact J30 expiration migration pins');
+  assert.deepEqual(rows.slice(-2).map(x => [x.hash, x.created_at]), [["0e2e9c4c706e1f221a9df88879965b7f752ecc011669dd059db656e0857d6778", "1798520324597"], ["4a96651844f4fd16783eac18726968ee00b08ec3360ab872bcead00ef91cb117", "1798520324598"]], 'Exact appended VK migration pins');
   return rows;
 }
 
@@ -92,7 +93,7 @@ async function snapshot(db, expected) {
   const journal = (await db.query('SELECT id, hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY id')).rows;
   assert.deepEqual(journal, expected, 'Migration journal differs from exact source');
   const tables = (await db.query("SELECT table_schema AS schema, table_name AS name FROM information_schema.tables WHERE table_schema IN ('public','drizzle') AND table_type='BASE TABLE' ORDER BY table_schema,table_name")).rows;
-  assert.equal(tables.length, 39, 'J30 public + migration journal tables');
+  assert.equal(tables.length, 41, 'J32 public + migration journal tables');
   const records = [];
   for (const { schema, name } of tables) {
     const { rows } = await db.query('SELECT row_to_json(t)::text AS row FROM ' + ident(schema) + '.' + ident(name) + ' t');
@@ -104,14 +105,14 @@ async function snapshot(db, expected) {
     const { rows } = await db.query('SELECT last_value::text, is_called FROM ' + ident(schema) + '.' + ident(name));
     sequences.push({ sequence: schema + '.' + name, ...rows[0] });
   }
-  assert.equal(sequences.length, 2, 'Exact J30 sequence count');
+  assert.equal(sequences.length, 2, 'Exact J32 sequence count');
   assert.ok(sequences.some(s => s.is_called) && sequences.some(s => !s.is_called), 'Both sequence states covered');
   assert.deepEqual(sequences.find(s => s.sequence === 'public.billing_invoices_inv_id_seq'),
     { sequence: 'public.billing_invoices_inv_id_seq', last_value: '7', is_called: false }, 'Synthetic invoice sequence state');
   const expectedCounts = { 'public.users': 2, 'public.library_items': 1, 'public.posts': 1,
     'public.shared_library_items': 1, 'public.admin_audit_events': 1 };
   for (const row of records) {
-    assert.equal(row.count, row.table === 'drizzle.__drizzle_migrations' ? 30 : (expectedCounts[row.table] ?? 0),
+    assert.equal(row.count, row.table === 'drizzle.__drizzle_migrations' ? 32 : (expectedCounts[row.table] ?? 0),
       'Unexpected fixture data in ' + row.table);
   }
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.users WHERE email LIKE '%@example.invalid' AND password_hash IS NULL")).rows[0].n, 2, 'Synthetic passwordless identities');
@@ -162,7 +163,7 @@ try {
   run('pnpm', ['db:migrate'], { PATH: process.env.PATH, HOME: process.env.HOME,
     CI: 'true', NODE_ENV: 'test', DATABASE_URL: dbUrl(source) }, undefined, 60000);
 
-  stage = 'seed passwordless synthetic J30 records';
+  stage = 'seed passwordless synthetic J32 records';
   const before = await withDb(source, async db => {
     // Nothing from the ordinary fixture is copied. No credentials, real
     // media, social accounts, sessions, invoices, or external provider calls.
@@ -187,7 +188,7 @@ try {
   const after = await withDb(target, db => snapshot(db, expected));
   assert.deepEqual(after, before, 'Restored logical data differs from source');
   assert.deepEqual(await withDb(source, db => snapshot(db, expected)), before, 'Source changed during backup/restore');
-  result = { status: 'SYNTHETIC_J30_LOGICAL_RESTORE_PASS', migrations: expected.length,
+  result = { status: 'SYNTHETIC_J32_LOGICAL_RESTORE_PASS', migrations: expected.length,
     tables: before.records.length, sequences: before.sequences.length, schema_sha256: sha(schema),
     dump_sha256: sha(dump), archive_bytes: dump.length, same_disposable_server: true,
     actual_accept_data_restored: false, whole_vps_recovery_proven: false };
@@ -195,8 +196,8 @@ try {
   const code = /^[A-Z0-9_]+$/.test(error?.code ?? '') ? error.code : 'FAILED';
   // Report only an allow-listed label, never arbitrary assertion text/diffs.
   const assertion = code === 'ERR_ASSERTION' && [
-    'Migration journal differs from exact source', 'J30 public + migration journal tables',
-    'Exact J30 sequence count', 'Both sequence states covered', 'Synthetic invoice sequence state',
+    'Migration journal differs from exact source', 'J32 public + migration journal tables',
+    'Exact appended VK migration pins','Exact J32 sequence count', 'Both sequence states covered', 'Synthetic invoice sequence state',
     'Unexpected fixture data in ', 'Synthetic passwordless identities',
     'Synthetic shared expiry', 'Synthetic admin audit', 'Schema-only definition mismatch',
     'Restored logical data differs from source', 'Source changed during backup/restore',
@@ -212,7 +213,7 @@ try {
 }
 
 if (failure) {
-  console.error('SYNTHETIC_J30_LOGICAL_RESTORE_FAIL ' + JSON.stringify(failure));
+  console.error('SYNTHETIC_J32_LOGICAL_RESTORE_FAIL ' + JSON.stringify(failure));
   process.exitCode = 1;
 } else {
   console.log(JSON.stringify({ ...result, cleanup: true, elapsed_ms: Date.now() - began }));

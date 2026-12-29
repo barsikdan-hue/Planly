@@ -458,11 +458,13 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
         if (!ready || !isOwnerCurrent(ownerContext) || !window.location.search) return;
         const url = new URL(window.location.href);
         const feedback = url.searchParams.get('vk');
-        if (feedback !== 'connected' && feedback !== 'reconnect') return;
+        if (feedback !== 'connected' && feedback !== 'video-consent' && feedback !== 'reconnect' && feedback !== 'video-consent-pending') return;
         url.searchParams.delete('vk');
         window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-        if (feedback === 'connected') toast.success('VK подключён: права публикации подтверждены.');
-        else toast.error('Не удалось подтвердить подключение VK. Повтори вход через VK ID.');
+        if (feedback === 'video-consent') toast.info('Проверьте подключение VK в настройках. Отправка видео пока не включена.');
+        else if (feedback === 'video-consent-pending') toast.info('Для доступа к видео дождитесь завершения или отмены всех незавершённых публикаций VK.');
+        else if (feedback === 'connected') toast.success('VK подключён: права публикации подтверждены.');
+        else toast.error('VK не подтвердил новые разрешения. Статус текущего подключения можно посмотреть в настройках.');
     }, [ready, ownerContext, isOwnerCurrent]);
     const navigate = useCallback((v: string) => {
         const route = plannerRoute(v);
@@ -583,13 +585,14 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
             toast.error(message);
         }finally{if(active()){connectionOperations.current.delete(id);setAccountBusy(current=>{const next={...current};delete next[id];return next;});}}
     };
-    const connectSocial = async(id:string,destinationId:string)=>{
+    const connectSocial = async(id:string,destinationId:string,consent?:'video')=>{
         if(data.socialAccounts.find(account=>account.id===id)?.connection){await verifiedConnectionAction(id,'begin',destinationId);return;}
         if (data.socialAccounts.find(account => account.id === id)?.provider === 'vk') {
             const context = ownerLifetime.current;
             if (!isOwnerCurrent(context)) return;
             try {
-                const result = await startVkConnection(id, destinationId);
+                if (consent === 'video' && !data.socialAccounts.find(account => account.id === id)?.vkVideoConsentPilot) return;
+                const result = await startVkConnection(id, destinationId, consent);
                 if (!isOwnerCurrent(context)) return;
                 const url = new URL(result.authorizationUrl);
                 if (url.origin !== 'https://id.vk.ru' || url.pathname !== '/authorize') throw new Error('Не удалось подтвердить адрес VK ID.');
