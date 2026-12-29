@@ -31,6 +31,7 @@ export type SyntheticUploadOptions = Readonly<{
   reserveIntent:(intent:Intent)=>boolean|Promise<boolean>;
   authorize:(intent:Intent)=>boolean|Promise<boolean>;
   reviewOrigin:(review:Review)=>Decision|null|Promise<Decision|null>;
+  isCancelled?:()=>boolean;
 }>;
 type Io = Readonly<{
   resolve4:(hostname:string)=>Promise<readonly string[]>;
@@ -112,7 +113,7 @@ async function bounded<T>(fn:()=>T|Promise<T>,ms:number):Promise<T|null> {
   try{return await Promise.race([Promise.resolve().then(fn),new Promise<null>(r=>{timer=setTimeout(()=>r(null),ms)})]);}
   catch{return null;}finally{if(timer)clearTimeout(timer);}
 }
-async function pinnedJson(io:Io,d:{hostname:string;path:string},contentType:string,body:Buffer,beforeWrite:()=>Promise<boolean>):Promise<Exchange> {
+async function pinnedJson(io:Io,d:{hostname:string;path:string},contentType:string,body:Buffer,beforeWrite:()=>Promise<boolean>,isCancelled:()=>boolean):Promise<Exchange> {
   let started=false;
   try {
     const ips=await bounded(()=>io.resolve4(d.hostname),4000);
@@ -140,7 +141,7 @@ async function pinnedJson(io:Io,d:{hostname:string;path:string},contentType:stri
           tls.once('secureConnect',async()=>{
             try {
               if(complete||started||!tls.authorized||tls.remoteAddress!==ip||checkServerIdentity(d.hostname,tls.getPeerCertificate()))return finish(0);
-              if(await bounded(beforeWrite,4000)!==true||complete||started||tls.destroyed)return finish(0);
+              if(await bounded(beforeWrite,4000)!==true||complete||started||tls.destroyed||isCancelled())return finish(0);
               // First HTTP write ONLY after actual certificate+peer and fresh
               // authorization on this socket. Unknown after entering end().
               started=true;req?.end(body);
@@ -174,6 +175,7 @@ function session(input:SyntheticUploadOptions,policy:SyntheticUploadPolicy,io:Io
   // caller-provided File, URL, provider response, arbitrary media or host.
   if(!enabled)return Object.freeze({begin:async():Promise<Hold|ReviewRequired>=>hold('TRANSPORT_DISABLED'),upload:async(ticket:unknown):Promise<Hold|UploadAck>=>{void ticket;return hold('TRANSPORT_DISABLED');}});
   const {groupId,leaseId,reserveIntent,authorize,reviewOrigin}=input;
+  const isCancelled=input.isCancelled??(()=>false);
   const {operationId,mediaReceiptSha256,mediaBytes,mediaSha256}=policy;
   let access=input.accessToken,refresh=input.refreshToken;
   const valid=enabled&&positive(groupId)&&groupId===policy.groupId&&validLease(operationId)&&hex(mediaReceiptSha256)&&policy.nonPrivateSyntheticApproved===true&&validLease(leaseId)&&validToken(access)&&validToken(refresh)&&
@@ -200,7 +202,7 @@ function session(input:SyntheticUploadOptions,policy:SyntheticUploadPolicy,io:Io
         const body=new URLSearchParams(encodeVkVideoMethod(groupId,{kind:'allocate'}).form);
         body.set('access_token',access);body.set('v','5.199');
         transportAttempted=true;
-        const r=await pinnedJson(io,{hostname:API_HOST,path:'/method/video.save'},'application/x-www-form-urlencoded',Buffer.from(body.toString()),async()=>await authorize(i)===true);
+        const r=await pinnedJson(io,{hostname:API_HOST,path:'/method/video.save'},'application/x-www-form-urlencoded',Buffer.from(body.toString()),async()=>await authorize(i)===true,isCancelled);
         if(!r.started)return hold('ALLOCATION_NOT_DISPATCHED');
         if(r.status!==200||!record(r.raw)||owns(r.raw,'error')||!owns(r.raw,'response')||
             ['owner_id','video_id','upload_url','access_key'].some(k=>owns(r.raw,k)))return hold('ALLOCATION_ACK_UNCERTAIN');
@@ -238,7 +240,7 @@ function session(input:SyntheticUploadOptions,policy:SyntheticUploadPolicy,io:Io
         const form=await encodeVkVideoUpload(new File([bytes],'video.mp4',{type:'video/mp4'}),media);
         const encoded=new Response(form),contentType=encoded.headers.get('content-type'),body=Buffer.from(await encoded.arrayBuffer());
         if(!contentType?.startsWith('multipart/form-data; boundary=')||body.length>MAX_MEDIA+4096||!fresh(p.at)||process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')return hold('UPLOAD_NOT_DISPATCHED',p.video);
-        const r=await pinnedJson(io,p.destination,contentType,body,async()=>fresh(p.at)&&await authorize(i)===true&&fresh(p.at));
+        const r=await pinnedJson(io,p.destination,contentType,body,async()=>fresh(p.at)&&await authorize(i)===true&&fresh(p.at),isCancelled);
         dispatched=r.started;
         if(!r.started)return hold('UPLOAD_NOT_DISPATCHED',p.video);
         if(r.status!==200||!uploadAck(r.raw,p.video))return hold('UPLOAD_ACK_UNCERTAIN',p.video);

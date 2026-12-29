@@ -128,3 +128,8 @@ test('exact pinned wrong MP4 signature is scope invalid, and percent-encoded Uni
  const f=fixture({input:{bytes:wrong},policy:{mediaSha256:createHash('sha256').update(wrong).digest('hex')}});assert.equal((await f.session.begin()).code,'INVALID_SYNTHETIC_SCOPE');assert.equal(f.requests.length,0);assert.equal(f.intents.length,0);
  const encoded='https://'+host+'/a%C3%A9?q=%E2%82%AC',g=fixture({allocation:{response:{...defaultAllocation.response,upload_url:encoded}}});const a=await g.session.begin();assert.equal((await g.session.upload(a.ticket)).kind,'UPLOAD_ACKNOWLEDGED');assert.equal(g.requests[1].options.path,'/a%C3%A9?q=%E2%82%AC');
 });
+
+test('synchronous cancellation check immediately before first HTTP write defeats late authorization race',async()=>{
+ const f=fixture({input:{isCancelled:()=>true}});const a=await f.session.begin();assert.equal(a.code,'ALLOCATION_NOT_DISPATCHED');assert.equal(a.canRetryMutation,false);assert.equal(f.intents.length,1);assert.ok(f.requests.every(r=>!r.body));
+ let cancel=false;const g=fixture({input:{isCancelled:()=>cancel,async authorize(i){if(i.stage==='UPLOAD'&&g.intents.some(x=>x.stage==='UPLOAD'))cancel=true;return true;}}});const b=await g.session.begin();const u=await g.session.upload(b.ticket);assert.equal(u.code,'UPLOAD_NOT_DISPATCHED');assert.equal(u.canRetryMutation,false);assert.equal(g.requests.filter(r=>r.body).length,1);assert.equal(g.intents.length,2);
+});
