@@ -38,10 +38,10 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
 
     return <div className="lentaro-dashboard">
         <header className="dashboard-title">
-            <h1>План на 7 дней</h1>
+            <h1>План на неделю</h1>
         </header>
         <section className="dashboard-intro week-hero" aria-labelledby="dashboard-intro-title">
-            <span>{formatDate(days[0].date)} — {formatDate(days[6].date)} · МСК</span>
+            <span>Ближайшие 7 дней · {formatDate(days[0].date)} — {formatDate(days[6].date)} · МСК</span>
             <h2 id="dashboard-intro-title">{covered === 7 ? 'Все 7 дней заполнены' : covered ? 'Дней с публикациями — ' + covered + ' из 7' : 'Что опубликуем?'}</h2>
             <p>{firstVisit ? 'Сохрани первый пост в черновиках. Для публикации подключи канал.' : covered === 7 ? 'Можно подобрать посты на следующие дни' : covered === 0 ? 'Выбери первый пост на ближайшие дни' : covered < 4 ? 'Выбери материалы для свободных дней' : 'Без публикаций — ' + days.filter(day => !day.filled).map(day => formatDate(day.date)).join(', ')}</p>
             <div className="dashboard-actions">

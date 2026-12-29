@@ -6,7 +6,7 @@ test('dated drafts have their own count outside the publication total', () => {
   const ui = source('dashboard');
   assert.match(ui, /Черновики с датой без отправки/);
   assert.match(ui, /\['scheduled', 'published'\].includes\(post.status\)/);
-  assert.match(ui, /План на 7 дней/);
+  assert.match(ui, /Ближайшие 7 дней/);
 });
 test('month offers status markers and a readable agenda on narrow screens', () => {
   const ui = source('calendar');

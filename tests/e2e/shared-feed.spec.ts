@@ -163,11 +163,9 @@ async function openOnlyMonthPost(page:Page) {
  const event = page.locator('.month-day .calendar-event');
  await expect(event).toHaveCount(1);
  const pick = page.locator('.month-day').filter({has:page.locator('.calendar-event')}).locator('.month-pick');
- if (await pick.isVisible()) {
-  await pick.click();
+ await event.or(pick).filter({visible:true}).click();
+ if (await page.locator('.month-details').isVisible()) {
   await page.locator('.month-details .agenda button').click();
- } else {
-  await event.click();
  }
 }
 
