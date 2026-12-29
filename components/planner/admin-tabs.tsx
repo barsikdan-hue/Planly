@@ -7,6 +7,12 @@ const sections = [
   { href: '/admin', label: 'Обзор' },
   { href: '/admin/users', label: 'Агенты' },
   { href: '/admin/invitations', label: 'Приглашения' },
+  { href: '/admin/payments', label: 'Платежи' },
+  { href: '/admin/publications', label: 'Публикации' },
+  { href: '/admin/subscriptions', label: 'Промокоды и доступ' },
+  { href: '/admin/notifications', label: 'Уведомления' },
+  { href: '/admin/system', label: 'Система' },
+  { href: '/admin/audit', label: 'Журнал' },
   { href: '/admin/help', label: 'Помощь агентам' },
 ];
 

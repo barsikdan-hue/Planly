@@ -73,7 +73,7 @@ test('admin sees account, manual and paid rights as independent facts and no del
   app=createHarness(()=>UserManagement());await app.settle();
   const rendered=text(app.tree);
   assert.match(rendered,/Активен/);
-  assert.match(rendered,/Оплаченных периодов нет/);
+  assert.match(rendered,/Проверочных периодов нет/);
   assert.match(rendered,/Право на публикации по условиям аккаунта: нет/);
   assert.match(rendered,/Почта не подтверждена/);
   assert.match(rendered,/не подтверждает доступность соцсети/);
@@ -89,9 +89,9 @@ test('block then restore keep the current server billing row and pending filter'
   app=createHarness(()=>UserManagement());await app.settle();
   find(app.tree,node=>node.type==='select').props.onChange({target:{value:'pending'}});await app.settle();
   button('Заблокировать').props.onClick();await app.settle();await button('Подтвердить').props.onClick();await app.settle();
-  assert.match(text(app.tree),/Найдено 1 из 1/);assert.match(text(app.tree),/Оплаченный период до/);assert.match(text(app.tree),/Право на публикации по условиям аккаунта: нет/);
+  assert.match(text(app.tree),/Найдено 1 из 1/);assert.match(text(app.tree),/Проверочный период до/);assert.match(text(app.tree),/Право на публикации по условиям аккаунта: нет/);
   button('Снять блокировку').props.onClick();await app.settle();await button('Подтвердить').props.onClick();await app.settle();
-  assert.match(text(app.tree),/Найдено 1 из 1/);assert.match(text(app.tree),/Оплаченный период до/);assert.match(text(app.tree),/Право на публикации по условиям аккаунта: есть/);assert.deepEqual(writes,['block','restore']);
+  assert.match(text(app.tree),/Найдено 1 из 1/);assert.match(text(app.tree),/Проверочный период до/);assert.match(text(app.tree),/Право на публикации по условиям аккаунта: есть/);assert.deepEqual(writes,['block','restore']);
 });
 
 test('unblocking does not promise login or publication access when other account requirements are unmet', async()=>{
@@ -118,7 +118,18 @@ test('unblocking does not promise login or publication access when other account
   assert.match(notice,/нужна новая авторизация/);
   assert.match(notice,/Подтверждение почты, ручной срок и оплаченный период не изменены/);
   assert.doesNotMatch(notice,/Доступ восстановлен|сможет войти/);
-  assert.match(text(app.tree),/Оплаченных периодов нет/);
+  assert.match(text(app.tree),/Проверочных периодов нет/);
   assert.match(text(app.tree),/Право на публикации по условиям аккаунта: нет/);
   assert.match(text(app.tree),/Ручной срок истёк/);
+});
+
+test('a saved trial is displayed as access, never a paid period or receipt',async()=>{
+  globalThis.window={location:{assign(){}}};
+  globalThis.fetch=async()=>Response.json({users:[{...colleague,billing:{mode:'TEST',emailVerified:true,pending:0,confirmed:0,paidThrough:null,trialThrough:'2027-01-05T05:10:00.000Z'},effectiveAccess:{canPublish:true,reason:'ALLOWED'}}]});
+  app=createHarness(()=>UserManagement());await app.settle();
+  const rendered=text(app.tree);
+  assert.match(rendered,/Пробный доступ до/);
+  assert.match(rendered,/Приём платежей не подключён/);
+  assert.doesNotMatch(rendered,/Оплаченный период до|TEST/);
+  assert.match(rendered,/Право на публикации по условиям аккаунта: есть/);
 });

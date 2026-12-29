@@ -95,29 +95,44 @@ function Kpi({ name, label, value, children, tone = 'default' }: { name: string;
     <h3>{label}</h3><div className="admin-kpi-value">{value}</div><div className="admin-kpi-detail">{children}</div>
   </article>;
 }
+type LiveBilling = { paid: number; receipts: number; gross: string; asOf: string };
+async function readLiveBilling(signal: AbortSignal): Promise<LiveBilling | null> {
+  try {
+    // The dashboard aggregate is tied to the configured mode. Query the actual
+    // real-payment ledger explicitly; never present simulated records as revenue.
+    const response = await fetch('/api/admin/operations/billing?limit=1&mode=LIVE', { method: 'GET', cache: 'no-store', credentials: 'same-origin', signal });
+    if (response.status !== 200) return null;
+    const raw = object(await response.json()), summary = object(raw.summary);
+    if (raw.mode !== 'LIVE' || raw.status !== 'LOCAL_LEDGER_ONLY' || raw.providerReconciled !== false ||
+        typeof raw.asOf !== 'string' || !Number.isFinite(Date.parse(raw.asOf)) || day(summary.monthStartMoscow) !== moscowDayFormat.format(new Date(raw.asOf)).slice(0, 7) + '-01') return null;
+    const paid = count(summary.recordedActivePaidUsers), receipts = count(summary.confirmedReceiptCount), gross = summary.grossConfirmedKopeks;
+    if (typeof gross !== 'string' || !/^(?:0|[1-9][0-9]*)$/.test(gross) || (receipts === 0) !== (gross === '0')) return null;
+    return { paid, receipts, gross, asOf: raw.asOf };
+  } catch { return null; }
+}
 function BillingBadge({ mode }: { mode: DashboardData['mode'] }) {
-  return <span className={`admin-dashboard-badge ${mode === 'TEST' ? 'admin-badge-test' : mode === 'LIVE' ? 'admin-badge-live' : 'admin-badge-muted'}`}>
-    {mode === 'TEST' ? 'TEST · не реальные оплаты' : mode === 'LIVE' ? 'LIVE · локальный учёт' : 'Режим оплаты не определён'}
+  return <span className={`admin-dashboard-badge ${mode === 'TEST' ? 'admin-badge-test' : 'admin-badge-muted'}`}>
+    {mode === 'TEST' ? 'Приём платежей не подключён' : mode === 'LIVE' ? 'Локальный учёт' : 'Режим оплаты не определён'}
   </span>;
 }
-function SummaryCards({ data }: { data: DashboardData }) {
+function SummaryCards({ data, live }: { data: DashboardData; live: LiveBilling | null }) {
   return <section id="admin-kpis" aria-labelledby="admin-kpis-heading" className="admin-dashboard-section">
     <div className="admin-section-title"><h2 id="admin-kpis-heading">Обзор</h2><span>{monthFormat.format(new Date(data.monthStartMoscow + 'T00:00:00Z'))} · МСК</span></div>
     <div className="admin-kpi-grid">
       <Kpi name="users" label="Пользователи" value={displayCount(data.registered)}>
-        <p>Новых учётных записей за месяц: <strong>{displayCount(data.createdThisMonth)}</strong></p><p>Сохранившиеся аккаунты в текущей базе, включая заблокированных.</p>
+        <p>Новых за месяц: <strong>{displayCount(data.createdThisMonth)}</strong></p><Link href="/admin/users">Открыть список</Link>
       </Kpi>
-      <Kpi name="paid" label="Платные подписки" value={displayCount(data.paid)}>
-        <BillingBadge mode={data.mode} /><p>Учтённые действующие оплаченные периоды (пользователи).</p><p>Оплаченный период не гарантирует доступ: блокировка аккаунта и подтверждение почты проверяются отдельно.</p><p>Доля: нет данных — нет сопоставимой базы пользователей по режиму.</p>
+      <Kpi name="paid" label="Платные подписки" value={displayCount(live?.paid ?? null)}>
+        <BillingBadge mode={data.mode} /><p>Действующие реальные оплаченные периоды по реестру.</p><Link href="/admin/payments">Показать платежи</Link>
       </Kpi>
-      <Kpi name="gross" label="Поступления за месяц" value={displayKopeks(data.gross)}>
-        <BillingBadge mode={data.mode} /><p>Валовые подтверждённые поступления по данным Lentaro.</p><p>Подтверждённых записей: {displayCount(data.receipts)}. Не чистая выручка и не MRR.</p>
+      <Kpi name="gross" label="Поступления за месяц" value={displayKopeks(live?.gross ?? null)}>
+        <BillingBadge mode={data.mode} /><p>Записей об оплате: {displayCount(live?.receipts ?? null)}.</p><Link href="/admin/payments">Открыть реестр</Link>
       </Kpi>
       <Kpi name="errors" label="Ошибки публикаций" value={displayCount(data.failed)} tone={data.failed > 0 || data.ambiguous > 0 || data.reconnect > 0 ? 'attention' : 'default'}>
-        <p>Текущие неудачные доставки (FAILED).</p><p>Неоднозначный исход: <strong>{displayCount(data.ambiguous)}</strong> · Переподключение: <strong>{displayCount(data.reconnect)}</strong></p>
+        <p>Неоднозначный исход: <strong>{displayCount(data.ambiguous)}</strong> · Переподключение: <strong>{displayCount(data.reconnect)}</strong></p><Link href="/admin/notifications">Разобрать ошибки</Link>
       </Kpi>
     </div>
-    <p className="admin-dashboard-note">Пользователи и публикации: текущая база, без разделения происхождения TEST/LIVE. Оплата: только выбранный режим. Без сверки с платёжной системой.</p>
+    <details className="admin-dashboard-note"><summary>Как считаются показатели</summary><p>Пользователи и публикации — записи текущей базы. Оплата — только реальные локальные записи, валовые поступления. Без сверки с платёжной системой. Действующий оплаченный период не гарантирует доступ. Доля оплат, чистая выручка и удержание не измеряются.</p>{live && <p>Реестр платежей на {snapshotFormat.format(new Date(live.asOf))} МСК.</p>}</details>
   </section>;
 }
 function WeeklyChart({ data }: { data: DashboardData }) {
@@ -148,7 +163,7 @@ function Diagnostics({ data, status }: { data: DashboardData; status: AdminDashb
       : status.attentionState === 'NONE_IN_OBSERVED_SNAPSHOT'
         ? 'В этих категориях по снимку нет замечаний. Это не подтверждает исправность сервиса.'
         : 'Текущая оценка не подтверждена. Показатели ниже относятся к последней полученной сводке.'}</p>
-    {status.attention.some(item => item.code === 'TEST_DISPATCH_ALLOWED_REVIEW') && <p className="admin-dashboard-note">В TEST запрет отправки не был активен на снимке: проверь настройки. Это не подтверждает реальную отправку.</p>}
+    {status.attention.some(item => item.code === 'TEST_DISPATCH_ALLOWED_REVIEW') && <p className="admin-dashboard-note">Защитный запрет не был активен на снимке: проверь настройки. Это не подтверждает реальную отправку.</p>}
     {status.attention.some(item => item.code === 'UNRESOLVED_PUBLISHING_WHILE_BLOCKED') && <p className="admin-dashboard-note">Незавершённая отправка при блокировке требует сверки. Не запускай повторную отправку вслепую.</p>}
     <dl>
       <div><dt>Текущие ошибки доставки</dt><dd>{displayCount(data.failed)}</dd></div>
@@ -162,16 +177,14 @@ function Diagnostics({ data, status }: { data: DashboardData; status: AdminDashb
         <div><dt>Ожидают ≥ {displayCount(data.overdueThreshold)} мин</dt><dd>{displayCount(data.overdue)}</dd></div>
       </>}
     </dl>
-    <p className="admin-dashboard-note">Категории могут пересекаться; не складывай показатели. Незавершённая отправка не доказывает зависание: её длительность в сводке не измеряется. Это снимок базы, не проверка работы очереди, сервера или соцсетей.</p>
+    <p className="admin-dashboard-note"><Link href="/admin/notifications">Открыть ошибки</Link> · <Link href="/admin/publications">Очередь публикаций</Link></p>
+    <p className="admin-dashboard-note">Категории могут пересекаться; незавершённая отправка не означает зависание.</p>
   </section>;
 }
 
 function SystemStatus({ status }: { status: AdminDashboardStatus }) {
-  // A fresh-at-receipt sample is historical evidence only. This view has no
-  // monitoring transport, polling or timer; it never claims present health.
   const unverified = 'Не подтверждено';
-  const dispatch = status.dispatch === 'TEST_GUARD_BLOCKED' ? 'В TEST запрет отправки был активен (по снимку)'
-    : status.dispatch === 'GUARD_BLOCKED' ? 'Защитный запрет был активен (по снимку)'
+  const dispatch = status.dispatch === 'TEST_GUARD_BLOCKED' || status.dispatch === 'GUARD_BLOCKED' ? 'Отправка приостановлена (по снимку)'
     : status.dispatch === 'GUARD_NOT_BLOCKED' ? 'Защитный запрет не был активен (по снимку)' : unverified;
   return <section id="admin-system-status" className="admin-dashboard-panel admin-system-status" aria-labelledby="admin-system-heading"
     data-admin-system-status="true" data-status-sample={status.sample}>
@@ -182,52 +195,49 @@ function SystemStatus({ status }: { status: AdminDashboardStatus }) {
       <div><dt>Ответ сводки</dt><dd>{status.web === 'RESPONDED_AT_SAMPLE' ? 'Получен при снимке' : status.sample === 'STALE' ? 'Снимок устарел для оценки' : unverified}</dd></div>
       <div><dt>База данных</dt><dd>{status.database === 'READ_AT_SAMPLE' ? 'Отвечала при снимке' : unverified}</dd></div>
       <div><dt>Режим отправки</dt><dd>{dispatch}</dd></div>
-      <div><dt>Redis</dt><dd>{unverified}</dd></div>
-      <div><dt>Обработчик публикаций</dt><dd>{unverified}. Последний полный проход неизвестен.</dd></div>
-      <div><dt>Хост / VPS</dt><dd>{unverified}</dd></div>
-      <div><dt>Доставка в соцсети</dt><dd>{unverified}. Последняя внешняя проверка неизвестна.</dd></div>
-      <div><dt>Оповещения о сбоях</dt><dd>Канал не подключён к сводке</dd></div>
     </dl>
-    <p className="admin-dashboard-note">Точный режим защиты и штатная остановка обработчика не подтверждены. Режим оплаты TEST сам по себе не отключает публикации.</p>
-    <p className="admin-dashboard-note">150 секунд не универсальный предел: очередь обрабатывается порциями, один полный проход может занять больше времени. Отсутствие сигнала не доказывает аварию. Сводка не проверяет процессы и доставку в соцсети.</p>
-    <p className="admin-dashboard-note">Ответ базы при снимке не означает, что сервис работает сейчас. Для нового снимка нажми «Обновить сводку». Автоматической проверки и доставки тревог здесь нет.</p>
+    <p className="admin-dashboard-note">Состояние обработчика и VPS не подтверждается этим снимком. <Link href="/admin/system">Проверить систему</Link></p>
   </section>;
 }
 
-// Only link to verified existing pages or real sections on this dashboard.
-// A future feature is a noninteractive tile, not a pretend admin action.
+// Only real destinations. Unsupported controls are omitted, never presented as
+// available pseudo-actions. Invitations are a distinct operational destination.
 const directions = [
-  { id: 'users', title: 'Пользователи', description: 'Список агентов, доступ и карточка пользователя.', status: 'Доступно', href: '/admin/users', action: 'Открыть агентов' },
-  { id: 'billing', title: 'Подписки и платежи', description: 'Сроки и учтённые оплаты по агентам. Общий реестр и сверка пока недоступны.', status: 'Частично', href: '/admin/users', action: 'Посмотреть по агентам' },
-  { id: 'publications', title: 'Публикации', description: 'Расписание и публикации отдельного агента. Общая очередь и ручной повтор недоступны.', status: 'Частично', href: '/admin/users', action: 'Выбрать агента' },
-  { id: 'analytics', title: 'Аналитика', description: 'Сводка и недельный снимок. Конверсия: нет данных. Удержание: нет данных. История активности недоступна.', status: 'Сводка', href: '#admin-kpis', action: 'К показателям' },
-  { id: 'promos', title: 'Промокоды и пробный период', description: 'Условия скидок и триалов ещё не утверждены.', status: 'Не утверждено' },
-  { id: 'features', title: 'Управление функциями', description: 'Статус защитной паузы виден в сводке. Переключателей режима здесь нет.', status: 'Только просмотр', href: '#admin-publications', action: 'К статусу отправки' },
-  { id: 'notifications', title: 'Уведомления', description: 'Алерты о сбоях и настройки уведомлений пока не доступны.', status: 'Не подключено' },
-  { id: 'system', title: 'Состояние системы', description: 'Последний подтверждённый ответ сводки и БД. Redis, обработчик, сервер и соцсети не проверяются.', status: 'Частично', href: '#admin-system-status', action: 'К состоянию' },
-  { id: 'audit', title: 'Журнал действий', description: 'Записанные административные операции и их исходы. Только просмотр.', status: 'Только просмотр', href: '/admin/audit', action: 'Открыть журнал' },
+  { id: 'users', title: 'Пользователи', description: 'Агенты, доступ и карточка пользователя.', href: '/admin/users', action: 'Открыть агентов' },
+  { id: 'billing', title: 'Подписки и платежи', description: 'Реестр платежей и сроков подписки.', href: '/admin/payments', action: 'Открыть платежи' },
+  { id: 'publications', title: 'Публикации', description: 'Очередь, статусы и проблемные отправки.', href: '/admin/publications', action: 'Открыть публикации' },
+  { id: 'analytics', title: 'Аналитика', description: 'Обзор записей и динамика публикаций.', href: '#admin-kpis', action: 'К показателям' },
+  { id: 'promos', title: 'Промокоды и пробный период', description: 'Настройки скидок и пробного доступа.', href: '/admin/subscriptions', action: 'Настроить' },
+  { id: 'invitations', title: 'Приглашения', description: 'Создать приглашение и посмотреть его статус.', href: '/admin/invitations', action: 'Открыть приглашения' },
+  { id: 'notifications', title: 'Уведомления', description: 'Текущие ошибки и события, требующие внимания.', href: '/admin/notifications', action: 'Открыть уведомления' },
+  { id: 'system', title: 'Состояние системы', description: 'Проверка приложения, базы и Redis.', href: '/admin/system', action: 'Проверить систему' },
+  { id: 'audit', title: 'Журнал действий', description: 'Записанные административные операции и их исходы.', href: '/admin/audit', action: 'Открыть журнал' },
 ] as const;
 function Directions({ snapshotAvailable }: { snapshotAvailable: boolean }) {
   return <section className="admin-dashboard-section" aria-labelledby="admin-directions-heading">
-    <div className="admin-section-title"><h2 id="admin-directions-heading">Управление сервисом</h2><span>9 направлений</span></div>
-    <div className="admin-direction-grid">{directions.map((item, index) => {
-      const available = 'href' in item && (!item.href.startsWith('#') || snapshotAvailable);
-      return <article className={`admin-direction ${available ? '' : 'admin-direction-unavailable'}`} key={item.id} data-admin-direction={item.id}>
-        <div className="admin-direction-top"><span className="admin-direction-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span><span className="admin-dashboard-badge admin-badge-muted">{available ? item.status : 'href' in item ? 'Сводка недоступна' : item.status}</span></div>
+    <div className="admin-section-title"><h2 id="admin-directions-heading">Управление сервисом</h2></div>
+    <div className="admin-direction-grid">{directions.filter(item => !item.href.startsWith('#') || snapshotAvailable).map(item =>
+      <article className="admin-direction" key={item.id} data-admin-direction={item.id}>
         <h3>{item.title}</h3><p>{item.description}</p>
-        {available && 'href' in item ? item.href.startsWith('#') ? <a href={item.href}>{item.action} <span aria-hidden="true">↑</span></a> : <Link href={item.href}>{item.action} <span aria-hidden="true">→</span></Link> : null}
-      </article>;
-    })}</div>
+        {item.href.startsWith('#') ? <a href={item.href}>{item.action} <span aria-hidden="true">↑</span></a> : <Link href={item.href}>{item.action} <span aria-hidden="true">→</span></Link>}
+      </article>
+    )}</div>
   </section>;
 }
-
 export function AdminDashboard() {
   const [requestId, setRequestId] = useState(0);
   const [result, setResult] = useState<{ requestId: number; state: LoadState }>({ requestId: -1, state: { kind: 'loading' } });
+  const [liveResult, setLiveResult] = useState<{ requestId: number; value: LiveBilling | null }>({ requestId: -1, value: null });
+  const live = liveResult.requestId === requestId ? liveResult.value : null;
   const state: LoadState = result.requestId === requestId ? result.state : { kind: 'loading' };
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
+    const billingController = new AbortController();
+    const billingTimeout = setTimeout(() => billingController.abort(), 10_000);
+    void readLiveBilling(billingController.signal).then(value => {
+      if (active && !billingController.signal.aborted) { clearTimeout(billingTimeout); setLiveResult({ requestId, value }); }
+    });
     const timeout = setTimeout(() => {
       if (!active) return;
       controller.abort();
@@ -236,7 +246,7 @@ export function AdminDashboard() {
     void readDashboard(controller.signal).then(next => {
       if (active && !controller.signal.aborted) { clearTimeout(timeout); setResult({ requestId, state: next }); }
     });
-    return () => { active = false; clearTimeout(timeout); controller.abort(); };
+    return () => { active = false; clearTimeout(timeout); clearTimeout(billingTimeout); controller.abort(); billingController.abort(); };
   }, [requestId]);
 
   const available = state.kind === 'ready';
@@ -246,7 +256,7 @@ export function AdminDashboard() {
     </header>
     {state.kind === 'ready' ? <>
       <p className="admin-dashboard-timestamp" role="status">Снимок на <time dateTime={state.data.asOf}>{snapshotFormat.format(new Date(state.data.asOf))} МСК</time>. Не обновляется автоматически.</p>
-      <SummaryCards data={state.data} />
+      <SummaryCards data={state.data} live={live} />
       <div id="admin-publications" className="admin-dashboard-insights"><WeeklyChart data={state.data} /><Diagnostics data={state.data} status={state.status} /></div>
       <SystemStatus status={state.status} />
     </> : <section className="admin-dashboard-panel admin-dashboard-message" aria-busy={state.kind === 'loading'}>

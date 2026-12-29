@@ -187,29 +187,36 @@ test('configured owner sees real dashboard metrics and recovers without stale or
   try {
     await page.goto(`${base}/login`);
     expect(await page.evaluate(async credentials => (await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(credentials) })).status, { email: ownerEmail, password: ownerPassword })).toBe(200);
-    const got = fetchDashboard(); await page.goto(`${base}/admin`); const response = await got;
+    const got = fetchDashboard();
+    const gotLedger = page.waitForResponse(r => new URL(r.url()).pathname === '/api/admin/operations/billing' && new URL(r.url()).searchParams.get('mode') === 'LIVE' && r.request().method() === 'GET');
+    await page.goto(`${base}/admin`); const response = await got;
+    const ledgerResponse = await gotLedger; expect(ledgerResponse.status()).toBe(200);
+    const ledger = await ledgerResponse.json();
+    expect(ledger.mode).toBe('LIVE'); expect(ledger.providerReconciled).toBe(false);
     expect(response.status()).toBe(200);
     const data = await response.json();
     const fmt = new Intl.NumberFormat('ru-RU');
     const count = (n: number | null) => n === null ? 'Нет данных' : fmt.format(n);
-    const kopeks = data.billing.grossConfirmedKopeks as string | null;
+    const kopeks = (ledger.summary?.grossConfirmedKopeks ?? null) as string | null;
     const amount = kopeks === null ? 'Нет данных' : `${fmt.format(BigInt(kopeks) / BigInt(100))},${String(BigInt(kopeks) % BigInt(100)).padStart(2, '0')} ₽`;
     await expect(metric('users')).toHaveText(count(data.users.registered));
-    await expect(metric('paid')).toHaveText(count(data.billing.recordedActivePaidUsers));
+    await expect(metric('paid')).toHaveText(count(ledger.summary?.recordedActivePaidUsers ?? null));
     await expect(metric('gross')).toHaveText(amount);
     await expect(metric('errors')).toHaveText(count(data.publications.currentFailedTargets));
     await expect(page.locator('[data-dashboard-day]')).toHaveCount(7);
     for (const [i, day] of data.publications.history.entries()) await expect(page.locator('[data-dashboard-day]').nth(i)).toHaveAttribute('data-dashboard-day', day.dayMoscow);
     await expect(page.locator('[data-admin-direction]')).toHaveCount(9);
     await expect(page.locator('[data-admin-direction="users"] a')).toHaveAttribute('href', '/admin/users');
-    await expect(page.locator('[data-admin-direction="billing"] a')).toHaveAttribute('href', '/admin/users');
-    await expect(page.locator('[data-admin-direction="publications"] a')).toHaveAttribute('href', '/admin/users');
+    await expect(page.locator('[data-admin-direction="billing"] a')).toHaveAttribute('href', '/admin/payments');
+    await expect(page.locator('[data-admin-direction="publications"] a')).toHaveAttribute('href', '/admin/publications');
     await expect(page.locator('[data-admin-direction="analytics"] a')).toHaveAttribute('href', '#admin-kpis');
-    await expect(page.locator('[data-admin-direction="features"] a')).toHaveAttribute('href', '#admin-publications');
-    await expect(page.locator('[data-admin-direction="system"] a')).toHaveAttribute('href', '#admin-system-status');
-    await expect(page.locator('[data-admin-direction="promos"] a, [data-admin-direction="notifications"] a')).toHaveCount(0);
-    await expect(page.locator('[data-admin-system-status]')).toContainText('Redis');
-    await expect(page.locator('[data-admin-system-status]')).toContainText('Не подтверждено');
+    await expect(page.locator('[data-admin-direction="features"]')).toHaveCount(0);
+    await expect(page.locator('[data-admin-direction="system"] a')).toHaveAttribute('href', '/admin/system');
+    await expect(page.locator('[data-admin-direction="promos"] a')).toHaveAttribute('href', '/admin/subscriptions');
+    await expect(page.locator('[data-admin-direction="notifications"] a')).toHaveAttribute('href', '/admin/notifications');
+    await expect(page.locator('[data-admin-direction="invitations"] a')).toHaveAttribute('href', '/admin/invitations');
+    await expect(page.locator('[data-admin-system-status] a')).toHaveAttribute('href', '/admin/system');
+    await expect(page.locator('[data-admin-system-status]')).toContainText('Состояние обработчика и VPS не подтверждается этим снимком.');
     if (test.info().project.name === 'mobile') await page.setViewportSize({ width: 320, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     // A real owner session remains active; only the selected GET is failed.
@@ -223,6 +230,23 @@ test('configured owner sees real dashboard metrics and recovers without stale or
     fail = false; const recovered = fetchDashboard(); await refresh.click(); expect((await recovered).status()).toBe(200);
     await expect(page.locator('[data-kpi]')).toHaveCount(4);
     await page.unroute('**/api/admin/dashboard');
+    // The new admin routes use real owner GETs on the isolated compiled app.
+    // No provider calls, trial grants, payment actions or dispatch are made here.
+    const realOperations = [
+      {href:'/admin/payments', endpoint:'/api/admin/operations/billing', heading:'Подписки и платежи', ready:'Снимок:'},
+      {href:'/admin/publications', endpoint:'/api/admin/operations/publications', heading:'Публикации', ready:'Снимок:'},
+      {href:'/admin/notifications', endpoint:'/api/admin/operations/publications', heading:'Уведомления', ready:'Снимок:'},
+      {href:'/admin/system', endpoint:'/api/admin/operations/status', heading:'Состояние системы', ready:'Снимок базы:'},
+    ];
+    for (const operation of realOperations) {
+      const loaded = page.waitForResponse(r=>new URL(r.url()).pathname===operation.endpoint&&r.request().method()==='GET');
+      await page.goto(base+operation.href); expect((await loaded).status()).toBe(200);
+      await expect(page.getByRole('heading',{name:operation.heading,exact:true})).toBeVisible();
+      await expect(page.locator('.admin-ops')).toContainText(operation.ready);
+      await expect(page.locator('.admin-ops').getByRole('alert')).toHaveCount(0);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+    }
+    await page.goto(base+'/admin'); await expect(page.locator('[data-kpi]')).toHaveCount(4);
     // Real audit access and navigation; use an isolated deterministic fixture for
     // pagination, filter, malformed payload and denied UI states.
     const auditResponse = page.waitForResponse(r => new URL(r.url()).pathname === '/api/admin/audit' && r.request().method() === 'GET');

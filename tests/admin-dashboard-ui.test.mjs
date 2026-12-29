@@ -59,9 +59,15 @@ const valid = (mode = 'TEST') => ({
   publications:{scope:'CURRENT_DATABASE_UNCLASSIFIED',dispatchBlocked:false,currentFailedTargets:1,ambiguousTargets:2,scopeAnomalyTargets:1,reconnectTargets:3,billingHoldTargets:0,publishingTargets:0,unresolvedPublishingTargets:4,recordedReceiptTargets:24,diagnosticsNonAdditive:true,dueNowPendingTargets:2,overduePendingTargets:1,duePendingWhileBlocked:null,overdueThresholdMinutes:15,undatedCurrentFailedTargets:0,historyBasis:'CURRENT_TARGET_SNAPSHOT_INDEPENDENT_EARLIEST_VALID_RECEIPT_AND_LATEST_CURRENT_FAILURE_ATTEMPT',history:Array.from({length:7},(_,i)=>({dayMoscow:`2026-12-${19+i}`,recordedSuccessfulTargets:i,currentFailedTargetsByLastAttempt:i===6?1:0,historicalFailedTargets:null})),externallyVerified:false},
   analytics:{conversion:null,retention:null},
 });
-function init(respond, receipt = true) {
-  const calls=[];
+const liveLedger = (paid=0, receipts=0, gross='0') => ({asOf:'2026-12-25T09:00:00.000Z',mode:'LIVE',configuredMode:'TEST',status:'LOCAL_LEDGER_ONLY',providerReconciled:false,items:[],nextCursor:null,summary:{monthStartMoscow:'2026-12-01',recordedActivePaidUsers:paid,confirmedReceiptCount:receipts,grossConfirmedKopeks:gross}});
+function init(respond, receipt = true, liveRespond = () => Response.json(liveLedger())) {
+  const calls=[]; calls.live=[];
   stubFetch = async (url, options) => {
+    if (url === '/api/admin/operations/billing?limit=1&mode=LIVE') {
+      calls.live.push({url,method:options?.method,cache:options?.cache,credentials:options?.credentials});
+      assert.equal(options?.method,'GET');assert.equal(options?.cache,'no-store');assert.equal(options?.credentials,'same-origin');
+      return liveRespond(options);
+    }
     calls.push({url,method:options?.method,cache:options?.cache,credentials:options?.credentials});
     assert.equal(url,'/api/admin/dashboard');assert.equal(options?.method,'GET');assert.equal(options?.cache,'no-store');assert.equal(options?.credentials,'same-origin');
     const response = await respond(options);
@@ -77,60 +83,57 @@ const one = (selector) => all(tree(), selector)[0];
 const cardText = name => visible(kpis().find(n=>n.props['data-kpi']===name));
 const deferred = () => { let resolve; const promise=new Promise(r=>resolve=r);return {promise,resolve}; };
 
-test('admin entry loads actual read-only TEST snapshot, four KPI, seven factual dates and nine honest directions', async()=>{
+test('owner dashboard reads explicit real-payment ledger, hides simulated figures and exposes real admin directions', async()=>{
   const pending=deferred(),calls=init(()=>pending.promise);
   assert.match(visible(tree()),/Загрузка сводки/);assert.equal(kpis().length,0);
   pending.resolve(Response.json(valid()));await app.settle();
   assert.equal(calls.length,1);assert.equal(kpis().length,4);assert.equal(directions().length,9);
-  assert.match(cardText('users'),/7/);assert.match(cardText('users'),/2/);assert.match(cardText('paid'),/TEST/);assert.match(cardText('paid'),/1/);
-  assert.match(cardText('paid'),/Доля: нет данных/);assert.match(cardText('paid'),/Оплаченный период не гарантирует доступ/);assert.match(cardText('gross'),/1 234,56 ₽/);assert.match(cardText('gross'),/TEST/);
+  assert.match(cardText('users'),/7/);assert.match(cardText('users'),/2/);
+  assert.equal(calls.live.length,1);assert.match(cardText('paid'),/Приём платежей не подключён/);
+  assert.equal(visible(one(n=>n.props?.className==='admin-kpi-value' && visible(n)==='0')),'0');
+  assert.match(cardText('gross'),/0,00 ₽/);assert.doesNotMatch(cardText('gross'),/1 234,56 ₽|TEST/);assert.doesNotMatch(cardText('paid'),/TEST/);
   assert.match(cardText('errors'),/1/);assert.match(cardText('errors'),/Неоднозначный исход/);assert.match(cardText('errors'),/Переподключение/);
   const days=all(tree(),n=>n.props?.['data-dashboard-day']);assert.equal(days.length,7);assert.equal(days[0].props['data-dashboard-day'],'2026-12-19');assert.equal(days[6].props['data-dashboard-day'],'2026-12-25');
   assert.match(visible(days[6]),/6/);assert.match(visible(days[6]),/1/);
-  const body=visible(tree());assert.match(body,/История всех неудачных попыток: нет данных/);assert.match(body,/Конверсия: нет данных/);assert.match(body,/Удержание: нет данных/);assert.match(body,/Незавершённая отправка 4/);assert.match(body,/Цели с записью успешного исхода \(справочно\): 24/);
+  const body=visible(tree());assert.match(body,/История всех неудачных попыток: нет данных/);assert.doesNotMatch(body,/Конверсия: нет данных|Удержание: нет данных/);assert.match(body,/Незавершённая отправка 4/);assert.match(body,/Цели с записью успешного исхода \(справочно\): 24/);
   const status=one(n=>n.props?.['data-admin-system-status']);
   assert.equal(status.props['data-status-sample'],'FRESH');
   const statusText=visible(status);
   assert.match(statusText,/База данных Отвечала при снимке/);
-  assert.match(statusText,/Redis Не подтверждено/);
-  assert.match(statusText,/Обработчик публикаций Не подтверждено/);
-  assert.match(statusText,/Хост \/ VPS Не подтверждено/);
-  assert.match(statusText,/Доставка в соцсети Не подтверждено/);
-  assert.match(statusText,/Оповещения о сбоях Канал не подключён к сводке/);
-  assert.match(statusText,/150 секунд не универсальный предел/);
+  assert.ok(all(status,n=>n.type==='a').some(n=>n.props.href==='/admin/system'));
+  assert.doesNotMatch(statusText,/Redis Не подтверждено|Хост \/ VPS Не подтверждено|Оповещения о сбоях Канал не подключён/);
   assert.doesNotMatch(statusText,/Система исправна|Всё работает|Работает без сбоев/);
-  assert.match(visible(one(n=>n.props?.['aria-labelledby']==='admin-attention-heading')), /В TEST запрет отправки не был активен.*проверь настройки/i);
-  const allowed=new Set(['/admin/users','/admin/invitations','/admin/help','/admin/audit','#admin-publications','#admin-kpis','#admin-system-status']);
-  assert.ok(all(tree(),n=>n.type==='a').every(n=>allowed.has(n.props.href)));
-  for(const name of ['promos','notifications'])assert.equal(all(directions().find(n=>n.props['data-admin-direction']===name),n=>n.type==='a').length,0);
+  assert.match(visible(one(n=>n.props?.['aria-labelledby']==='admin-attention-heading')), /Защитный запрет не был активен.*проверь настройки/i);
+  const expected={users:'/admin/users',billing:'/admin/payments',publications:'/admin/publications',analytics:'#admin-kpis',promos:'/admin/subscriptions',invitations:'/admin/invitations',notifications:'/admin/notifications',system:'/admin/system',audit:'/admin/audit'};
+  assert.deepEqual(Object.fromEntries(directions().map(n=>[n.props['data-admin-direction'],all(n,x=>x.type==='a')[0]?.props.href])),expected);
+  assert.ok(!directions().some(n=>n.props['data-admin-direction']==='features'));
   const audit=all(directions().find(n=>n.props['data-admin-direction']==='audit'),n=>n.type==='a');
   assert.equal(audit.length,1);assert.equal(audit[0].props.href,'/admin/audit');assert.match(visible(audit[0]),/Открыть журнал/);
   // All-time recorded targets include the seven-day subset; each target's
   // earliest valid receipt contributes to only one calendar day.
   const snapshot=valid().publications;
   assert.ok(snapshot.history.reduce((sum,day)=>sum+day.recordedSuccessfulTargets,0)<=snapshot.recordedReceiptTargets);
-  assert.match(visible(directions().find(n=>n.props['data-admin-direction']==='promos')), /Не утверждено/);
-  assert.match(visible(directions().find(n=>n.props['data-admin-direction']==='notifications')), /Не подключено/);
+  assert.doesNotMatch(visible(tree()),/Не утверждено|Частично|9 направлений/);
   assert.doesNotMatch(visible(one(n=>n.props?.['aria-labelledby']==='admin-attention-heading')), /Цели с записью успешного исхода/);
 });
 
 test('LIVE ledger is still local gross, exact kopeks, no derived paid share; zero is legitimate only from data',async()=>{
   const data=valid('LIVE');data.users.registered=1;data.users.createdThisMonth=0;data.billing.recordedActivePaidUsers=0;
   data.billing.grossConfirmedKopeks='900719925474099312345';
-  init(()=>Response.json(data));await app.settle();
-  assert.match(cardText('users'),/1/);assert.match(cardText('paid'),/0/);assert.match(cardText('paid'),/LIVE/);assert.match(cardText('paid'),/Доля: нет данных/);
-  assert.match(cardText('gross'),/9 007 199 254 740 993 123,45 ₽/);assert.match(cardText('gross'),/LIVE/);assert.match(cardText('gross'),/валовые/i);
+  init(()=>Response.json(data),true,()=>Response.json({...liveLedger(0,2,'900719925474099312345'),configuredMode:'LIVE'}));await app.settle();
+  assert.match(cardText('users'),/1/);assert.match(cardText('paid'),/0/);assert.doesNotMatch(cardText('paid'),/LIVE/);
+  assert.match(cardText('gross'),/9 007 199 254 740 993 123,45 ₽/);assert.doesNotMatch(cardText('gross'),/LIVE/);
   assert.match(visible(tree()),/Без сверки с платёжной системой/);
   app.unmount();
   const zero=valid('LIVE');Object.assign(zero.users,{registered:0,createdThisMonth:0});Object.assign(zero.billing,{recordedActivePaidUsers:0,confirmedReceiptCount:0,grossConfirmedKopeks:'0'});
-  init(()=>Response.json(zero));await app.settle();assert.match(cardText('gross'),/0,00 ₽/);assert.match(cardText('paid'),/Доля: нет данных/);
+  init(()=>Response.json(zero),true,()=>Response.json({...liveLedger(),configuredMode:'LIVE'}));await app.settle();assert.match(cardText('gross'),/0,00 ₽/);
 });
 
 test('missing billing configuration and absent additive diagnostics remain unknown; blocked dispatch is not a failure or health proof',async()=>{
   const data=valid();Object.assign(data.billing,{status:'CONFIG_UNAVAILABLE',mode:null,recordedActivePaidUsers:null,confirmedReceiptCount:null,grossConfirmedKopeks:null});
   Object.assign(data.publications,{dispatchBlocked:true,dueNowPendingTargets:null,overduePendingTargets:null,duePendingWhileBlocked:3});
   delete data.publications.unresolvedPublishingTargets;delete data.publications.recordedReceiptTargets;
-  init(()=>Response.json(data));await app.settle();
+  init(()=>Response.json(data),true,()=>Response.json({}, {status:503}));await app.settle();
   assert.match(cardText('paid'),/Нет данных/);assert.match(cardText('gross'),/Нет данных/);assert.doesNotMatch(cardText('gross'),/0 ₽/);
   const body=visible(tree());assert.match(body,/Режим оплаты не определён/);assert.match(body,/Текущий статус защиты не подтверждён/);assert.match(body,/Отправка заблокирована на снимке/);assert.match(body,/Ожидают при блокировке 3/);
   assert.match(body,/Незавершённая отправка Нет данных/);assert.match(body,/Цели с записью успешного исхода \(справочно\): Нет данных/);
@@ -162,7 +165,7 @@ test('owner-only pages render dashboard/journal behind the existing admin layout
   assert.match(auditApi,/await listAdminAudit\(request\)/);
   assert.match(auditService,/function listAdminAudit[\s\S]*?return withAdmin\(request,/);
   assert.match(page,/await requireOwner\(\)/);assert.match(page,/role !== 'ADMIN'/);assert.match(page,/accessState !== 'ACTIVE'/);assert.match(page,/<AdminDashboard\s*\/>/);
-  for(const href of ['/admin','/admin/users','/admin/invitations','/admin/help'])assert.ok(tabs.includes(`href: '${href}'`));
+  for(const href of ['/admin','/admin/users','/admin/invitations','/admin/help','/admin/payments','/admin/publications','/admin/subscriptions','/admin/notifications','/admin/system','/admin/audit'])assert.ok(tabs.includes(`href: '${href}'`));
 });
 
 test('verified TEST protective effect does not infer a stopped worker or exact expected-disabled configuration',async()=>{
@@ -170,9 +173,8 @@ test('verified TEST protective effect does not infer a stopped worker or exact e
   const calls=init(()=>Response.json(data));await app.settle();
   const status=one(n=>n.props?.['data-admin-system-status']),body=visible(status);
   assert.equal(status.props['data-status-sample'],'FRESH');
-  assert.match(body,/В TEST запрет отправки был активен/);
-  assert.match(body,/Точный режим защиты и штатная остановка обработчика не подтверждены/);
-  assert.match(body,/Обработчик публикаций Не подтверждено/);
+  assert.match(body,/Отправка приостановлена/);
+  assert.match(body,/состояние обработчика и VPS не подтверждается этим снимком/i);
   assert.doesNotMatch(body,/штатно выключен|Redis работает|Система исправна/);
   const diagnostics=visible(one(n=>n.props?.['aria-labelledby']==='admin-attention-heading'));
   assert.match(diagnostics,/Ожидают при блокировке 3/);

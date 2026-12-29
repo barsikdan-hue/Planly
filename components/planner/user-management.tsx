@@ -7,7 +7,7 @@ import { ManagedUserLifecycle } from './managed-user-lifecycle';
 
 type EffectiveAccess = { canPublish: boolean; reason: 'ACCOUNT_BLOCKED'|'MANUAL_ACCESS_EXPIRED'|'BILLING_UNAVAILABLE'|'EMAIL_UNVERIFIED'|'SUBSCRIPTION_REQUIRED'|'ALLOWED' };
 const effectiveReasons: Record<EffectiveAccess['reason'], string> = { ACCOUNT_BLOCKED: 'Аккаунт заблокирован', MANUAL_ACCESS_EXPIRED: 'Ручной срок истёк', BILLING_UNAVAILABLE: 'Сведения об оплате недоступны', EMAIL_UNVERIFIED: 'Почта не подтверждена', SUBSCRIPTION_REQUIRED: 'Нет действующего оплаченного периода', ALLOWED: 'Условия доступа выполнены' };
-type Colleague = {id:string; email:string; displayName:string; accessState:'ACTIVE'|'BLOCKED'; accessExpiresAt?:string|null; createdAt:string; effectiveAccess?:EffectiveAccess; billing?: { mode: 'TEST'|'LIVE'; emailVerified: boolean; paidThrough: string|null; pending: number; confirmed: number }};
+type Colleague = {id:string; email:string; displayName:string; accessState:'ACTIVE'|'BLOCKED'; accessExpiresAt?:string|null; createdAt:string; effectiveAccess?:EffectiveAccess; billing?: { mode: 'TEST'|'LIVE'; emailVerified: boolean; paidThrough: string|null; trialThrough?: string; pending: number; confirmed: number }};
 type Selection = {user:Colleague; action:'block'|'restore'};
 
 export function UsersEntry() {
@@ -113,10 +113,11 @@ export function UserManagement() {
     {matching.length>0&&<table role="table" className="users-list"><caption className="users-visually-hidden">Доступ зарегистрированных коллег</caption><thead><tr><th scope="col">Коллега</th><th scope="col">Статус</th><th scope="col">Дата регистрации</th><th scope="col">Действие</th></tr></thead><tbody>{matching.map(user=><tr role="row" key={user.id}>
       <td><strong><Link href={`/admin/users/${encodeURIComponent(user.id)}`}>{user.displayName || user.email}</Link></strong><span>{user.email}</span></td>
       <td><span className={user.accessState==='ACTIVE'?'user-active':'user-blocked'}>{user.accessState==='ACTIVE'?'Активен':'Заблокирован'}</span>{user.billing && <div className="user-billing">
-        <span>{user.billing.mode === 'TEST' ? 'Подписка · тест' : 'Подписка'}</span>
+        <span>{user.billing.mode === 'TEST' ? 'Приём платежей не подключён' : 'Подписка'}</span>
         <span>{user.billing.emailVerified ? 'Почта подтверждена' : 'Почта не подтверждена'}</span>
-        {user.billing.paidThrough ? <span>Оплаченный период до {billingDate.format(new Date(user.billing.paidThrough))} МСК</span> : <span>Оплаченных периодов нет</span>}
-        <span>Подтверждено: {user.billing.confirmed} · Ожидают оплаты: {user.billing.pending}</span>
+        {user.billing.trialThrough&&<span>Пробный доступ до {billingDate.format(new Date(user.billing.trialThrough))} МСК</span>}
+        {user.billing.paidThrough ? <span>{user.billing.mode === 'TEST' ? 'Проверочный период до' : 'Оплаченный период до'}  {billingDate.format(new Date(user.billing.paidThrough))} МСК</span> : <span>{user.billing.mode === 'TEST' ? 'Проверочных периодов нет' : 'Оплаченных периодов нет'}</span>}
+        <span>{user.billing.mode === 'TEST' ? 'Проверочные операции: ' : 'Подтверждено: '}{user.billing.confirmed} · {user.billing.mode === 'TEST' ? 'Проверочные счета: ' : 'Ожидают оплаты: '}{user.billing.pending}</span>
       </div>}
       {user.effectiveAccess ? <div className="user-billing"><span>Право на публикации по условиям аккаунта: {user.effectiveAccess.canPublish ? 'есть' : 'нет'}</span><span>{effectiveReasons[user.effectiveAccess.reason] ?? 'Причина не определена'}</span></div> : <div className="user-billing">Право на публикации по условиям аккаунта: не проверено</div>}</td>
       <td><time dateTime={user.createdAt}>{new Date(user.createdAt).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'})}</time></td>
