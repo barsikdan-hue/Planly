@@ -15,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={vkOnly?:boolean;failReadOnce?:401|503;holdFeedRead?:Promise<void>;rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={vkOnly?:boolean;planOnlyAvailable?:boolean;failReadOnce?:401|503;holdFeedRead?:Promise<void>;rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -64,7 +64,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
    if(path==='/api/access')return reply({expiresAt:null,canPublish:true});
    if(path==='/api/library-items'){f.libraryReads++;return reply(f.privateItems.get(f.owner)??[]);}
    if(path==='/api/media')return reply(f.privateMedia.get(f.owner)??[]);
-   if(path==='/api/shared-feed'){f.feedReads++;if(f.holdFeedRead)await f.holdFeedRead;if(f.failReadOnce){const status=f.failReadOnce;f.failReadOnce=undefined;return reply({error:'fixture only'},status);}return reply({items:ownItems()});}
+   if(path==='/api/shared-feed'){f.feedReads++;if(f.holdFeedRead)await f.holdFeedRead;if(f.failReadOnce){const status=f.failReadOnce;f.failReadOnce=undefined;return reply({error:'fixture only'},status);}return reply({items:ownItems(),...(f.planOnlyAvailable?{planOnlyAvailable:true}:{})});}
    if(path==='/api/library/batch-consent/preview')return reply({eligible:false});
    if(path==='/api/admin/shared-library')return reply({sourceIds:[]});
   }
@@ -100,7 +100,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
    const source=f.items.find(item=>item.id===input.shareId);expect(source).toBeDefined();expect(input.sourceRevision).toBe(source!.updatedAt);
    expect(ownedResults().some(value=>value.receipt.shareId===input.shareId&&value.receipt.sourceRevision===input.sourceRevision)).toBe(false);
    const identity={operationId:input.operationId,shareId:input.shareId,sourceRevision:input.sourceRevision};
-   const receipt=sharedFeedDecisionReceiptSchema.parse(input.decision==='LIKE'?{...identity,decision:'LIKE',personalItemId:`personal-${owner}-${input.shareId}`,postId:`post-${owner}-${input.shareId}`,scheduledAt:input.approval.scheduledAt}:{...identity,decision:'DISLIKE',personalItemId:`archive-${owner}-${input.shareId}`,postId:null,scheduledAt:null});
+   const receipt=sharedFeedDecisionReceiptSchema.parse(input.decision==='LIKE'?{...identity,decision:'LIKE',personalItemId:`personal-${owner}-${input.shareId}`,postId:`post-${owner}-${input.shareId}`,scheduledAt:input.approval.scheduledAt,...(input.approval.planOnly?{planOnly:true}:{})}:{...identity,decision:'DISLIKE',personalItemId:`archive-${owner}-${input.shareId}`,postId:null,scheduledAt:null});
    if(input.decision==='DISLIKE')f.privateItems.get(owner)!.push({id:receipt.personalItemId!,title:source!.title,text:source!.text,mediaIds:[],status:'ARCHIVED',sourcePostId:null,createdAt:stamp,updatedAt:stamp});
    if(input.decision==='LIKE'){
     expect(Date.parse(input.approval.scheduledAt)).toBeGreaterThan(Date.now()+59_000);
@@ -108,7 +108,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
     f.privateMedia.get(owner)!.push(...copiedMedia);
     const mediaIds=copiedMedia.map(asset=>asset.id);
     f.privateItems.get(owner)!.push({id:receipt.personalItemId!,title:source!.title,text:source!.text,mediaIds,status:'USED',sourcePostId:receipt.postId!,createdAt:stamp,updatedAt:stamp});
-    f.posts.get(owner)!.push({id:receipt.postId!,title:source!.title,baseText:source!.text,status:'READY',mediaIds,createdAt:stamp,updatedAt:stamp,targets:input.approval.providers.map(provider=>({id:`target-${owner}-${input.shareId}-${provider}`,socialAccountId:`${owner}-${provider}`,provider,textOverride:null,scheduledAt:input.approval.scheduledAt,publication:{status:'SCHEDULED',remoteId:null,remoteUrl:null,error:null}}))});
+    f.posts.get(owner)!.push({id:receipt.postId!,title:source!.title,baseText:source!.text,status:input.approval.planOnly?'DRAFT':'READY',...(input.approval.planOnly?{planOnly:true as const}:{}),mediaIds,createdAt:stamp,updatedAt:stamp,targets:input.approval.providers.map(provider=>({id:`target-${owner}-${input.shareId}-${provider}`,socialAccountId:`${owner}-${provider}`,provider,textOverride:null,scheduledAt:input.approval.scheduledAt,publication:input.approval.planOnly?null:{status:'SCHEDULED',remoteId:null,remoteUrl:null,error:null}}))});
    }
    const result={receipt,replayed:false};f.results.set(key,result);
    await f.hold;
@@ -156,6 +156,17 @@ test('a VK-only connected owner can approve a shared material with exact communi
  await expect(page.getByText('Выбор подтверждён. Публикация в личном календаре.',{exact:true})).toBeVisible();
  expect(feed.requests).toHaveLength(1);expect(feed.requests[0].input).toMatchObject({decision:'LIKE',approval:{providers:['vk'],expectedVkDestinationId:'-242095689'}});
  expect(feed.posts.get('feed-a')![0].targets).toMatchObject([{provider:'vk',scheduledAt:feed.slot}]);
+});
+
+test('explicit plan-only capability saves a dated unsent draft and reports one accurate success',async({page,feed})=>{
+ feed.planOnlyAvailable=true;await openFeed(page);await begin(page);
+ await expect(page.getByText('Пост сохранится с датой, но автоматически не отправится.',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'В календарь',exact:true}).click();
+ await expect(page.getByText('Черновик с датой сохранён в личном календаре. Автоматической отправки не будет.',{exact:true})).toHaveCount(1);
+ await expect(page.getByRole('button',{name:'Открыть черновик',exact:true})).toBeEnabled();
+ expect(feed.requests).toHaveLength(1);expect(feed.requests[0].input).toMatchObject({decision:'LIKE',approval:{planOnly:true,providers:['telegram']}});
+ expect(feed.posts.get('feed-a')![0]).toMatchObject({status:'DRAFT',planOnly:true,targets:[{scheduledAt:feed.slot,publication:null}]});
+ expect((await journal(page))[0]).toMatchObject({state:'confirmed',receipt:{planOnly:true}});
 });
 
 test('a failed refresh keeps cached material visible but prevents using an unverified list',async({page,feed})=>{

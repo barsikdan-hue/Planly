@@ -15,6 +15,7 @@ export type SwipePlannerProps = {
     presentation?: { heading: string; description: string; rejected: string; empty: string };
     providerOptions?: Provider[];
     bindVkDestination?: boolean;
+    planningOnly?: boolean;
     providerIssue?: (provider:Provider,item:LibraryItemDto)=>string|null;
     editable?: boolean;
     slotRevision?: number;
@@ -43,7 +44,7 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 const interactive = (target: EventTarget | null) => !!(target as Element | null)?.closest?.('button, input, textarea, select, a, video, audio, img, [contenteditable], [data-swipe-ignore]');
 const scheduleLabel = (iso: string) => new Date(iso).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'medium', timeStyle: 'short' });
 
-export function SwipePlanner({ origin = 'content', onAddItem, items, media, socialAccounts, busy = false, pending = false, preferences, onPreview, onApprove, onReject, onEdit, onClose, onOpenPost, presentation, providerOptions=providers, editable=true, slotRevision=0, bindVkDestination=false, providerIssue }: SwipePlannerProps) {
+export function SwipePlanner({ origin = 'content', onAddItem, items, media, socialAccounts, busy = false, pending = false, preferences, onPreview, onApprove, onReject, onEdit, onClose, onOpenPost, presentation, providerOptions=providers, editable=true, slotRevision=0, bindVkDestination=false, planningOnly=false, providerIssue }: SwipePlannerProps) {
     const [now, setNow] = useState(Date.now);
     const [startDate, setStartDate] = useState(todayMoscow);
     const refreshWindow = () => setStartDate(todayMoscow());
@@ -269,6 +270,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
                 </article>
                 {vkSelectionStale&&<p role="alert" className="notice">Сообщество VK изменилось или недоступно. Сними выбор и выбери VK заново.</p>}
                 {providerOptions.map(provider=>{const issue=issueFor(provider);return issue?<p key={provider} className="mini-note">{issue}</p>:null;})}
+                {presentation&&planningOnly&&<p className="notice" role="note">Пост сохранится с датой, но автоматически не отправится.</p>}
                 {presentation&&<p className="mini-note">Смахни по тексту: вправо — в календарь, влево — в архив. «Позже» — пропустить сейчас.</p>}
                 <p id="swipe-instructions" className={presentation ? 'sr-only' : 'mini-note'}>{presentation?'Свайп вправо — в календарь, влево — в архив. «Позже» — пропустить сейчас.':'Свайп вправо — одобрить, влево — отклонить.'} Стрелки работают, когда выбрана карточка.</p>
                 <div className="swipe-actions">
