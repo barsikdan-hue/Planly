@@ -4,7 +4,14 @@ import { validatePublicationContent } from '../../publication-content.ts';
 
 type Failure = Extract<PublishResult, { ok: false }>;
 type ApiResult = { ok: true; result: unknown } | Failure;
-type Transport = { token: string; fetchImpl?: typeof fetch; apiVersion?: string };
+type CommunityMethod = 'GET_BY_ID' | 'EDITOR_LIST';
+type CommunityReason = 'TOKEN_INVALID' | 'VERSION_INVALID' | 'TRANSPORT_FAILED' | 'INVALID_JSON' | 'HTTP_REJECTED' | 'INVALID_ENVELOPE' | 'PROVIDER_REJECTED' | 'INVALID_COMMUNITY_ID' | 'GROUPS_NOT_ARRAY' | 'GROUP_COUNT_INVALID' | 'GROUP_ID_MISMATCH' | 'GROUP_TYPE_UNSUPPORTED' | 'GROUP_DEACTIVATED' | 'ROLE_PARTIAL' | 'ROLE_NOT_EDITOR_ADMIN' | 'EDITOR_LIST_INVALID' | 'EDITOR_TARGET_ABSENT' | 'EMPTY_DISPLAY_NAME' | 'UNEXPECTED_VALIDATOR';
+type CommunityDetail = { method: CommunityMethod; reason: CommunityReason; providerCode?: number | 'OTHER'; httpStatus?: number };
+type Transport = { token: string; fetchImpl?: typeof fetch; apiVersion?: string; onCommunityReadFailure?: (detail: CommunityDetail) => void };
+// Exact official numeric codes only; never preserve provider body, text, ID, or token.
+function communityCode(code: unknown): number | 'OTHER' {
+  return typeof code === 'number' && [5,6,7,9,14,15,17,20,22,24,25,27,28,29,100,203,260,704,1117].includes(code) ? code : 'OTHER';
+}
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const failure = (errorType: PublicationErrorType, code: string, message: string): Failure => ({ ok: false, errorType, code, message });
 const ambiguous = () => failure('PERMANENT', 'AMBIGUOUS_DELIVERY', 'VK delivery outcome is unknown. Check the community wall before sending again.');
@@ -30,20 +37,35 @@ function createApi(options: Transport) {
   const apiVersion = options.apiVersion ?? '5.199';
   return async (method: 'wall.post' | 'photos.getWallUploadServer' | 'photos.saveWallPhoto' | 'groups.getById' | 'groups.get', params: Record<string, string>, mutation = false): Promise<ApiResult> => {
     const unknownOutcome = method === 'photos.saveWallPhoto' ? ambiguousPhotoSave : ambiguous;
-    if (!validToken(options.token)) return failure('AUTH', 'VK_RECONNECT_REQUIRED', 'Reconnect the VK account before publishing.');
-    if (!/^5\.\d{1,3}$/.test(apiVersion)) return failure('PERMANENT', 'VK_API_VERSION', 'VK API version is not configured correctly on the server.');
+    const observe = (reason: CommunityReason, providerCode?: number | 'OTHER', httpStatus?: number) => {
+      if (method === 'groups.getById' || method === 'groups.get') options.onCommunityReadFailure?.({
+        method: method === 'groups.getById' ? 'GET_BY_ID' : 'EDITOR_LIST', reason,
+        ...(providerCode === undefined ? {} : { providerCode }),
+        ...(typeof httpStatus === 'number' && Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? { httpStatus } : {}),
+      });
+    };
+    if (!validToken(options.token)) { observe('TOKEN_INVALID'); return failure('AUTH', 'VK_RECONNECT_REQUIRED', 'Reconnect the VK account before publishing.'); }
+    if (!/^5\.\d{1,3}$/.test(apiVersion)) { observe('VERSION_INVALID'); return failure('PERMANENT', 'VK_API_VERSION', 'VK API version is not configured correctly on the server.'); }
     try {
       const body = new URLSearchParams({ ...params, access_token: options.token, v: apiVersion });
       const response = await fetchImpl(`https://api.vk.com/method/${method}`, {
         method: 'POST', redirect: 'error', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body,
         signal: AbortSignal.timeout(30_000),
       });
-      const payload = record(await response.json());
-      if (payload?.error) return apiFailure(record(payload.error)?.error_code, mutation, unknownOutcome);
+      let payload: Record<string, unknown> | null;
+      try { payload = record(await response.json()); }
+      catch { observe('INVALID_JSON', undefined, response.status); return mutation ? unknownOutcome() : unavailable(); }
+      if (payload?.error) {
+        const code = record(payload.error)?.error_code;
+        observe('PROVIDER_REJECTED', communityCode(code), response.status);
+        return apiFailure(code, mutation, unknownOutcome);
+      }
       if (response.ok && payload && Object.hasOwn(payload, 'response')) return { ok: true, result: payload.response };
+      observe(response.ok ? 'INVALID_ENVELOPE' : 'HTTP_REJECTED', undefined, response.status);
       return mutation ? unknownOutcome() : unavailable();
     } catch {
       // Raw transport errors may contain credentials, request bodies or signed upload URLs.
+      observe('TRANSPORT_FAILED');
       return mutation ? unknownOutcome() : unavailable();
     }
   };
@@ -60,30 +82,53 @@ export class VkCommunityValidationError extends Error {
   }
 }
 
-export async function validateVkCommunity(options: Transport & { communityId: string }): Promise<{ destinationId: string; displayName: string }> {
-  if (!validCommunity(options.communityId)) throw new VkCommunityValidationError(failure('VALIDATION', 'VK_COMMUNITY', 'Use a positive numeric VK community ID.'));
-  const result = await createApi(options)('groups.getById', { group_ids: options.communityId, fields: 'is_admin,admin_level' });
-  if (!result.ok) throw new VkCommunityValidationError(result);
+export async function validateVkCommunity(options: Transport & { communityId: string; oauthDiagnostic?: true }): Promise<{ destinationId: string; displayName: string }> {
+  let detail: CommunityDetail | undefined;
+  const report = (d: CommunityDetail) => {
+    // Opt in only at the OAuth callback. Never alter the publication path or log raw provider data.
+    if (options.oauthDiagnostic === true) {
+      try { console.warn(JSON.stringify({ event: 'VK_OAUTH_COMMUNITY_FAILURE', ...d })); } catch { /* diagnostic cannot change the auth outcome */ }
+    }
+  };
+  const reject = (result: Failure, d: CommunityDetail): never => { report(d); throw new VkCommunityValidationError(result); };
+  const groupDetail = (reason: CommunityReason): CommunityDetail => ({ method: 'GET_BY_ID', reason });
+  const listDetail = (reason: CommunityReason): CommunityDetail => ({ method: 'EDITOR_LIST', reason });
+  const call = createApi({ ...options, onCommunityReadFailure: d => { detail = d; } });
+  let phase: CommunityMethod = 'GET_BY_ID';
+  try {
+  if (!validCommunity(options.communityId)) reject(failure('VALIDATION', 'VK_COMMUNITY', 'Use a positive numeric VK community ID.'), groupDetail('INVALID_COMMUNITY_ID'));
+  const result = await call('groups.getById', { group_ids: options.communityId, fields: 'is_admin,admin_level' });
+  if (!result.ok) return reject(result, detail ?? groupDetail('INVALID_ENVELOPE'));
   const groups = record(result.result)?.groups;
   const group = Array.isArray(groups) && groups.length === 1 ? record(groups[0]) : null;
   if (!group || !validPositiveId(group.id) || String(group.id) !== options.communityId || !['group', 'page', 'event'].includes(String(group.type)) || group.deactivated !== undefined) {
-    throw new VkCommunityValidationError(failure('VALIDATION', 'VK_COMMUNITY', 'VK did not confirm the selected active community.'));
+    const reason: CommunityReason = !Array.isArray(groups) ? 'GROUPS_NOT_ARRAY' : !group ? 'GROUP_COUNT_INVALID' : !validPositiveId(group.id) || String(group.id) !== options.communityId ? 'GROUP_ID_MISMATCH' : !['group', 'page', 'event'].includes(String(group.type)) ? 'GROUP_TYPE_UNSUPPORTED' : 'GROUP_DEACTIVATED';
+    return reject(failure('VALIDATION', 'VK_COMMUNITY', 'VK did not confirm the selected active community.'), groupDetail(reason));
   }
   if (group.is_admin !== 1 || (group.admin_level !== 2 && group.admin_level !== 3)) {
-    // VK schema 5.199 makes these fields optional. Never reinterpret an explicit
-    // deny, partial role or malformed role as permission. Only their joint absence
-    // permits a different positive proof of the SAME editor/admin requirement.
-    if (Object.hasOwn(group, 'is_admin') || Object.hasOwn(group, 'admin_level')) throw new VkCommunityValidationError(failure('AUTH', 'VK_POST_PERMISSION', 'VK requires editor or administrator authority in the selected community.'));
-    // Official groups.get filter=editor includes editors and administrators.
-    // Omit user_id: proof must concern this token's current user, never a supplied owner.
-    const membership = await createApi(options)('groups.get', { filter: 'editor', extended: '0', count: '1000' });
-    if (!membership.ok) throw new VkCommunityValidationError(membership);
+    // Only joint absence permits the existing positive editor-list fallback.
+    if (Object.hasOwn(group, 'is_admin') || Object.hasOwn(group, 'admin_level')) {
+      const both = Object.hasOwn(group, 'is_admin') && Object.hasOwn(group, 'admin_level');
+      return reject(failure('AUTH', 'VK_POST_PERMISSION', 'VK requires editor or administrator authority in the selected community.'), groupDetail(both ? 'ROLE_NOT_EDITOR_ADMIN' : 'ROLE_PARTIAL'));
+    }
+    detail = undefined;
+    phase = 'EDITOR_LIST';
+    const membership = await call('groups.get', { filter: 'editor', extended: '0', count: '1000' });
+    if (!membership.ok) return reject(membership, detail ?? listDetail('INVALID_ENVELOPE'));
     const list = record(membership.result), items = list?.items, count = list?.count;
-    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || !Array.isArray(items) || items.length > 1000 || count < items.length || !items.every(validPositiveId) || new Set(items).size !== items.length || !items.includes(Number(options.communityId))) throw new VkCommunityValidationError(failure('AUTH', 'VK_POST_PERMISSION', 'VK did not confirm editor or administrator membership in the selected community.'));
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || !Array.isArray(items) || items.length > 1000 || count < items.length || !items.every(validPositiveId) || new Set(items).size !== items.length || !items.includes(Number(options.communityId))) {
+      const shape = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 && Array.isArray(items) && items.length <= 1000 && count >= items.length && items.every(validPositiveId) && new Set(items).size === items.length;
+      return reject(failure('AUTH', 'VK_POST_PERMISSION', 'VK did not confirm editor or administrator membership in the selected community.'), listDetail(shape ? 'EDITOR_TARGET_ABSENT' : 'EDITOR_LIST_INVALID'));
+    }
   }
-  // The account title is not a diagnostic, but an echoed token must not enter its public DTO either.
   const displayName = typeof group.name === 'string' && !group.name.includes(options.token) ? group.name.slice(0, 200) : 'VK';
-  return { destinationId: `-${options.communityId}`, displayName };
+  // The caller already rejects an empty name; retain the same acceptance outcome.
+  if (!displayName) report(groupDetail('EMPTY_DISPLAY_NAME'));
+  return { destinationId: '-'+options.communityId, displayName };
+  } catch (error) {
+    if (!(error instanceof VkCommunityValidationError)) report({ method: phase, reason: 'UNEXPECTED_VALIDATOR' });
+    throw error;
+  }
 }
 
 function uploadDestination(value: unknown, token: string): URL | null {

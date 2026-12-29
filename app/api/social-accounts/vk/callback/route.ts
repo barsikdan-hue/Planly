@@ -22,7 +22,7 @@ export async function GET(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams;
     if (query.has('error')) throw new VkOAuthError('AUTH', { stage: 'CALLBACK', reason: vkProviderFailureReason(query.get('error')) });
     const result = await completeVkOAuth(owner.id, { state: query.get('state') || '', code: query.get('code') || '', deviceId: query.get('device_id') || '' },
-      (token, communityId) => validateVkCommunity({ token, communityId }));
+      (token, communityId) => validateVkCommunity({ token, communityId, oauthDiagnostic: true }));
     return feedback(result);
   } catch (error) {
     if (error instanceof UnauthorizedError || error instanceof ForbiddenError) return vkApiError(error);
