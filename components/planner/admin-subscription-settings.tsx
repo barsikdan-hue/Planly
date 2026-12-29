@@ -22,9 +22,12 @@ function promo(raw:unknown) {
   return {id:string(x.id),code,discountPercent:integer(x.discountPercent,1,90),usesPerUser:integer(x.usesPerUser,1,10),validDays,createdAt,expiresAt,simulatedAmountKopeks:x.simulatedAmountKopeks===null?null:integer(x.simulatedAmountKopeks),active:bool(x.active),status:member(x.status,['ACTIVE','DISABLED','EXPIRED'] as const)};
 }
 type Promo=ReturnType<typeof promo>;
+// Only invoked on a user's explicit change request, never in the render path.
+const expiredAtAction=(row:Promo)=>Date.parse(row.expiresAt)<=Date.now();
 function promosPage(raw:unknown) {
   const x=record(raw);
-  return {promos:unique(list(x.promos,promo),p=>p.id),mode:member(x.mode,modes)};
+  // The parser runs when the GET response is received, not during render.
+  return {promos:unique(list(x.promos,promo),p=>p.id),mode:member(x.mode,modes),observedAt:Date.now()};
 }
 function trial(raw:unknown) {
   const x=record(raw), startsAt=date(x.startsAt),endsAt=date(x.endsAt);
@@ -120,6 +123,9 @@ export function AdminSubscriptionSettings() {
   }
   async function updatePromo(row:Promo,values:Partial<ReturnType<typeof promoValues>> & {active?:boolean}) {
     if(!promoWritable||!pv?.promos.some(item=>item.id===row.id))return;
+    // Expiration may pass after the last read. Recheck on the explicit click;
+    // the server remains the authority for an active, unexpired discount.
+    if(values.active===true&&expiredAtAction(row)){localError('Срок промокода истёк. Обнови данные перед изменением.');return;}
     const r=await mutation.run('/api/admin/promo-codes/'+encodeURIComponent(row.id),'PATCH',values,raw=>{
       const v=promo(record(raw).promo);
       if(v.id!==row.id||v.code!==row.code||Object.entries(values).some(([k,val])=>v[k as keyof Promo]!==val))throw new Error('Unconfirmed promo update');return v;
@@ -154,7 +160,7 @@ export function AdminSubscriptionSettings() {
       {pv?.mode==='UNAVAILABLE'&&<p>Реестр промокодов недоступен в текущем режиме.</p>}
       {pv?.mode==='TEST'&&<><p>Скидка не применяется к реальным платежам, пока приём платежей не подключён. Значение «Использований» — настройка на будущее; фактическое погашение кодов сейчас недоступно.</p><form aria-label="Создать промокод" className="admin-ops-toolbar" onSubmit={createPromo}><label>Новый промокод<input name="promoCode" autoComplete="off" maxLength={32} minLength={3} required value={promoCode} onChange={e=>setPromoCode(e.target.value)} disabled={!promoWritable}/></label><button type="submit" disabled={!promoWritable||!promoCode.trim()}>Создать промокод</button></form>
         {pv.promos.length===0?<p>Промокодов пока нет.</p>:<div className="admin-ops-row-list">{pv.promos.map(row=><article key={row.id}><div className="admin-ops-row-title"><h3>{row.code}</h3><span>{promoStatus[row.status]}</span></div><p>{row.discountPercent}% · до {row.usesPerUser} использований на человека · {row.validDays} дней от создания</p><p className="admin-ops-meta">Создан: {when(row.createdAt)} · срок до: {when(row.expiresAt)}</p>{row.simulatedAmountKopeks!==null&&<p className="admin-ops-meta">Расчётная цена со скидкой: {rub(row.simulatedAmountKopeks)} (не платёж)</p>}
-          {editId===row.id&&editDraft?<form aria-label={'Изменить '+row.code} onSubmit={e=>savePromo(e,row)}><NumberFields draft={editDraft} prefix="edit-" onChange={(key,value)=>setEditDraft(d=>d?{...d,[key]:value}:null)} disabled={!promoWritable}/><p className="admin-ops-meta">При изменении срока дата окончания пересчитывается от даты создания, не от сегодняшнего дня.</p><div className="admin-ops-toolbar"><button type="submit" disabled={!promoWritable}>Сохранить</button><button type="button" className="admin-ops-secondary" disabled={mutation.busy} onClick={()=>{setEditId(null);setEditDraft(null);}}>Отмена</button></div></form>:<div className="admin-ops-toolbar"><button type="button" disabled={!promoWritable} onClick={()=>{setEditId(row.id);setEditDraft(draftOf(row));}}>Изменить</button>{row.active?<button type="button" className="admin-ops-secondary" disabled={!promoWritable} onClick={()=>updatePromo(row,{active:false})}>Отключить</button>:row.status!=='EXPIRED'&&Date.parse(row.expiresAt)>Date.now()?<button type="button" className="admin-ops-secondary" disabled={!promoWritable} onClick={()=>updatePromo(row,{active:true})}>Включить настройку</button>:null}</div>}
+          {editId===row.id&&editDraft?<form aria-label={'Изменить '+row.code} onSubmit={e=>savePromo(e,row)}><NumberFields draft={editDraft} prefix="edit-" onChange={(key,value)=>setEditDraft(d=>d?{...d,[key]:value}:null)} disabled={!promoWritable}/><p className="admin-ops-meta">При изменении срока дата окончания пересчитывается от даты создания, не от сегодняшнего дня.</p><div className="admin-ops-toolbar"><button type="submit" disabled={!promoWritable}>Сохранить</button><button type="button" className="admin-ops-secondary" disabled={mutation.busy} onClick={()=>{setEditId(null);setEditDraft(null);}}>Отмена</button></div></form>:<div className="admin-ops-toolbar"><button type="button" disabled={!promoWritable} onClick={()=>{setEditId(row.id);setEditDraft(draftOf(row));}}>Изменить</button>{row.active?<button type="button" className="admin-ops-secondary" disabled={!promoWritable} onClick={()=>updatePromo(row,{active:false})}>Отключить</button>:row.status!=='EXPIRED'&&Date.parse(row.expiresAt)>pv.observedAt?<button type="button" className="admin-ops-secondary" disabled={!promoWritable} onClick={()=>updatePromo(row,{active:true})}>Включить настройку</button>:null}</div>}
         </article>)}</div>}
       </>}
     </section>

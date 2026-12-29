@@ -12,7 +12,17 @@ const compiled=ts.transpileModule(file,{reportDiagnostics:true,compilerOptions:{
 assert.equal(compiled.diagnostics?.filter(item=>item.category===ts.DiagnosticCategory.Error).length,0);
 let origin='https://accept.lentaro.ru',calls=[],respond,app;
 const win={location:{get origin(){return origin;}}};
-runInNewContext(compiled.outputText,{exports:output,require(id){if(id==='react')return hooks;if(id==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'fragment'};throw new Error(id);},window:win,Intl,Date,AbortController,setTimeout,clearTimeout,fetch:async(url,options)=>{calls.push({url,...options});return respond(url,options);},Response});
+const mockReact={...hooks,useSyncExternalStore(subscribe,getSnapshot,getServerSnapshot){
+  const [snapshot,setSnapshot]=hooks.useState(getServerSnapshot);
+  hooks.useEffect(()=>{
+    let active=true;
+    const sync=()=>{void Promise.resolve().then(()=>{if(active)setSnapshot(getSnapshot());});};
+    const unsubscribe=subscribe(sync);sync();
+    return()=>{active=false;unsubscribe();};
+  },[subscribe,getSnapshot]);
+  return snapshot;
+}};
+runInNewContext(compiled.outputText,{exports:output,require(id){if(id==='react')return mockReact;if(id==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'fragment'};throw new Error(id);},window:win,Intl,Date,AbortController,setTimeout,clearTimeout,fetch:async(url,options)=>{calls.push({url,...options});return respond(url,options);},Response});
 const {BillingStatus}=output;
 const fixture={mode:'READ_ONLY',paidThrough:null,emailVerified:true};
 const now=new Date('2026-12-29T05:10:00.000Z');

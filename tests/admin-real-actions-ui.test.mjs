@@ -7,7 +7,10 @@ import * as hooks from './helpers/planner-hook-harness.mjs';
 
 const jsx=(type,props,key)=>({type,props,key});
 let app, calls=[], respond;
-afterEach(()=>{app?.unmount();app=null;calls=[];});
+const fixtureClock=Date.parse('2026-12-29T05:10:00.000Z');
+let measuredNow=fixtureClock;
+class FixtureDate extends Date {static now(){return measuredNow;}}
+afterEach(()=>{app?.unmount();app=null;calls=[];measuredNow=fixtureClock;});
 function load(name,cache=new Map()) {
   if(cache.has(name))return cache.get(name);
   const output={};cache.set(name,output);
@@ -20,7 +23,7 @@ function load(name,cache=new Map()) {
     if(id==='next/navigation')return {useSearchParams:()=>new URLSearchParams(''),useRouter:()=>({})};
     if(id.startsWith('./'))return load(id.slice(2)+(id.endsWith('data')?'.ts':'.tsx'),cache);
     throw new Error('Unexpected import '+id);
-  },fetch:async(url,options)=>{calls.push({url,...options});return respond(url,options);},AbortController,URLSearchParams,Intl,Date,BigInt,Response,setTimeout,clearTimeout,performance});
+  },fetch:async(url,options)=>{calls.push({url,...options});return respond(url,options);},AbortController,URLSearchParams,Intl,Date:FixtureDate,BigInt,Response,setTimeout,clearTimeout,performance});
   return output;
 }
 function expand(node){
@@ -173,4 +176,27 @@ test('refresh from measured subscription state to unavailable removes previously
   assert.match(visible(),/Реестр пробного доступа недоступен/);
   assert.doesNotMatch(visible(),/DEMO10|Доступ действует|Промокодов пока нет|Выдач пробного доступа пока нет/);
   assert.equal(all(tree(),n=>n.type==='form').length,0);
+});
+
+test('promo re-enable uses the measured response time and rechecks expiry at the explicit click',async()=>{
+  const {AdminSubscriptionSettings}=load('admin-subscription-settings.tsx');
+  const inactive={...promo,active:false,status:'DISABLED',simulatedAmountKopeks:null};
+  mount(AdminSubscriptionSettings,{},(url,options)=>{
+    assert.equal(options.method,'GET');
+    if(url.endsWith('/subscription-settings'))return json({settings,mode:'TEST'});
+    if(url.endsWith('/promo-codes'))return json({promos:[inactive],mode:'TEST'});
+    if(url.endsWith('/trials'))return json({trials:[],mode:'TEST'});
+    if(url.endsWith('/users'))return json({users});
+    throw new Error(url);
+  });
+  await app.settle();
+  const enable=get('button','Включить настройку');assert.ok(enable);
+  measuredNow=Date.parse(inactive.expiresAt);
+  // A render is not a new measurement. The explicit action must still reject
+  // an expired code, never issue a stale PATCH, then require a fresh read.
+  app.render();assert.ok(get('button','Включить настройку'));
+  enable.props.onClick();await app.settle();
+  assert.match(visible(),/Срок промокода истёк/);assert.ok(calls.every(call=>call.method==='GET'));
+  get('button','Обновить').props.onClick();await app.settle();
+  assert.ok(!get('button','Включить настройку'));
 });

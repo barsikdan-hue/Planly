@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { BillingAccess } from '../../lib/contracts/billing';
 
 const date = new Intl.DateTimeFormat('ru-RU', {
@@ -8,6 +8,12 @@ const date = new Intl.DateTimeFormat('ru-RU', {
 });
 const money = new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:2,maximumFractionDigits:2});
 const acceptOrigin='https://accept.lentaro.ru';
+// Origin cannot change within the same document. Hydration uses a false
+// server snapshot, then React reads the actual browser origin without an
+// effect-driven setState. The API independently enforces identity and mode.
+const subscribeOrigin=()=>()=>{};
+const clientOrigin=()=>typeof window!=='undefined'&&window.location.origin===acceptOrigin;
+const serverOrigin=()=>false;
 type Quote={originalAmountKopeks:number;quotedAmountKopeks:number;discountPercent:number;usesPerUser:number;validUntil:string};
 function parseQuote(raw:unknown):Quote {
   if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid quote');
@@ -40,19 +46,14 @@ export function BillingStatus({ access, now, testMode, promoEligible=false }: {
   const trialEnd = trial && access?.trialThrough ? new Date(access.trialThrough) : null;
   const title = !access ? 'Статус доступа недоступен' : owner ? 'Доступ владельца'
     : active ? (testMode?'Проверочный период действует':'Подписка активна') : trial ? 'Пробный доступ' : testMode?'Проверочный доступ не действует':'Оплаченный доступ не действует';
-  const [onAccept,setOnAccept]=useState(false);
+  const onAccept=useSyncExternalStore(subscribeOrigin,clientOrigin,serverOrigin);
   const [code,setCode]=useState('');
   const [quote,setQuote]=useState<Quote|null>(null);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const request=useRef<AbortController|null>(null);
   const mayQuote=testMode&&promoEligible&&onAccept&&!owner&&access?.emailVerified===true;
-  useEffect(()=>{
-    // This is a presentation gate only. The API independently checks the
-    // exact accept origin, mode, user/session and manual-access eligibility.
-    setOnAccept(window.location.origin===acceptOrigin);
-    return()=>{request.current?.abort();request.current=null;};
-  },[]);
+  useEffect(()=>()=>{request.current?.abort();request.current=null;},[]);
   function changeCode(value:string) {
     request.current?.abort();request.current=null;
     setBusy(false);setCode(value);setQuote(null);setError('');
