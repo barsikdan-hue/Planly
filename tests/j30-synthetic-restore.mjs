@@ -73,17 +73,25 @@ async function fixtureIdentity(name, db) {
 
 function expectedJournal() {
   const journal = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8'));
-  assert.equal(journal.entries.length, 30, 'This rehearsal covers J30 only');
+  assert.ok([31,33].includes(journal.entries.length), 'Exact J31 or combined J33 only');
   const rows = journal.entries.map((e, i) => {
     assert.equal(e.idx, i);
     assert.match(e.tag, /^\d{4}_[a-z0-9_]+$/);
     return { id: i + 1, hash: sha(readFileSync('drizzle/' + e.tag + '.sql')),
       created_at: String(e.when) };
   });
-  assert.deepEqual(rows.slice(-2).map(x => [x.hash, x.created_at]), [
+  assert.deepEqual(rows.slice(28,30).map(x => [x.hash, x.created_at]), [
     ['2a248f44d4d5f98a6d18c1d590f3689723146dad25bffedfcc0ef3564aac96f6', '1798486780787'],
     ['7614624de191c0e2a6e4c730858bfbbc542664b9a2b28bc9046efd5c16c46255', '1798486857686'],
   ], 'Exact J30 expiration migration pins');
+  const subscription = ['acbf5e5ef35371beaa6ec25169f5e5cfb68e6b2519aacb5d5829c61c43b7c749','1798520324599'];
+  const vk = [
+    ['0e2e9c4c706e1f221a9df88879965b7f752ecc011669dd059db656e0857d6778','1798520324597'],
+    ['4a96651844f4fd16783eac18726968ee00b08ec3360ab872bcead00ef91cb117','1798520324598'],
+  ];
+  assert.deepEqual(rows.slice(30).map(x=>[x.hash,x.created_at]),rows.length===31?[subscription]:[...vk,subscription], 'Exact TEST subscription and optional VK migration pins');
+  const tags=journal.entries.slice(30).map(e=>e.tag);
+  assert.deepEqual(tags,rows.length===31?['0032_admin_subscription_controls']:['0030_vk_video_publication_stages','0031_vk_video_mutation_intents','0032_admin_subscription_controls']);
   return rows;
 }
 
@@ -92,7 +100,7 @@ async function snapshot(db, expected) {
   const journal = (await db.query('SELECT id, hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY id')).rows;
   assert.deepEqual(journal, expected, 'Migration journal differs from exact source');
   const tables = (await db.query("SELECT table_schema AS schema, table_name AS name FROM information_schema.tables WHERE table_schema IN ('public','drizzle') AND table_type='BASE TABLE' ORDER BY table_schema,table_name")).rows;
-  assert.equal(tables.length, 39, 'J30 public + migration journal tables');
+  assert.equal(tables.length, expected.length===31?42:44, 'J31/J33 public + migration journal tables');
   const records = [];
   for (const { schema, name } of tables) {
     const { rows } = await db.query('SELECT row_to_json(t)::text AS row FROM ' + ident(schema) + '.' + ident(name) + ' t');
@@ -109,14 +117,18 @@ async function snapshot(db, expected) {
   assert.deepEqual(sequences.find(s => s.sequence === 'public.billing_invoices_inv_id_seq'),
     { sequence: 'public.billing_invoices_inv_id_seq', last_value: '7', is_called: false }, 'Synthetic invoice sequence state');
   const expectedCounts = { 'public.users': 2, 'public.library_items': 1, 'public.posts': 1,
-    'public.shared_library_items': 1, 'public.admin_audit_events': 1 };
+    'public.shared_library_items': 1, 'public.admin_audit_events': 2,
+    'public.test_subscription_settings':1, 'public.test_promo_codes':1, 'public.test_trial_grants':1 };
   for (const row of records) {
-    assert.equal(row.count, row.table === 'drizzle.__drizzle_migrations' ? 30 : (expectedCounts[row.table] ?? 0),
+    assert.equal(row.count, row.table === 'drizzle.__drizzle_migrations' ? expected.length : (expectedCounts[row.table] ?? 0),
       'Unexpected fixture data in ' + row.table);
   }
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.users WHERE email LIKE '%@example.invalid' AND password_hash IS NULL")).rows[0].n, 2, 'Synthetic passwordless identities');
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.shared_library_items WHERE expires_at='2030-01-01T00:00:00Z'")).rows[0].n, 1, 'Synthetic shared expiry');
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.admin_audit_events WHERE action='LIBRARY_EXPIRE' AND reason='CATALOG_EXPIRY'")).rows[0].n, 1, 'Synthetic admin audit');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.test_subscription_settings WHERE id=1 AND trial_days=7 AND discount_percent=10 AND uses_per_user=1 AND valid_days=30")).rows[0].n,1,'Synthetic TEST settings');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.test_promo_codes WHERE code='DR-TEST' AND discount_percent=10 AND uses_per_user=1 AND valid_days=30 AND active AND expires_at='2030-01-31T00:00:00Z'")).rows[0].n,1,'Synthetic TEST promo');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.test_trial_grants WHERE user_id='dr-agent' AND granted_days=7 AND ends_at='2030-01-08T00:00:00Z'")).rows[0].n,1,'Synthetic TEST trial');
   return { journal, records, sequences };
 }
 
@@ -162,7 +174,7 @@ try {
   run('pnpm', ['db:migrate'], { PATH: process.env.PATH, HOME: process.env.HOME,
     CI: 'true', NODE_ENV: 'test', DATABASE_URL: dbUrl(source) }, undefined, 60000);
 
-  stage = 'seed passwordless synthetic J30 records';
+  stage = 'seed passwordless synthetic J31/J33 records';
   const before = await withDb(source, async db => {
     // Nothing from the ordinary fixture is copied. No credentials, real
     // media, social accounts, sessions, invoices, or external provider calls.
@@ -171,6 +183,10 @@ try {
       + "INSERT INTO public.shared_library_items(id,source_id,expires_at) VALUES ('00000000-0000-4000-8000-000000000001','dr-library','2030-01-01T00:00:00Z');"
       + "INSERT INTO public.posts(id,user_id,title,base_text) VALUES ('dr-draft','dr-agent','Synthetic draft','Synthetic draft body');"
       + "INSERT INTO public.admin_audit_events(operation_id,actor_ref,subject_ref,action,reason,outcome) VALUES ('00000000-0000-4000-8000-000000000002',repeat('a',64),repeat('b',64),'LIBRARY_EXPIRE','CATALOG_EXPIRY','DB_COMMITTED');"
+      + "INSERT INTO public.test_subscription_settings(id) VALUES (1);"
+      + "INSERT INTO public.test_promo_codes(id,code,discount_percent,uses_per_user,valid_days,created_at,expires_at) VALUES ('00000000-0000-4000-8000-000000000003','DR-TEST',10,1,30,'2030-01-01T00:00:00Z','2030-01-31T00:00:00Z');"
+      + "INSERT INTO public.test_trial_grants(user_id,starts_at,ends_at,granted_days) VALUES ('dr-agent','2030-01-01T00:00:00Z','2030-01-08T00:00:00Z',7);"
+      + "INSERT INTO public.admin_audit_events(operation_id,actor_ref,subject_ref,action,reason,outcome) VALUES ('00000000-0000-4000-8000-000000000004',repeat('a',64),repeat('c',64),'PROMO_CREATE','OWNER_REQUEST','DB_COMMITTED');"
       + "SELECT setval('public.billing_invoices_inv_id_seq',7,false);");
     return snapshot(db, expected);
   });
@@ -187,7 +203,7 @@ try {
   const after = await withDb(target, db => snapshot(db, expected));
   assert.deepEqual(after, before, 'Restored logical data differs from source');
   assert.deepEqual(await withDb(source, db => snapshot(db, expected)), before, 'Source changed during backup/restore');
-  result = { status: 'SYNTHETIC_J30_LOGICAL_RESTORE_PASS', migrations: expected.length,
+  result = { status: 'SYNTHETIC_TEST_SUBSCRIPTION_LOGICAL_RESTORE_PASS', migrations: expected.length,
     tables: before.records.length, sequences: before.sequences.length, schema_sha256: sha(schema),
     dump_sha256: sha(dump), archive_bytes: dump.length, same_disposable_server: true,
     actual_accept_data_restored: false, whole_vps_recovery_proven: false };
@@ -195,10 +211,10 @@ try {
   const code = /^[A-Z0-9_]+$/.test(error?.code ?? '') ? error.code : 'FAILED';
   // Report only an allow-listed label, never arbitrary assertion text/diffs.
   const assertion = code === 'ERR_ASSERTION' && [
-    'Migration journal differs from exact source', 'J30 public + migration journal tables',
+    'Migration journal differs from exact source', 'J31/J33 public + migration journal tables',
     'Exact J30 sequence count', 'Both sequence states covered', 'Synthetic invoice sequence state',
     'Unexpected fixture data in ', 'Synthetic passwordless identities',
-    'Synthetic shared expiry', 'Synthetic admin audit', 'Schema-only definition mismatch',
+    'Synthetic shared expiry', 'Synthetic admin audit','Synthetic TEST settings','Synthetic TEST promo','Synthetic TEST trial', 'Schema-only definition mismatch',
     'Restored logical data differs from source', 'Source changed during backup/restore',
   ].find(label => typeof error?.message === 'string' && error.message.startsWith(label));
   failure = { stage, code, ...(assertion ? { assertion } : {}) };
@@ -212,7 +228,7 @@ try {
 }
 
 if (failure) {
-  console.error('SYNTHETIC_J30_LOGICAL_RESTORE_FAIL ' + JSON.stringify(failure));
+  console.error('SYNTHETIC_TEST_SUBSCRIPTION_LOGICAL_RESTORE_FAIL ' + JSON.stringify(failure));
   process.exitCode = 1;
 } else {
   console.log(JSON.stringify({ ...result, cleanup: true, elapsed_ms: Date.now() - began }));
