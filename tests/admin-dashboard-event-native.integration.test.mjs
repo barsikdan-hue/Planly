@@ -1,26 +1,25 @@
 // Compare consecutive real GET snapshots against independently maintained
-// expected counters on a fresh PostgreSQL 17 J30 database in the existing
+// expected counters on a fresh PostgreSQL 17 J30/J31 database in the existing
 // disposable CI fixture. No HTTP server, worker, provider, live users, or
 // application DB writes. The exact owner route executes in-process.
 // The existing dashboard-readonly-native.mjs covers adversarial snapshots;
 // this regression specifically proves events change the visible metrics.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { requireDisposableFixture } from './helpers/disposable-fixture.mjs';
 
-const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+import { readPinnedDashboardJournal } from './helpers/admin-dashboard-journal-pin.mjs';
 const namePattern = /^dashboard_event_[a-f0-9]{32}$/;
 const moscowDay = date => new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(date);
 const clockSql = "select now() as now, date_trunc('month',now() at time zone 'Europe/Moscow') at time zone 'Europe/Moscow' as month";
 
-test('native J30 dashboard: real event transitions, correlated health receipt, and unknowns', { timeout: 120000 }, async () => {
+test('native exact J30/J31 dashboard: real event transitions, correlated health receipt, and unknowns', { timeout: 120000 }, async () => {
   // Read-only independent fixture proof BEFORE creating our own empty DB.
   await requireDisposableFixture();
   const base = new URL(process.env.DATABASE_URL);
@@ -62,12 +61,13 @@ test('native J30 dashboard: real event transitions, correlated health receipt, a
     pool=new Pool({connectionString:url.toString(),max:1,connectionTimeoutMillis:2500,statement_timeout:15000});
     const identity=(await q("select current_database() as db, current_user::text as role, inet_server_addr()::text as addr, inet_server_port() as port, d.oid::text as oid, pg_catalog.shobj_description(d.oid,'pg_database') as marker, (select count(*)::int from pg_tables where schemaname='public') as objects from pg_database d where d.datname=current_database()")).rows[0];
     assert.deepEqual(identity,{db:dbname,role:'planly_test_runner',addr:controlIdentity.addr,port:controlIdentity.port,oid,marker,objects:0});
-    step='exact J30 migrations';
-    const journal=JSON.parse(readFileSync('drizzle/meta/_journal.json','utf8')).entries;
-    assert.equal(journal.length,30);
+    step='exact pinned J30/J31 migrations';
+    const pinned=readPinnedDashboardJournal();
     await migrate(drizzle(pool), { migrationsFolder:'./drizzle' });
     const applied=(await q('select id,hash,created_at::text from drizzle.__drizzle_migrations order by id')).rows;
-    assert.deepEqual(applied,journal.map((entry,i)=>({id:i+1,hash:sha(readFileSync('drizzle/'+entry.tag+'.sql')),created_at:String(entry.when)})));
+    assert.deepEqual(applied,pinned.expectedRows);
+    const tables=(await q("select count(*)::int as n from pg_tables where schemaname='public'")).rows[0].n;
+    assert.equal(tables,pinned.version===30?38:41,'exact public-table count');
     const {now,month}=(await q(clockSql)).rows[0];
     const day = moscowDay(now), monthDay = moscowDay(month);
     const date=ms=>new Date(now.getTime()+ms);
