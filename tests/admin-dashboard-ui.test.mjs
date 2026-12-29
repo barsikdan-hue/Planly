@@ -13,7 +13,8 @@ const source = readFileSync(new URL('../components/planner/admin-dashboard.tsx',
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
 let stubFetch = () => { throw new Error('Unconfigured fixture fetch'); };
 const fixtureNow = Date.parse('2026-12-25T09:00:01.000Z');
-class FixtureDate extends Date { static now() { return fixtureNow; } }
+let deviceNow = fixtureNow, monotonicNow = 0;
+class FixtureDate extends Date { static now() { return deviceNow; } }
 const statusExports = {};
 const statusSource = readFileSync(new URL('../lib/contracts/admin-dashboard-status.ts', import.meta.url), 'utf8');
 const statusOutput = ts.transpileModule(statusSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -25,11 +26,11 @@ runInNewContext(output, {
     if (name === 'next/link') return { __esModule: true, default: 'a' };
     if (name === '../../lib/contracts/admin-dashboard-status') return statusExports;
     throw new Error('Unexpected import: ' + name);
-  }, fetch: (...args) => stubFetch(...args), AbortController, setTimeout, clearTimeout, Intl, Date: FixtureDate, BigInt, Response,
+  }, fetch: (...args) => stubFetch(...args), AbortController, setTimeout, clearTimeout, Intl, Date: FixtureDate, BigInt, Response, crypto: globalThis.crypto, performance: { now: () => monotonicNow },
 });
 const { AdminDashboard } = exported;
 let app;
-afterEach(() => app?.unmount());
+afterEach(() => { app?.unmount(); deviceNow = fixtureNow; monotonicNow = 0; });
 const expand = node => {
   if (Array.isArray(node)) return node.map(expand);
   if (!node || typeof node !== 'object') return node;
@@ -58,12 +59,17 @@ const valid = (mode = 'TEST') => ({
   publications:{scope:'CURRENT_DATABASE_UNCLASSIFIED',dispatchBlocked:false,currentFailedTargets:1,ambiguousTargets:2,scopeAnomalyTargets:1,reconnectTargets:3,billingHoldTargets:0,publishingTargets:0,unresolvedPublishingTargets:4,recordedReceiptTargets:24,diagnosticsNonAdditive:true,dueNowPendingTargets:2,overduePendingTargets:1,duePendingWhileBlocked:null,overdueThresholdMinutes:15,undatedCurrentFailedTargets:0,historyBasis:'CURRENT_TARGET_SNAPSHOT_INDEPENDENT_EARLIEST_VALID_RECEIPT_AND_LATEST_CURRENT_FAILURE_ATTEMPT',history:Array.from({length:7},(_,i)=>({dayMoscow:`2026-12-${19+i}`,recordedSuccessfulTargets:i,currentFailedTargetsByLastAttempt:i===6?1:0,historicalFailedTargets:null})),externallyVerified:false},
   analytics:{conversion:null,retention:null},
 });
-function init(respond) {
+function init(respond, receipt = true) {
   const calls=[];
   stubFetch = async (url, options) => {
     calls.push({url,method:options?.method,cache:options?.cache,credentials:options?.credentials});
     assert.equal(url,'/api/admin/dashboard');assert.equal(options?.method,'GET');assert.equal(options?.cache,'no-store');assert.equal(options?.credentials,'same-origin');
-    return respond();
+    const response = await respond(options);
+    if (receipt && response.status === 200) {
+      const id = options?.headers?.['x-lentaro-dashboard-receipt'];
+      if (id) response.headers.set('x-lentaro-dashboard-receipt', `${id};${new Date(fixtureNow).toISOString()}`);
+    }
+    return response;
   };
   app=hooks.createHarness(()=>AdminDashboard());app.render();return calls;
 }
@@ -194,4 +200,26 @@ test('stale or future sample and failed refresh are unknown, not current web/DB 
   assert.match(visible(status),/База данных Не подтверждено/);
   assert.doesNotMatch(visible(tree()),/PRIVATE_SYNTHETIC_DETAIL|База данных Отвечала при снимке/);
   assert.equal(kpis().length,0);assert.equal(calls.length,2);
+});
+
+
+test('dashboard uses same-response server time, not the owner device clock in either direction', async () => {
+  for (const skew of [-3000, 60_000]) {
+    deviceNow = fixtureNow + skew;
+    init(() => Response.json(valid())); await app.settle();
+    assert.equal(one(n => n.props?.['data-admin-system-status']).props['data-status-sample'], 'FRESH');
+    app.unmount();
+  }
+});
+
+test('missing or replayed receipt and a slow delivery cannot make old diagnostics fresh', async () => {
+  const sampleState = () => one(n => n.props?.['data-admin-system-status']).props['data-status-sample'];
+  for (const stamp of [null, `11111111-1111-4111-8111-111111111111;${new Date(fixtureNow).toISOString()}`]) {
+    init(() => Response.json(valid(), { headers: stamp ? { 'x-lentaro-dashboard-receipt': stamp } : {} }), false);
+    await app.settle(); assert.equal(sampleState(), 'UNKNOWN'); assert.equal(kpis().length, 4); app.unmount();
+  }
+  // 43,999 ms old at the server + bounded 1,001 ms transport = 45s, stale.
+  const near = valid(); near.asOf = new Date(fixtureNow - 43999).toISOString();
+  init(() => { monotonicNow += 1001; return Response.json(near); }); await app.settle();
+  assert.equal(sampleState(), 'STALE');
 });

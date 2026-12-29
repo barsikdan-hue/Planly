@@ -179,13 +179,20 @@ try {
     assert.equal(response.status,expected);
     assert.equal(response.headers.get('cache-control'),'private, no-store');
     assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+    const receipt = response.headers.get('x-lentaro-dashboard-receipt');
     const body=await response.json();
+    const id = headers['x-lentaro-dashboard-receipt'];
+    if (expected === 200 && id) {
+      assert.ok(receipt?.startsWith(`${id};`));
+      assert.ok(Date.parse(receipt.slice(id.length + 1)) >= Date.parse(body.asOf));
+    } else assert.equal(receipt, null);
     const raw=JSON.stringify(body);
     for(const forbidden of ['@example.test','SYNTHETIC PRIVATE','synthetic-remote','owner-token','dashboard_seed','dashboard_reader','provider_error_code']) assert.ok(!raw.includes(forbidden));
     return body;
   }
   try {
-    await request(undefined,401); await request('wrong-token',401);
+    const correlated = { 'x-lentaro-dashboard-receipt': '89012345-1234-4123-a123-123456789012' };
+    await request(undefined,401,'',correlated); await request('wrong-token',401);
     await request('stale-token',401); await request('expired-token',401);
     await request('blocked-token',401); await request('user-token',403); await request('other-token',403);
     await request('case-variant-token',403);
@@ -194,7 +201,7 @@ try {
     await request('owner-token',403,'?mode=LIVE');
     await request('owner-token',403,'',{'x-user-id':'a'});
     record('route authorization, exact owner, stale/expired/blocked sessions and forced scope rejected');
-    const test=await request('owner-token',200);
+    const test=await request('owner-token',200,'',correlated);
     assert.equal(test.users.scope,'CURRENT_DATABASE_UNCLASSIFIED'); assert.equal(test.users.registered,3);
     assert.equal(test.users.createdThisMonth,2); assert.equal(test.monthStartMoscow,moscow(month));
     assert.equal(test.billing.mode,'TEST'); assert.equal(test.billing.recordedActivePaidUsers,2);

@@ -56,6 +56,22 @@ function timestamp(value: unknown): number | null {
   return Number.isFinite(time) && new Date(time).toISOString() === value ? time : null;
 }
 
+// A per-GET correlation id (not an auth token) binds the timestamp written
+// after the query to this request. A cached reply cannot supply the new id.
+export const DASHBOARD_RECEIPT_HEADER = 'x-lentaro-dashboard-receipt';
+const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export function dashboardResponseReceipt(id: string | null, completedAt: Date): string | null {
+  return id && requestIdPattern.test(id) ? `${id};${completedAt.toISOString()}` : null;
+}
+export function dashboardStatusOnReceipt(snapshot: unknown, id: string | null, receipt: string | null, elapsedMs: number): AdminDashboardStatus {
+  if (!id || !requestIdPattern.test(id) || !receipt?.startsWith(`${id};`) || !Number.isFinite(elapsedMs) || elapsedMs < 0) return unknown();
+  const completed = timestamp(receipt.slice(id.length + 1)), sampled = timestamp(record(snapshot)?.asOf);
+  if (completed === null || sampled === null || sampled > completed) return unknown();
+  // The full monotonic round trip overestimates subsequent delivery time.
+  // Favour a stale label at the boundary, never spend freshness twice.
+  return deriveAdminDashboardStatus(snapshot, completed + Math.ceil(elapsedMs));
+}
+
 export function deriveAdminDashboardStatus(snapshot: unknown, nowMs: number): AdminDashboardStatus {
   const root = record(snapshot), p = record(root?.publications), b = record(root?.billing);
   if (!root || !p || !b || !Number.isSafeInteger(nowMs) || root.timeZone !== 'Europe/Moscow') return unknown();

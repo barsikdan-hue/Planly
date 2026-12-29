@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
-import { deriveAdminDashboardStatus, type AdminDashboardStatus } from '../../lib/contracts/admin-dashboard-status';
+import { DASHBOARD_RECEIPT_HEADER, dashboardStatusOnReceipt, deriveAdminDashboardStatus, type AdminDashboardStatus } from '../../lib/contracts/admin-dashboard-status';
 
 const MOSCOW = 'Europe/Moscow';
 const numberFormat = new Intl.NumberFormat('ru-RU');
@@ -75,7 +75,10 @@ const unavailableStatus = deriveAdminDashboardStatus(null, 0);
 
 async function readDashboard(signal: AbortSignal): Promise<LoadState> {
   try {
-    const response = await fetch('/api/admin/dashboard', { method: 'GET', cache: 'no-store', credentials: 'same-origin', signal });
+    const id = globalThis.crypto?.randomUUID?.() ?? null;
+    const start = globalThis.performance?.now() ?? NaN;
+    const response = await fetch('/api/admin/dashboard', { method: 'GET', cache: 'no-store', credentials: 'same-origin', signal,
+      headers: id ? { [DASHBOARD_RECEIPT_HEADER]: id } : undefined });
     if (response.status === 401) return { kind: 'unauthorized' };
     if (response.status === 403) return { kind: 'forbidden' };
     if (response.status !== 200) return { kind: 'error' };
@@ -83,7 +86,7 @@ async function readDashboard(signal: AbortSignal): Promise<LoadState> {
     const data = parseDashboard(raw);
     // Derive only from this successful owner aggregate. Never store raw data
     // or reuse a previous response as a current status after a failed request.
-    return { kind: 'ready', data, status: deriveAdminDashboardStatus(raw, Date.now()) };
+    return { kind: 'ready', data, status: dashboardStatusOnReceipt(raw, id, response.headers.get(DASHBOARD_RECEIPT_HEADER), (globalThis.performance?.now() ?? NaN) - start) };
   } catch { return { kind: 'error' }; }
 }
 

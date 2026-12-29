@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveAdminDashboardStatus, DASHBOARD_STATUS_FRESHNESS_MS } from '../lib/contracts/admin-dashboard-status.ts';
+import { deriveAdminDashboardStatus, DASHBOARD_STATUS_FRESHNESS_MS, dashboardResponseReceipt, dashboardStatusOnReceipt } from '../lib/contracts/admin-dashboard-status.ts';
 
 const now = Date.parse('2026-12-25T06:00:00.000Z');
 const sample = (overrides:Record<string,unknown> = {}, publication:Record<string,unknown> = {}, billing:Record<string,unknown> = {}) => ({
@@ -135,4 +135,21 @@ test('unavailable billing configuration cannot supply a billing mode or expected
   assert.equal(view.dispatch,'GUARD_BLOCKED');
   assert.equal(view.exactGuardModeKnown,false);
   assert.equal(view.worker,'UNKNOWN_NO_VERIFIED_BRIDGE');
+});
+
+
+test('only a bound valid server receipt can establish age; future or invalid DTO is never freshened by latency', () => {
+  const id = '89012345-1234-4123-a123-123456789012';
+  const receipt = dashboardResponseReceipt(id, new Date(now));
+  assert.equal(receipt, `${id};${new Date(now).toISOString()}`);
+  assert.equal(dashboardResponseReceipt('untrusted arbitrary header', new Date(now)), null);
+  for (const [rtt, sampleState] of [[43_999, 'FRESH'], [44_000, 'STALE']] as const)
+    assert.equal(dashboardStatusOnReceipt(sample(), id, receipt, rtt).sample, sampleState);
+  for (const outcome of [
+    dashboardStatusOnReceipt(sample({asOf:new Date(now+1).toISOString()}), id, receipt, 2500),
+    dashboardStatusOnReceipt(sample({}, {diagnosticsNonAdditive:false}), id, receipt, 0),
+    dashboardStatusOnReceipt(sample(), id, `${id};yesterday`, 0),
+    dashboardStatusOnReceipt(sample(), id, receipt, Number.NaN),
+    dashboardStatusOnReceipt(sample(), id, receipt, -1),
+  ]) assert.equal(outcome.sample, 'UNKNOWN');
 });
