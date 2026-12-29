@@ -22,7 +22,7 @@ export const subscriptionJson = (data: unknown, status = 200) => Response.json(d
 export function subscriptionError(error: unknown): Response {
   if (error instanceof UnauthorizedError) return subscriptionJson({error:'Войди в Lentaro.'},401);
   if (error instanceof ForbiddenError) return subscriptionJson({error:'Действие недоступно.'},403);
-  if (error instanceof SubscriptionUnavailable) return subscriptionJson({error:'Управление пробным доступом доступно только в TEST accept.'},503);
+  if (error instanceof SubscriptionUnavailable) return subscriptionJson({error:'Настройки доступны на площадке предварительной приёмки. Приём платежей не подключён.'},503);
   if (error instanceof SubscriptionNotFound) return subscriptionJson({error:'Запись не найдена.'},404);
   if (error instanceof SubscriptionConflict) return subscriptionJson({error:'Код уже существует, пробный период уже выдавался или есть платёжная история.'},409);
   if (error instanceof SubscriptionInputError || error instanceof SyntaxError) return subscriptionJson({error:'Проверь данные запроса.'},422);

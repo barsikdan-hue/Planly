@@ -24,3 +24,9 @@ test('trial is separate from paid entitlement and respects worker publication du
  const access=text('lib/server/billing/access.ts');assert.match(access,/testTrialGrants/);assert.match(access,/mode:\s*'TRIAL'/);assert.match(access,/trialCovers/);assert.match(access,/subscriptionMode\(\).*'TEST'/s);
  assert.match(text('lib/server/billing/access-summary.ts'),/trialThrough/);assert.match(text('components/account/billing-status.tsx'),/TRIAL/);
 });
+
+test('quote route uses read-only transaction and exact authenticated session, no quota or ledger mutation',()=>{
+ const source=text('lib/server/billing/promo-quote.ts');assert.match(text('app/api/billing/promo-quote/route.ts'),/promo-quote\.ts/);
+ assert.match(source,/accessMode:\s*'read only'/);assert.match(source,/isolationLevel:\s*'repeatable read'/);assert.match(source,/sessionTokenHash\(rawToken\)/);assert.match(source,/eq\(sessions.sessionVersion,users.sessionVersion\)/);assert.match(source,/actor.role!=='USER'/);assert.match(source,/!actor.verifiedAt/);assert.match(source,/hasManualAccess\(actor,actor.now\)/);assert.match(source,/validPromoQuoteRequest/);
+ assert.doesNotMatch(source,/\.(?:insert|update|delete)\(|createMonthlyInvoice\(|confirmPayment\(|fetch\(|console\./);
+});

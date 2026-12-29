@@ -33,3 +33,20 @@ test('mutations require exact origin, JSON, CSRF header and reject forged select
  assert.equal(m.validSubscriptionMutationRequest(make(),origin),true);
  for(const request of [make({origin:'https://evil.test'}),make({'sec-fetch-site':'cross-site'}),make({'x-planly-admin-subscription':'0'}),make({'content-type':'text/plain'}),make({'x-user-id':'forged'}),make({},origin+'/api/admin/promo-codes?ownerId=forged')])assert.equal(m.validSubscriptionMutationRequest(request,origin),false);
 });
+
+test('quote uses persisted discount and explicit unexpired eligibility without redeem or payment',async()=>{
+ const m=await rules(); assert.equal(typeof m.parsePromoQuote,'function','quote input validator missing'); assert.equal(typeof m.quotePersistedPromo,'function','quote rule missing');
+ assert.deepEqual(m.parsePromoQuote({code:' welcome-10 '}),{code:'WELCOME-10'});
+ for(const body of [{},{code:'bad space'},{code:'AB'},{code:'GOOD',userId:'other'},{code:'GOOD',amountKopeks:1}])assert.throws(()=>m.parsePromoQuote(body),/SUBSCRIPTION_INPUT_INVALID/);
+ const row={active:true,expiresAt:m.addUtcDays(at,30),discountPercent:10,usesPerUser:1};
+ const quote=m.quotePersistedPromo(row,at,100000,'TEST');
+ assert.deepEqual(quote,{originalAmountKopeks:100000,quotedAmountKopeks:90000,discountPercent:10,usesPerUser:1,validUntil:row.expiresAt.toISOString(),paymentAvailable:false,redemptionAvailable:false,usageEnforced:false});
+ for(const [r,now,mode] of [[{...row,active:false},at,'TEST'],[row,row.expiresAt,'TEST'],[row,at,'UNAVAILABLE']])assert.equal(m.quotePersistedPromo(r,now,100000,mode),null);
+ assert.equal(Object.hasOwn(quote,'code'),false);assert.equal(Object.hasOwn(quote,'id'),false);
+});
+test('quote boundary uses its own explicit CSRF marker, not admin mutation marker',async()=>{
+ const m=await rules(); assert.equal(typeof m.validPromoQuoteRequest,'function','quote boundary missing');const origin='https://accept.lentaro.ru';
+ const make=(headers={},method='POST',query='')=>new Request(origin+'/api/billing/promo-quote'+query,{method,headers:{origin,'content-type':'application/json','x-planly-promo-quote':'1','sec-fetch-site':'same-origin',...headers}});
+ assert.equal(m.validPromoQuoteRequest(make(),origin),true);
+ for(const r of [make({origin:'https://evil.test'}),make({'x-planly-promo-quote':'0','x-planly-admin-subscription':'1'}),make({'x-user-id':'forged'}),make({},'GET'),make({},'POST','?userId=other')])assert.equal(m.validPromoQuoteRequest(r,origin),false);
+});

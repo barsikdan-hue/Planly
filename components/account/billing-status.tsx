@@ -15,7 +15,7 @@ export function BillingStatus({ access, now, testMode }: {
   const end = access?.paidThrough ? new Date(access.paidThrough) : null;
   const trialEnd = trial && access?.trialThrough ? new Date(access.trialThrough) : null;
   const title = !access ? 'Статус доступа недоступен' : owner ? 'Доступ владельца'
-    : active ? 'Подписка активна' : trial ? 'Пробный доступ (TEST)' : 'Оплаченный доступ не действует';
+    : active ? 'Подписка активна' : trial ? 'Пробный доступ' : 'Оплаченный доступ не действует';
   return <>
     {testMode && <div className="billing-test">Тестовый режим оплаты</div>}
     <section className="billing-status" data-enabled={owner || active || trial} aria-label="Доступ">

@@ -13,6 +13,7 @@ import { GET as listCodes, POST as addCode } from '../app/api/admin/promo-codes/
 import { PATCH as patchCode } from '../app/api/admin/promo-codes/[id]/route.ts';
 import { GET as listTrials, POST as addTrial } from '../app/api/admin/trials/route.ts';
 import { GET as listUsers } from '../app/api/admin/users/route.ts';
+import { POST as getQuote } from '../app/api/billing/promo-quote/route.ts';
 const db=getDb(); after(closeDb);
 
 test('native TEST admin settings/promo persist, normalized duplicate denied, single trial gives no paid entitlement, audit and isolation',async()=>{
@@ -21,7 +22,7 @@ test('native TEST admin settings/promo persist, normalized duplicate denied, sin
  const before=Object.fromEntries(names.map(x=>[x,process.env[x]])); const fetchBefore=globalThis.fetch; let network=0;
  globalThis.fetch=async()=>{network++;throw new Error('Unexpected non-fixture network');};
  Object.assign(process.env,{OWNER_EMAIL:actor+'@example.invalid',LENTARO_ACCOUNT_ENROLLMENT_ENABLED:'true',LENTARO_BILLING_ENFORCEMENT_ENABLED:'true',LENTARO_BILLING_MODE:'TEST',PLANLY_PUBLIC_ORIGIN:origin});
- const promo='P-'+randomUUID().replaceAll('-','').slice(0,20).toUpperCase(); let promoId:string|null=null; const [previous]=await db.select().from(testSubscriptionSettings).where(eq(testSubscriptionSettings.id,1));
+ const promo='P-'+randomUUID().replaceAll('-','').slice(0,20).toUpperCase(); const expiredPromo='E-'+randomUUID().replaceAll('-','').slice(0,20).toUpperCase(); let promoId:string|null=null; const [previous]=await db.select().from(testSubscriptionSettings).where(eq(testSubscriptionSettings.id,1));
  function req(path:string,token:string,method='GET',body?:unknown,override:Record<string,string>={}) {return new Request(origin+path,{method,headers:{...(token?{cookie:'planly_session='+token}:{}),origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-planly-admin-subscription':'1',...override},...(body===undefined?{}:{body:JSON.stringify(body)})});}
  async function body(response:Response,status:number) { assert.equal(response.status,status);assert.match(response.headers.get('cache-control')??'',/no-store/);return response.json(); }
  try {
@@ -39,10 +40,20 @@ test('native TEST admin settings/promo persist, normalized duplicate denied, sin
   const created=await body(await addCode(req(codesPath,token,'POST',{code:' '+promo.toLowerCase()+' '})),201);promoId=created.promo.id;
   assert.equal(created.promo.code,promo);assert.equal(created.promo.discountPercent,12);assert.equal(created.promo.usesPerUser,2);assert.equal(created.promo.validDays,45);assert.equal(created.promo.simulatedAmountKopeks,88000);
   assert.equal(Date.parse(created.promo.expiresAt)-Date.parse(created.promo.createdAt),45*86400000);
+  const quote=(code:string,session=userToken,headers:Record<string,string>={})=>getQuote(req('/api/billing/promo-quote',session,'POST',{code},{'x-planly-promo-quote':'1',...headers}));
+  await body(await quote(promo,''),401);await body(await quote(promo,token),403);await body(await quote(promo,userToken,{origin:'https://forged.example.invalid'}),403);
+  const firstQuote=await body(await quote(promo.toLowerCase()),200);
+  assert.deepEqual(firstQuote,{quote:{originalAmountKopeks:100000,quotedAmountKopeks:88000,discountPercent:12,usesPerUser:2,validUntil:created.promo.expiresAt,paymentAvailable:false,redemptionAvailable:false,usageEnforced:false}});
+  for(const secret of [promo,promoId,target])assert.ok(!JSON.stringify(firstQuote).includes(secret!));
+  assert.deepEqual(await body(await quote(promo),200),firstQuote); // read-only; no redemption/reservation increments
+  const absent=await body(await quote('NO-'+randomUUID().replaceAll('-','').slice(0,20)),422);
+  const oldStart=new Date(Date.now()-2*86400000);await db.insert(testPromoCodes).values({code:expiredPromo,discountPercent:10,usesPerUser:1,validDays:1,createdAt:oldStart,expiresAt:new Date(+oldStart+86400000)});
+  assert.deepEqual(await body(await quote(expiredPromo),422),absent);
+
   await body(await addCode(req(codesPath,token,'POST',{code:promo})),409);
   const change=(patch:unknown)=>patchCode(req(codesPath+'/'+promoId,token,'PATCH',patch),{params:Promise.resolve({id:promoId!})});
-  const disabled=await body(await change({active:false,discountPercent:15,validDays:7}),200);assert.equal(disabled.promo.status,'DISABLED');assert.equal(disabled.promo.simulatedAmountKopeks,null);assert.equal(Date.parse(disabled.promo.expiresAt)-Date.parse(disabled.promo.createdAt),7*86400000);
-  const enabled=await body(await change({active:true}),200);assert.equal(enabled.promo.simulatedAmountKopeks,85000);assert.equal(enabled.promo.status,'ACTIVE');
+  const disabled=await body(await change({active:false,discountPercent:15,validDays:7}),200);assert.deepEqual(await body(await quote(promo),422),absent);assert.equal(disabled.promo.status,'DISABLED');assert.equal(disabled.promo.simulatedAmountKopeks,null);assert.equal(Date.parse(disabled.promo.expiresAt)-Date.parse(disabled.promo.createdAt),7*86400000);
+  const enabled=await body(await change({active:true}),200);assert.equal(enabled.promo.simulatedAmountKopeks,85000);assert.equal(enabled.promo.status,'ACTIVE');assert.equal((await body(await quote(promo),200)).quote.quotedAmountKopeks,85000);
   const listed=await body(await listCodes(req(codesPath,token)),200);assert.deepEqual(listed.promos.find((p:{id:string})=>p.id===promoId),enabled.promo);
   await body(await addTrial(req(trialsPath,token,'POST',{userId:actor})),403);await body(await addTrial(req(trialsPath,token,'POST',{userId:unverified})),403); await body(await addTrial(req(trialsPath,userToken,'POST',{userId:target})),403);
   assert.equal((await readBillingAccess(db,target,new Date(),'TEST')).mode,'READ_ONLY');
@@ -58,10 +69,10 @@ test('native TEST admin settings/promo persist, normalized duplicate denied, sin
   await db.update(users).set({accessState:'BLOCKED'}).where(eq(users.id,target));assert.equal((await readBillingAccess(db,target,new Date(),'TEST')).mode,'READ_ONLY');assert.equal((await body(await listTrials(req(trialsPath,token)),200)).trials.find((t:{userId:string})=>t.userId===target).active,false);
   const audit=await db.select().from(adminAuditEvents).where(eq(adminAuditEvents.actorRef,adminAuditUserRef(actor)));assert.deepEqual(audit.map(x=>x.action).sort(),['SUBSCRIPTION_SETTINGS_UPDATE','PROMO_CREATE','PROMO_UPDATE','PROMO_UPDATE','USER_GRANT_TRIAL'].sort());
   assert.equal(audit.find(x=>x.action==='USER_GRANT_TRIAL')?.targetUserRef,adminAuditUserRef(target));assert.ok(!JSON.stringify(audit).includes(promo));assert.equal(network,0);
-  process.env.LENTARO_BILLING_MODE='LIVE';await body(await patchSettings(req(settingsPath,token,'PATCH',input)),503);assert.equal((await body(await getSettings(req(settingsPath,token)),200)).mode,'UNAVAILABLE');
+  process.env.LENTARO_BILLING_MODE='LIVE';await body(await quote(promo),503);await body(await patchSettings(req(settingsPath,token,'PATCH',input)),503);assert.equal((await body(await getSettings(req(settingsPath,token)),200)).mode,'UNAVAILABLE');
  } finally {
   globalThis.fetch=fetchBefore;
-  try { await db.delete(testTrialGrants).where(inArray(testTrialGrants.userId,ids));await db.delete(testPromoCodes).where(eq(testPromoCodes.code,promo));
+  try { await db.delete(testTrialGrants).where(inArray(testTrialGrants.userId,ids));await db.delete(testPromoCodes).where(inArray(testPromoCodes.code,[promo,expiredPromo]));
     if(previous)await db.insert(testSubscriptionSettings).values(previous).onConflictDoUpdate({target:testSubscriptionSettings.id,set:previous});else await db.delete(testSubscriptionSettings).where(eq(testSubscriptionSettings.id,1));
     await db.delete(users).where(inArray(users.id,ids));
   } finally {for(const [k,v] of Object.entries(before))if(v===undefined)delete process.env[k];else process.env[k]=v;}
