@@ -184,7 +184,29 @@ try {
   dockerPg('pg_restore', target, ['--single-transaction', '--exit-on-error', '--no-owner', '--no-acl'], dump);
 
   stage = 'compare restored schema, all records, journal and sequences';
-  assert.equal(sha(normalizedSchema(target)), sha(schema), 'Schema-only definition mismatch');
+  const restoredSchema = normalizedSchema(target);
+  if (sha(restoredSchema) !== sha(schema)) {
+    // Synthetic public schema only. Preserve the original strict comparison;
+    // emit bounded object-header and line hashes to distinguish ordering from DDL loss.
+    const left = schema.split('\n');
+    const right = restoredSchema.split('\n');
+    const first = Array.from({ length: Math.max(left.length, right.length) }, (_, i) => i)
+      .find(i => left[i] !== right[i]);
+    const header = (lines, index) => {
+      for (let i = index; i >= 0; i--) {
+        const line = lines[i] ?? '';
+        if (/^-- Name: [a-zA-Z0-9_ .-]+; Type: [A-Z ]+; Schema: [a-zA-Z0-9_]+; Owner: [a-zA-Z0-9_-]+$/.test(line)) return line;
+      }
+      return null;
+    };
+    console.error('SYNTHETIC_J32_SCHEMA_DIFF ' + JSON.stringify({
+      left_sha: sha(schema), right_sha: sha(restoredSchema), left_lines: left.length, right_lines: right.length,
+      sorted_lines_equal: sha([...left].sort().join('\n')) === sha([...right].sort().join('\n')),
+      first_diff_line: first + 1, left_header: header(left, first), right_header: header(right, first),
+      left_line_sha: sha(left[first] ?? ''), right_line_sha: sha(right[first] ?? '')
+    }));
+  }
+  assert.equal(sha(restoredSchema), sha(schema), 'Schema-only definition mismatch');
   const after = await withDb(target, db => snapshot(db, expected));
   assert.deepEqual(after, before, 'Restored logical data differs from source');
   assert.deepEqual(await withDb(source, db => snapshot(db, expected)), before, 'Source changed during backup/restore');
