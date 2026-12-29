@@ -177,13 +177,12 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
         cancelGesture();
         if (!start || start.id !== event.pointerId || interactive(event.target) || hasSelection()) return;
         const action = swipeDecision(event.clientX - start.x, event.clientY - start.y);
-        if (action==='reject'&&presentation)skip();
-        else if (action) await decide(action, 'gesture');
+        if (action) await decide(action, 'gesture');
     };
     const keyDown = async (event: KeyboardEvent<HTMLElement>) => {
         if (event.target !== event.currentTarget || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || blocked) return;
         if (event.key === ' ') { event.preventDefault(); skip(); return; }
-        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); if(event.key==='ArrowLeft'&&presentation)skip();else await decide(event.key === 'ArrowRight' ? 'approve' : 'reject', 'keyboard'); }
+        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); await decide(event.key === 'ArrowRight' ? 'approve' : 'reject', 'keyboard'); }
     };
     const remaining = ready.filter(item => !skipped.includes(item.id) && !finished.includes(item.id)).length;
     const schedulePanel = useRef<HTMLDivElement>(null);
@@ -270,8 +269,8 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
                 </article>
                 {vkSelectionStale&&<p role="alert" className="notice">Сообщество VK изменилось или недоступно. Сними выбор и выбери VK заново.</p>}
                 {providerOptions.map(provider=>{const issue=issueFor(provider);return issue?<p key={provider} className="mini-note">{issue}</p>:null;})}
-                {presentation&&<p className="mini-note">Вправо — в календарь, влево — позже. В архив можно перенести кнопкой.</p>}
-                <p id="swipe-instructions" className={presentation ? 'sr-only' : 'mini-note'}>{presentation?'Свайп вправо — в календарь, влево — позже. В архив — отдельной кнопкой.':'Свайп вправо — одобрить, влево — отклонить.'} Стрелки работают, когда выбрана карточка.</p>
+                {presentation&&<p className="mini-note">Смахни по тексту: вправо — в календарь, влево — в архив. «Позже» — пропустить сейчас.</p>}
+                <p id="swipe-instructions" className={presentation ? 'sr-only' : 'mini-note'}>{presentation?'Свайп вправо — в календарь, влево — в архив. «Позже» — пропустить сейчас.':'Свайп вправо — одобрить, влево — отклонить.'} Стрелки работают, когда выбрана карточка.</p>
                 <div className="swipe-actions">
                     <Button variant="outline" disabled={blocked} onClick={() => decide('reject')}>{presentation ? <><Archive/>В архив</> : 'Не нравится'}</Button>
                     <Button variant="outline" aria-label={presentation ? 'Посмотреть позже' : undefined} disabled={blocked} onClick={skip}>{presentation && <Clock3/>}Позже</Button>
