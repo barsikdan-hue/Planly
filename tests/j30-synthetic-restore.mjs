@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, basename } from 'node:path';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Client } from 'pg';
 import { requireDisposableFixture } from './helpers/disposable-fixture.mjs';
 
@@ -14,6 +18,7 @@ const marker = process.env.PLANLY_TEST_FIXTURE_ID ?? '';
 const role = 'planly_test_runner';
 const primary = 'planly_test';
 const owned = [];
+const prefixFolders = [];
 let stage = 'admission';
 let result;
 let failure;
@@ -73,7 +78,7 @@ async function fixtureIdentity(name, db) {
 
 function expectedJournal() {
   const journal = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8'));
-  assert.equal(journal.entries.length,31,'Exact J31 only');
+  assert.equal(journal.entries.length,31,'Exact independent admin J31 only');
   const rows = journal.entries.map((e, i) => {
     assert.equal(e.idx, i);
     assert.match(e.tag, /^\d{4}_[a-z0-9_]+$/);
@@ -87,7 +92,29 @@ function expectedJournal() {
   const subscription = ['acbf5e5ef35371beaa6ec25169f5e5cfb68e6b2519aacb5d5829c61c43b7c749','1798520324599'];
   assert.deepEqual(rows.slice(30).map(x=>[x.hash,x.created_at]),[subscription], 'Exact TEST subscription migration pin');
   assert.deepEqual(journal.entries.slice(30).map(e=>e.tag),['0032_admin_subscription_controls']);
+  const canonical=journal.entries.map((entry,i)=>({idx:entry.idx,tag:entry.tag,when:entry.when,version:entry.version,breakpoints:entry.breakpoints,hash:rows[i].hash}));
+  assert.equal(sha(JSON.stringify(canonical.slice(0,30))),'bb999c5d6d4afdb10c8851e607503cb0f6e2824278467f7293c19e5129afc5f5','Exact J30 prefix digest');
+  assert.equal(sha(JSON.stringify(canonical)),'2b2d4e891e38d23331cbd9df37dfe972055a184f4fd3340be89ab53ee0eb9361','Exact J31 journal digest');
   return rows;
+}
+
+// Use the real Drizzle migrator on an exact immutable prefix of checked-in SQL.
+// This is not manual journal seeding. Later the project's ordinary migration
+// CLI upgrades the already-populated J30 source to the exact J31 journal.
+async function applyPrefix(name,expected,count) {
+  assert.equal(count,30,'Only exact J30 prefix');
+  const journal=JSON.parse(readFileSync('drizzle/meta/_journal.json','utf8'));
+  const parent=realpathSync(tmpdir()), folder=mkdtempSync(join(parent,'planly-admin-prefix-'));
+  prefixFolders.push({folder,parent});
+  mkdirSync(join(folder,'meta'));
+  const entries=journal.entries.slice(0,count);
+  writeFileSync(join(folder,'meta','_journal.json'),JSON.stringify({...journal,entries}));
+  for(const entry of entries) {
+    const bytes=readFileSync('drizzle/'+entry.tag+'.sql');
+    assert.equal(sha(bytes),expected[entry.idx].hash,'Exact staged prefix SQL');
+    writeFileSync(join(folder,entry.tag+'.sql'),bytes);
+  }
+  await withDb(name, db=>migrate(drizzle(db),{migrationsFolder:folder}));
 }
 
 async function snapshot(db, expected) {
@@ -95,7 +122,7 @@ async function snapshot(db, expected) {
   const journal = (await db.query('SELECT id, hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY id')).rows;
   assert.deepEqual(journal, expected, 'Migration journal differs from exact source');
   const tables = (await db.query("SELECT table_schema AS schema, table_name AS name FROM information_schema.tables WHERE table_schema IN ('public','drizzle') AND table_type='BASE TABLE' ORDER BY table_schema,table_name")).rows;
-  assert.equal(tables.length,42,'J31 public + migration journal tables');
+  assert.equal(tables.length,expected.length===30?39:42,'Exact J30/J31 public + migration journal tables');
   const records = [];
   for (const { schema, name } of tables) {
     const { rows } = await db.query('SELECT row_to_json(t)::text AS row FROM ' + ident(schema) + '.' + ident(name) + ' t');
@@ -107,24 +134,71 @@ async function snapshot(db, expected) {
     const { rows } = await db.query('SELECT last_value::text, is_called FROM ' + ident(schema) + '.' + ident(name));
     sequences.push({ sequence: schema + '.' + name, ...rows[0] });
   }
-  assert.equal(sequences.length, 2, 'Exact J30 sequence count');
-  assert.ok(sequences.some(s => s.is_called) && sequences.some(s => !s.is_called), 'Both sequence states covered');
+  assert.equal(sequences.length, 2, 'Exact J30/J31 sequence count');
   assert.deepEqual(sequences.find(s => s.sequence === 'public.billing_invoices_inv_id_seq'),
     { sequence: 'public.billing_invoices_inv_id_seq', last_value: '7', is_called: false }, 'Synthetic invoice sequence state');
-  const expectedCounts = { 'public.users': 2, 'public.library_items': 1, 'public.posts': 1,
-    'public.shared_library_items': 1, 'public.admin_audit_events': 2,
-    'public.test_subscription_settings':1, 'public.test_promo_codes':1, 'public.test_trial_grants':1 };
-  for (const row of records) {
-    assert.equal(row.count, row.table === 'drizzle.__drizzle_migrations' ? expected.length : (expectedCounts[row.table] ?? 0),
-      'Unexpected fixture data in ' + row.table);
-  }
-  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.users WHERE email LIKE '%@example.invalid' AND password_hash IS NULL")).rows[0].n, 2, 'Synthetic passwordless identities');
-  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.shared_library_items WHERE expires_at='2030-01-01T00:00:00Z'")).rows[0].n, 1, 'Synthetic shared expiry');
-  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.admin_audit_events WHERE action='LIBRARY_EXPIRE' AND reason='CATALOG_EXPIRY'")).rows[0].n, 1, 'Synthetic admin audit');
+  const migrationSequence=sequences.find(s=>s.sequence==='drizzle.__drizzle_migrations_id_seq');
+  assert.deepEqual(migrationSequence,{sequence:'drizzle.__drizzle_migrations_id_seq',last_value:String(expected.length),is_called:true},'Exact migration sequence state');
+  return { journal, records, sequences };
+}
+
+// A journal and its own sequence must grow; every old public row and its
+// contents (including immutable audit) must remain byte-equivalent by digest.
+function assertForwardPreserved(before,after,newTables=[]) {
+  const prior=before.records.filter(r=>r.table!=='drizzle.__drizzle_migrations');
+  const current=after.records.filter(r=>r.table!=='drizzle.__drizzle_migrations');
+  assert.deepEqual(current.filter(x=>prior.some(y=>y.table===x.table)),prior,'Existing public rows changed by migration');
+  const added=current.filter(x=>!prior.some(y=>y.table===x.table));
+  assert.deepEqual(added.map(x=>x.table).sort(),[...newTables].sort(),'Unexpected tables during migration');
+  assert.ok(added.every(x=>x.count===0),'New tables not empty at migration');
+  assert.deepEqual(after.journal.slice(0,before.journal.length),before.journal,'Old journal prefix changed');
+  // The invoice sequence state must survive; only the migration journal and
+  // its own serial sequence advance by exactly one.
+  const businessSequence=s=>s.sequences.filter(x=>x.sequence!=='drizzle.__drizzle_migrations_id_seq');
+  assert.deepEqual(businessSequence(after),businessSequence(before),'Existing business sequence changed');
+  assert.equal(after.journal.length,before.journal.length+1,'Expected one migration append');
+}
+
+// All IDs are deterministic synthetic values; audit refs are fictional hashes.
+function auditId(n){return '00000000-0000-4000-8000-'+n.toString(16).padStart(12,'0');}
+async function audit(db,n,action,reason,outcome,subject,target=null,related=null) {
+  return db.query('INSERT INTO public.admin_audit_events(operation_id,related_operation_id,actor_ref,subject_ref,target_user_ref,action,reason,outcome) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+    [auditId(n),related===null?null:auditId(related),'a'.repeat(64),subject.repeat(64),target===null?null:target.repeat(64),action,reason,outcome]);
+}
+async function seedOldJ30(db) {
+  // No data from primary fixture; no real user, payment, provider or secret.
+  await db.query("INSERT INTO public.users(id,email,display_name,role) VALUES ('dr-admin','admin@example.invalid','Synthetic admin','ADMIN'),('dr-agent','agent@example.invalid','Synthetic agent','USER');"
+    + "INSERT INTO public.library_items(id,user_id,title,body_text) VALUES ('dr-library','dr-admin','Synthetic catalogue','Synthetic text');"
+    + "INSERT INTO public.shared_library_items(id,source_id,expires_at) VALUES ('00000000-0000-4000-8000-000000000001','dr-library','2030-01-01T00:00:00Z');"
+    + "INSERT INTO public.posts(id,user_id,title,base_text) VALUES ('dr-draft','dr-agent','Synthetic draft','Synthetic draft body');"
+    + "SELECT setval('public.billing_invoices_inv_id_seq',7,false);");
+  await audit(db,1,'LIBRARY_EXPIRE','CATALOG_EXPIRY','DB_COMMITTED','b');
+  await audit(db,2,'USER_DELETE','OWNER_REQUEST','CLEANUP_PENDING','d','d');
+  await audit(db,3,'POST_RESCHEDULE','SCHEDULE_CHANGE','QUEUE_RECONCILE_PENDING','e','d');
+  await audit(db,4,'POST_RESCHEDULE','SCHEDULE_CHANGE','NO_CHANGE','e','d');
+  await audit(db,5,'POST_RESCHEDULE','SCHEDULE_CHANGE','REJECTED','e','d',3);
+}
+async function seedJ31(db) {
+  await db.query("INSERT INTO public.test_subscription_settings(id) VALUES (1);"
+    + "INSERT INTO public.test_promo_codes(id,code,discount_percent,uses_per_user,valid_days,created_at,expires_at) VALUES ('00000000-0000-4000-8000-000000000003','DR-TEST',10,1,30,'2030-01-01T00:00:00Z','2030-01-31T00:00:00Z');"
+    + "INSERT INTO public.test_trial_grants(user_id,starts_at,ends_at,granted_days) VALUES ('dr-agent','2030-01-01T00:00:00Z','2030-01-08T00:00:00Z',7);");
+  await audit(db,6,'SUBSCRIPTION_SETTINGS_UPDATE','OWNER_REQUEST','DB_COMMITTED','c');
+  await audit(db,7,'PROMO_CREATE','OWNER_REQUEST','DB_COMMITTED','c');
+  await audit(db,8,'PROMO_UPDATE','OWNER_REQUEST','NO_CHANGE','c');
+  await audit(db,9,'USER_GRANT_TRIAL','OWNER_REQUEST','DB_COMMITTED','d','d');
+}
+async function finalSnapshot(db,expected) {
+  const result=await snapshot(db,expected);
+  const expectedCounts={ 'public.users':2, 'public.library_items':1, 'public.posts':1, 'public.shared_library_items':1,
+    'public.admin_audit_events':9, 'public.test_subscription_settings':1, 'public.test_promo_codes':1, 'public.test_trial_grants':1 };
+  for(const row of result.records)assert.equal(row.count,row.table==='drizzle.__drizzle_migrations'?expected.length:(expectedCounts[row.table]??0),'Unexpected fixture data in '+row.table);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.users WHERE email LIKE '%@example.invalid' AND password_hash IS NULL")).rows[0].n,2,'Synthetic passwordless identities');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.shared_library_items WHERE expires_at='2030-01-01T00:00:00Z'")).rows[0].n,1,'Synthetic shared expiry');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.admin_audit_events WHERE action='LIBRARY_EXPIRE' AND reason='CATALOG_EXPIRY'")).rows[0].n,1,'Synthetic admin audit');
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.test_subscription_settings WHERE id=1 AND trial_days=7 AND discount_percent=10 AND uses_per_user=1 AND valid_days=30")).rows[0].n,1,'Synthetic TEST settings');
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.test_promo_codes WHERE code='DR-TEST' AND discount_percent=10 AND uses_per_user=1 AND valid_days=30 AND active AND expires_at='2030-01-31T00:00:00Z'")).rows[0].n,1,'Synthetic TEST promo');
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.test_trial_grants WHERE user_id='dr-agent' AND granted_days=7 AND ends_at='2030-01-08T00:00:00Z'")).rows[0].n,1,'Synthetic TEST trial');
-  return { journal, records, sequences };
+  return result;
 }
 
 function normalizedSchema(name) {
@@ -165,26 +239,17 @@ try {
   });
   assert.notEqual(sourceOid, targetOid);
 
-  stage = 'apply actual project migrations to source only';
+  stage = 'apply exact J30 prefix to source only';
+  await applyPrefix(source,expected,30);
+  const j30=await withDb(source,async db=>{await seedOldJ30(db);return snapshot(db,expected.slice(0,30));});
+
+  stage = 'upgrade populated J30 to exact J31 with actual project runner';
   run('pnpm', ['db:migrate'], { PATH: process.env.PATH, HOME: process.env.HOME,
     CI: 'true', NODE_ENV: 'test', DATABASE_URL: dbUrl(source) }, undefined, 60000);
-
-  stage = 'seed passwordless synthetic J31 records';
-  const before = await withDb(source, async db => {
-    // Nothing from the ordinary fixture is copied. No credentials, real
-    // media, social accounts, sessions, invoices, or external provider calls.
-    await db.query("INSERT INTO public.users(id,email,display_name,role) VALUES ('dr-admin','admin@example.invalid','Synthetic admin','ADMIN'),('dr-agent','agent@example.invalid','Synthetic agent','USER');"
-      + "INSERT INTO public.library_items(id,user_id,title,body_text) VALUES ('dr-library','dr-admin','Synthetic catalogue','Synthetic text');"
-      + "INSERT INTO public.shared_library_items(id,source_id,expires_at) VALUES ('00000000-0000-4000-8000-000000000001','dr-library','2030-01-01T00:00:00Z');"
-      + "INSERT INTO public.posts(id,user_id,title,base_text) VALUES ('dr-draft','dr-agent','Synthetic draft','Synthetic draft body');"
-      + "INSERT INTO public.admin_audit_events(operation_id,actor_ref,subject_ref,action,reason,outcome) VALUES ('00000000-0000-4000-8000-000000000002',repeat('a',64),repeat('b',64),'LIBRARY_EXPIRE','CATALOG_EXPIRY','DB_COMMITTED');"
-      + "INSERT INTO public.test_subscription_settings(id) VALUES (1);"
-      + "INSERT INTO public.test_promo_codes(id,code,discount_percent,uses_per_user,valid_days,created_at,expires_at) VALUES ('00000000-0000-4000-8000-000000000003','DR-TEST',10,1,30,'2030-01-01T00:00:00Z','2030-01-31T00:00:00Z');"
-      + "INSERT INTO public.test_trial_grants(user_id,starts_at,ends_at,granted_days) VALUES ('dr-agent','2030-01-01T00:00:00Z','2030-01-08T00:00:00Z',7);"
-      + "INSERT INTO public.admin_audit_events(operation_id,actor_ref,subject_ref,action,reason,outcome) VALUES ('00000000-0000-4000-8000-000000000004',repeat('a',64),repeat('c',64),'PROMO_CREATE','OWNER_REQUEST','DB_COMMITTED');"
-      + "SELECT setval('public.billing_invoices_inv_id_seq',7,false);");
-    return snapshot(db, expected);
-  });
+  const j31Empty=await withDb(source,db=>snapshot(db,expected));
+  assertForwardPreserved(j30,j31Empty,['public.test_subscription_settings','public.test_promo_codes','public.test_trial_grants']);
+  stage = 'seed valid subscription settings, promo, trial and all four J31 audit actions';
+  const before=await withDb(source,async db=>{await seedJ31(db);return finalSnapshot(db,expected);});
 
   stage = 'native PG17 custom dump and restore';
   const schema = normalizedSchema(source);
@@ -195,10 +260,10 @@ try {
 
   stage = 'compare restored schema, all records, journal and sequences';
   assert.equal(sha(normalizedSchema(target)), sha(schema), 'Schema-only definition mismatch');
-  const after = await withDb(target, db => snapshot(db, expected));
+  const after = await withDb(target, db => finalSnapshot(db, expected));
   assert.deepEqual(after, before, 'Restored logical data differs from source');
-  assert.deepEqual(await withDb(source, db => snapshot(db, expected)), before, 'Source changed during backup/restore');
-  result = { status: 'SYNTHETIC_TEST_SUBSCRIPTION_LOGICAL_RESTORE_PASS', migrations: expected.length,
+  assert.deepEqual(await withDb(source, db => finalSnapshot(db, expected)), before, 'Source changed during backup/restore');
+  result = { status: 'SYNTHETIC_TEST_SUBSCRIPTION_LOGICAL_RESTORE_PASS', migrations: expected.length, forward_populated_j30_j31:true, legacy_rows_preserved:true,
     tables: before.records.length, sequences: before.sequences.length, schema_sha256: sha(schema),
     dump_sha256: sha(dump), archive_bytes: dump.length, same_disposable_server: true,
     actual_accept_data_restored: false, whole_vps_recovery_proven: false };
@@ -206,14 +271,22 @@ try {
   const code = /^[A-Z0-9_]+$/.test(error?.code ?? '') ? error.code : 'FAILED';
   // Report only an allow-listed label, never arbitrary assertion text/diffs.
   const assertion = code === 'ERR_ASSERTION' && [
-    'Migration journal differs from exact source', 'J31 public + migration journal tables',
-    'Exact J30 sequence count', 'Both sequence states covered', 'Synthetic invoice sequence state',
+    'Migration journal differs from exact source', 'Exact J30/J31 public + migration journal tables',
+    'Exact J30/J31 sequence count', 'Exact migration sequence state', 'Synthetic invoice sequence state',
+    'Existing public rows changed by migration', 'Unexpected tables during migration', 'New tables not empty at migration', 'Old journal prefix changed', 'Exact staged prefix SQL','Existing business sequence changed','Expected one migration append','Exact J30 prefix digest','Exact J31 journal digest',
     'Unexpected fixture data in ', 'Synthetic passwordless identities',
     'Synthetic shared expiry', 'Synthetic admin audit','Synthetic TEST settings','Synthetic TEST promo','Synthetic TEST trial', 'Schema-only definition mismatch',
     'Restored logical data differs from source', 'Source changed during backup/restore',
   ].find(label => typeof error?.message === 'string' && error.message.startsWith(label));
   failure = { stage, code, ...(assertion ? { assertion } : {}) };
 } finally {
+  for (const {folder,parent} of prefixFolders.reverse()) {
+    try {
+      const checked=realpathSync(folder);
+      assert.equal(dirname(checked),parent);assert.ok(basename(checked).startsWith('planly-admin-prefix-'));
+      rmSync(checked,{recursive:true,force:true});
+    } catch { failure={stage:'owned prefix cleanup',code:'FAILED'}; }
+  }
   for (const name of owned.reverse()) {
     try {
       // Only our successfully created UUID databases, no FORCE/termination.
