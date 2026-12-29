@@ -84,3 +84,12 @@ test('single or uniform schedules retain sub-minute time; explicit timing edit r
   assert.deepEqual(scheduled(toSavePostInput(moved,'scheduled')),targets.map(()=> '2030-01-08T10:25:00.000Z'));
  }
 });
+
+test('retained failed past target does not block editing an upcoming sibling, but a newly selected past target does',()=>{
+ const post=fromServerPost({...raw,targets:[{...raw.targets[0],publication:{...raw.targets[0].publication,status:'FAILED'}},raw.targets[1]]});
+ const now=Date.parse('2030-01-03T07:00:00Z');
+ assert.equal(validatePost(post,'scheduled',now),null);
+ assert.deepEqual(scheduled(toSavePostInput(post,'scheduled')),times);
+ const uniform=fromServerPost({...raw,targets:[raw.targets[0]]});
+ assert.ok(validatePost({...uniform,networks:['telegram','max']},'scheduled',now));
+});

@@ -152,7 +152,7 @@ export function Composer({ draft, publishMode: controlledMode, onPublishModeChan
         patch({ [field]: value });
     };
     const timing = <>{splitSchedule && <div className="mini-note" role="status">
-        <p>{draft.scheduleOverride ? 'Выбран режим единого времени.' : 'У площадок разное расписание. Сохранение текста и медиа не изменит время публикаций.'}</p>
+        <p>{draft.scheduleOverride ? 'Выбран режим единого времени.' : 'У площадок разное расписание. Сохранение текста и медиа не изменит время публикаций и не повторит неудачную отправку.'}</p>
         <ul>{draft.scheduleBaseline?.filter(target => draft.networks.includes(target.provider)).map(target => <li key={target.provider}>{networkNames[target.provider]}: {target.scheduledAt ? new Date(target.scheduledAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) + ' МСК' : 'не запланирована'}</li>)}</ul>
         <Button type="button" variant="outline" disabled={saving} onClick={() => {
             if (draft.scheduleOverride) {

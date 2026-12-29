@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { z, ZodError } from 'zod';
+import { savePostInputSchema } from '../lib/contracts/planner.ts';
 
 // Actual admin route, Post update/projection and reconciliation functions;
 // only an in-memory Drizzle-shaped relational model. No real DB, queue or
@@ -145,6 +146,18 @@ function fixture() {
     '../../../../../../lib/server/managed-post-view.ts':managedView,'drizzle-orm':orm,
     '../../../../../../db/schema.ts':schema,'../../../../../../lib/server/env.ts':{getOwnerEmail:()=> 'owner@example.test'},
   });
+  let immediateTicks=0;
+  const ownerRoute=loader('app/api/posts/[id]/route.ts',{
+    '../../../../lib/contracts/planner.ts':{savePostInputSchema},
+    '../../../../lib/server/auth/owner.ts':{requireApiOwner:async()=>({id:owner})},
+    '../../../../lib/server/http.ts':http,
+    '../../../../lib/server/post-editability.ts':editability,
+    '../../../../lib/server/posts.ts':posts,
+    // Force positive scheduler eligibility to prove retained PATCHs cannot
+    // invoke the synchronous provider path even if the dates are due.
+    '../../../../lib/server/scheduler/tick.ts':{shouldProcessImmediately:()=>true,runDuePublications:async()=>{immediateTicks++;}},
+  });
+  const patchOwner=input=>ownerRoute.PATCH(new Request('https://example.test/api/posts/post',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(input)}),{params:Promise.resolve({id:postId})});
   const ctx={params:Promise.resolve({id:owner})},url='https://example.test/api/admin/users/synthetic-agent/posts';
   async function get(){const response=await route.GET(new Request(url),ctx);assert.equal(response.status,200);return response.json();}
   async function patch(provider='max',scheduledAt=newAt,revisionOverride,omit=false){
@@ -154,7 +167,7 @@ function fixture() {
     const request={postId,provider,scheduledAt,...(!omit&&token!==undefined?{rescheduleRevision:token}:{})};
     return route.PATCH(new Request(url,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(request)}),ctx);
   }
-  return {get,patch,writes,queue,locks,env,audit,db,updatePost:input=>posts.updatePost(owner,postId,input),denyAuditInsert(){auditInsertDenied=true;},denyAdmin(){authDenied=true;},get state(){return state;},beforeTx(fn){beforeTx=fn;},
+  return {get,patch,patchOwner,get immediateTicks(){return immediateTicks;},writes,queue,locks,env,audit,db,updatePost:input=>posts.updatePost(owner,postId,input),denyAuditInsert(){auditInsertDenied=true;},denyAdmin(){authDenied=true;},get state(){return state;},beforeTx(fn){beforeTx=fn;},
     denyBinding(){bindingDenied=true;},denyManual(){manualDenied=true;},denyBilling(){billingDenied=true;}};
 }
 test('admin route moves only the same selected open publication; exhausted neighbouring retry stays byte-equivalent',async()=>{
@@ -310,4 +323,54 @@ test('ordinary text edit with exact current split snapshot keeps both open publi
  assert.equal(f.queue.length,queued);
  assert.equal(f.state.postTargets.find(t=>t.id===maxTarget).scheduledAt.toISOString(),newAt);
  assert.equal(f.state.postTargets.find(t=>t.id===tgTarget).scheduledAt.toISOString(),oldAt.toISOString());
+});
+
+for (const attemptCount of [2,5]) test('text-only READY edit preserves failed sibling attempt '+attemptCount+' after admin moves MAX',async()=>{
+ const f=fixture();
+ f.state.publications[1].attemptCount=attemptCount;
+ assert.equal((await f.patch()).status,200);
+ const previous=structuredClone(f.state.publications), queued=f.queue.length;
+ const schedule=[{provider:'telegram',scheduledAt:oldAt.toISOString()},{provider:'max',scheduledAt:newAt}];
+ const saved=await f.updatePost({baseText:'Corrected without retry',status:'READY',mediaIds:[],targets:schedule.map(t=>({...t,textOverride:null})),expectedSchedule:schedule});
+ assert.equal(saved.baseText,'Corrected without retry');
+ assert.deepEqual(f.state.publications,previous,'no terminal history/attempt/retry mutation and no new publication');
+ assert.equal(f.queue.length,queued,'no queue operations');
+});
+
+test('legacy exact mixed schedule text edit cannot recycle exhausted failure without explicit timing change',async()=>{
+ const f=fixture();
+ assert.equal((await f.patch()).status,200);
+ const previous=structuredClone(f.state.publications), queued=f.queue.length;
+ const schedule=[{provider:'telegram',scheduledAt:oldAt.toISOString()},{provider:'max',scheduledAt:newAt}];
+ await f.updatePost({baseText:'Legacy exact schedule',status:'READY',mediaIds:[],targets:schedule.map(t=>({...t,textOverride:null}))});
+ assert.deepEqual(f.state.publications,previous);
+ assert.equal(f.queue.length,queued);
+});
+
+test('explicit new time on the failed target may replace it without changing MAX sibling',async()=>{
+ const f=fixture();
+ assert.equal((await f.patch()).status,200);
+ const beforeMax=structuredClone(f.state.publications[0]), queued=f.queue.length;
+ const schedule=[{provider:'telegram',scheduledAt:oldAt.toISOString()},{provider:'max',scheduledAt:newAt}];
+ const moved='2030-01-05T07:00:00.000Z';
+ await f.updatePost({baseText:'Rescheduled',status:'READY',mediaIds:[],targets:schedule.map(t=>({...t,textOverride:null,scheduledAt:t.provider==='telegram'?moved:t.scheduledAt})),expectedSchedule:schedule});
+ assert.deepEqual(f.state.publications.find(p=>p.id==='pub-max'),beforeMax);
+ assert.equal(f.state.publications.find(p=>p.id==='pub-tg').status,'CANCELLED');
+ const replacement=f.state.publications.find(p=>p.id!=='pub-max'&&p.id!=='pub-tg');
+ assert.equal(replacement.status,'SCHEDULED');assert.equal(replacement.scheduledAt.toISOString(),moved);
+ assert.deepEqual(f.queue.slice(queued).map(c=>c.action),['remove','enqueue']);
+});
+
+test('actual owner PATCH suppresses immediate provider tick for exact retained schedule but permits new timing',async()=>{
+ const f=fixture();
+ assert.equal((await f.patch()).status,200);
+ const previous=structuredClone(f.state.publications),queued=f.queue.length;
+ const schedule=[{provider:'telegram',scheduledAt:oldAt.toISOString()},{provider:'max',scheduledAt:newAt}];
+ const input={baseText:'Content edit, no timing change',status:'READY',mediaIds:[],targets:schedule.map(t=>({...t,textOverride:null})),expectedSchedule:schedule};
+ assert.equal((await f.patchOwner(input)).status,200);
+ assert.equal(f.immediateTicks,0);assert.deepEqual(f.state.publications,previous);assert.equal(f.queue.length,queued);
+ input.baseText='Explicit timing change';
+ input.targets[0].scheduledAt='2030-01-05T07:00:00.000Z';
+ assert.equal((await f.patchOwner(input)).status,200);
+ assert.equal(f.immediateTicks,1);
 });

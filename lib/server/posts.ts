@@ -415,9 +415,16 @@ export async function updatePost(
       target,
     ]));
 
+    const retainFailuresFor = new Set<string>();
     for (const { target: existing } of existingTargets) {
       const desired = desiredByAccount.get(existing.socialAccountId);
       if (desired) {
+        // This is a server-derived decision under the owner/post/history
+        // locks, not a client claim about whether it intended a retry.
+        if (owned.status === 'READY' && input.status === 'READY' && existing.active &&
+            desired.scheduledAt && existing.scheduledAt?.getTime() === Date.parse(desired.scheduledAt)) {
+          retainFailuresFor.add(existing.id);
+        }
         await tx.update(postTargets)
           .set({
             textOverride: desired.textOverride,
@@ -482,7 +489,7 @@ export async function updatePost(
           eq(publications.status, 'BILLING_HOLD'), inArray(publications.id, reviewedHolds)));
       for (const publicationId of reviewedHolds) reviewChanges.push({ publicationId, action: 'remove' });
     }
-    return { changed: true, changes: [...reviewChanges, ...await reconcilePostPublicationsInTx(tx, userId, postId)] };
+    return { changed: true, changes: [...reviewChanges, ...await reconcilePostPublicationsInTx(tx, userId, postId, retainFailuresFor)] };
   });
 
   if (result.changed) await mirrorQueueBestEffort(result.changes, options);

@@ -25,6 +25,7 @@ export async function reconcilePostPublicationsInTx(
   tx: Tx,
   userId: string,
   postId: string,
+  retainFailuresFor: ReadonlySet<string> = new Set(),
 ): Promise<PublicationQueueChange[]> {
   // Existing Post mutations hold owner -> Post -> history locks; createPost
   // holds the owner lock and owns its newly inserted Post/history.
@@ -51,11 +52,12 @@ export async function reconcilePostPublicationsInTx(
     const targetPublications = publicationRows.filter(row => row.postTargetId === target.id);
     const open = targetPublications.filter(row => openStatuses.has(row.status as 'SCHEDULED' | 'QUEUED'));
     const keep = open[0];
+    const retainFailures = retainFailuresFor.has(target.id);
 
     // Reconciliation makes the edited/replacement lifecycle authoritative in
     // this transaction. Tombstone safe failures before creating/reusing work;
     // preserve their diagnostics, and make stale queue delivery harmless.
-    for (const failed of targetPublications.filter(row => row.status === 'FAILED' &&
+    for (const failed of targetPublications.filter(row => !retainFailures && row.status === 'FAILED' &&
       row.normalizedErrorType === 'TEMPORARY' && row.providerErrorCode !== 'AMBIGUOUS_DELIVERY')) {
       await tx.update(publications)
         .set({ status: 'CANCELLED', nextRetryAt: null, updatedAt: now })
@@ -98,6 +100,11 @@ export async function reconcilePostPublicationsInTx(
       }
       continue;
     }
+
+    // A content edit at the same target/time is not a retry request. Keep
+    // every existing failure, its attempt budget and retry deadline. The
+    // normal retry scheduler may still act on a genuinely eligible row.
+    if (retainFailures && targetPublications.some(row => row.status === 'FAILED')) continue;
 
     const hasUnsafeTerminalHistory = targetPublications.some(row =>
       row.status === 'PUBLISHING' || row.status === 'PUBLISHED' || row.status === 'REQUIRES_RECONNECT' || row.status === 'BILLING_HOLD' ||

@@ -104,7 +104,14 @@ export function validatePost(p: {
     const retained = retainedTimes(p);
     if (retained) {
       const selected = p.networks.map(network => retained.get(network as Network) ?? null).filter((value): value is string => value !== null);
-      if (!selected.length || selected.some(value => Date.parse(value) <= now)) return 'Выбери новое время публикации в будущем (МСК).';
+      // An existing failed/due sibling is not being scheduled again. The
+      // server preserves its exact time and retry state. Only newly selected
+      // destinations (and changed timing below) require a future appointment.
+      const added = p.networks.filter(network => !p.scheduleBaseline?.some(target => target.provider === network));
+      if (!selected.length || selected.some(value => !Number.isFinite(Date.parse(value))) ||
+          added.some(network => Date.parse(retained.get(network as Network) ?? '') <= now)) {
+        return 'Выбери новое время публикации в будущем (МСК).';
+      }
       return null;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time)) {

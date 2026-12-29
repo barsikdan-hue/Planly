@@ -24,6 +24,14 @@ export function assertPostScheduleCurrent(current: SavePostInput, input: SavePos
   }
 }
 
+export function hasNewScheduledTime(input: SavePostInput): boolean {
+  const expected = input.expectedSchedule;
+  if (!expected) return true; // legacy explicit scheduling request
+  return input.targets.some(target => target.scheduledAt !== null &&
+    !expected.some(previous => previous.provider === target.provider &&
+      previous.scheduledAt !== null && Date.parse(previous.scheduledAt) === Date.parse(target.scheduledAt!)));
+}
+
 export function samePostInput(left: SavePostInput, right: SavePostInput): boolean {
   const canonical = (input: SavePostInput) => JSON.stringify({
     title: input.title ?? null, baseText: input.baseText, status: input.status,

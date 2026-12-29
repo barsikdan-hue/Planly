@@ -377,7 +377,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
                 draftRef.current = restored.draft;
                 editorRevision.current += 1;
                 setDraftState(restored.draft);
-                setRecoveryNotice(`${restored.missingPost ? 'Исходный пост удалён. Текст восстановлен как новый черновик.' : 'Несохранённый пост восстановлен в этой вкладке.'}${restored.scheduleRefreshed ? ' Расписание обновлено по серверу. Проверь время перед сохранением.' : ''}${restored.missingMediaCount ? ` Удалённые файлы исключены: ${restored.missingMediaCount}.` : ''}`);
+                setRecoveryNotice(`${restored.missingPost ? 'Исходный пост удалён. Текст восстановлен как новый черновик.' : 'Несохранённый пост восстановлен в этой вкладке.'}${restored.scheduleRefreshed ? ' Расписание и площадки обновлены по серверу. Проверь их перед сохранением.' : ''}${restored.missingMediaCount ? ` Удалённые файлы исключены: ${restored.missingMediaCount}.` : ''}`);
                 persistEditor(restored.draft);
             }
             try {
