@@ -71,7 +71,7 @@ export async function loadBrowserCatalog(files:readonly CatalogInputFile[],now=D
   const t=await asset(x.text,100*1024),m=await asset(x.media[0],MAX_IMAGE);
   if(!t.path.endsWith('.txt')||!m.path.endsWith('.png'))fail('CATALOG_FORMAT_INVALID');
   const text=new TextDecoder('utf-8',{fatal:true}).decode(t.bytes).trim();
-  if(!text||text.length>1024||!/^https?:\/\//m.test(text.replace(/^.*?(https?:\/\/)/s,'$1')))fail('CATALOG_CAPTION_INVALID');
+  if(!text||text.length>1024||!/^https?:\/\//m.test(text.replace(/^[\s\S]*?(https?:\/\/)/,'$1')))fail('CATALOG_CAPTION_INVALID');
   const b=new Uint8Array(m.bytes),view=new DataView(m.bytes);
   if(b.length<33||[137,80,78,71,13,10,26,10].some((v,i)=>b[i]!==v)||view.getUint32(8)!==13||String.fromCharCode(...b.slice(12,16))!=='IHDR'||view.getUint32(16)!==1080||view.getUint32(20)!==1350)fail('CATALOG_PNG_INVALID');
   const meta={mimeType:'image/png',byteSize:m.file.size,width:1080,height:1350};
