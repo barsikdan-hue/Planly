@@ -72,6 +72,10 @@ export async function saveCollectionResult(input:CollectionResult,now:Date):Prom
     const row=await lockOwned(tx,input);if(!row)return false;
     const values={publicationId:input.publicationId,remoteMessageId:input.remoteMessageId,destinationId:input.destinationId,metric:input.metric,source:sourceFor(row.publication.provider),coverage:input.coverage,collectionError:input.error,attemptedAt:now,nextAttemptAt:new Date(now.getTime()+900000)};
     // Error/absent observations never erase a known value or its original timestamp.
-    await tx.insert(publicationMetrics).values(values).onConflictDoUpdate({target:publicationMetrics.publicationId,set:{collectionError:input.error,attemptedAt:now,nextAttemptAt:values.nextAttemptAt}});return true;
+    await tx.insert(publicationMetrics).values(values).onConflictDoUpdate({target:publicationMetrics.publicationId,set:{
+      // A definitive reply can classify an unmeasured row; neither failures nor missing data overwrite a measured count.
+      ...(input.error?{}:{coverage:sql`case when ${publicationMetrics.value} is null then ${input.coverage} else ${publicationMetrics.coverage} end`}),
+      collectionError:input.error,attemptedAt:now,nextAttemptAt:values.nextAttemptAt,
+    }});return true;
   });
 }

@@ -51,3 +51,22 @@ test('summed views cannot silently lose integer precision',async()=>{
   await analyticsPublication('x');await analyticsPublication('y');await save('x',Number.MAX_SAFE_INTEGER);await save('y',1);
   const result=await listAnalytics('a',query,now);assert.equal(result.total,null);assert.equal(result.totalOverflow,true);
 });
+test('a definitive MAX channel classification replaces missing coverage but not measured zero',async()=>{
+  await analyticsPublication('group');await analyticsPublication('zero');await save('zero',0);
+  const base={userId:'a',accountId:'a-MAX',destinationId:'123',remoteMessageId:'mid_42',metric:'views' as const,value:null};
+  const err={...base,coverage:'NO_DATA' as const,error:'UNAVAILABLE' as const};
+  const group={...base,coverage:'UNSUPPORTED' as const,error:null};
+  const later=new Date(now.getTime()+901000),last=new Date(now.getTime()+1802000);
+  assert.equal(await saveCollectionResult({...err,publicationId:'group'},now),true);
+  assert.equal(await saveCollectionResult({...group,publicationId:'group'},later),true);
+  assert.equal(await saveCollectionResult({...group,publicationId:'zero'},later),true);
+  const result=await listAnalytics('a',query,later);
+  const unmeasured=result.rows.find(r=>r.publicationId==='group')!.metric;
+  assert.deepEqual([unmeasured.coverage,unmeasured.value,unmeasured.collectionError,unmeasured.observedAt],['UNSUPPORTED',null,null,null]);
+  assert.deepEqual([result.total,result.observedCount],[0,1]);
+  const [zero]=await getDb().select().from(publicationMetrics).where(eq(publicationMetrics.publicationId,'zero'));
+  assert.deepEqual([zero.coverage,zero.value,zero.observedAt?.toISOString()],['AVAILABLE',0,now.toISOString()]);
+  assert.equal(await saveCollectionResult({...err,publicationId:'group'},last),true);
+  const [retry]=await getDb().select().from(publicationMetrics).where(eq(publicationMetrics.publicationId,'group'));
+  assert.deepEqual([retry.coverage,retry.collectionError],['UNSUPPORTED','UNAVAILABLE']);
+});
