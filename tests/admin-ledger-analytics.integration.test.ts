@@ -2,7 +2,8 @@ import './helpers/require-disposable-fixture.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { inArray,eq,sql } from 'drizzle-orm';
+import { inArray,eq } from 'drizzle-orm';
+import { ledgerFixtureClockSql,parseLedgerFixtureClock } from './helpers/admin-ledger-analytics-clock.ts';
 import { getDb,closeDb } from '../db/index.ts';
 import { users,sessions,billingInvoices,billingPayments,billingPeriods } from '../db/schema.ts';
 import { ensureOwner } from '../lib/server/auth/owner.ts';
@@ -26,9 +27,8 @@ test('native planned fixture: local invoice conversion and first-period renewal 
       return {month:body.summary.monthStartMoscow as string,analytics:body.summary.analytics as AdminOperationsBillingAnalytics};
     }
     const beforeLive=await read('LIVE'),beforeTest=await read('TEST');
-    const {rows}=await db.execute(sql`WITH moment AS (SELECT clock_timestamp() AS ts) SELECT ts,
-      (date_trunc('month',ts AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') AS month_start FROM moment`);
-    const now=rows[0].ts as Date,month=rows[0].month_start as Date;
+    const {rows}=await db.execute(ledgerFixtureClockSql);
+    const {now,month}=parseLedgerFixtureClock(rows);
     assert.ok(now instanceof Date&&month instanceof Date&&+month<=+now);
     await db.insert(users).values(labels.map(label=>({id:ids[label],email:ids[label]+'@example.test',displayName:'Synthetic '+label,
       role:'USER' as const,authInitialized:label!=='uninitialized',accessState:'ACTIVE' as const})));
