@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   adminAuditActions, adminAuditReasons, adminAuditOutcomes,
-  type AdminAuditAction, type AdminAuditReason, type AdminAuditOutcome, type AdminAuditEventDto,
+  type AdminAuditReason, type AdminAuditOutcome, type AdminAuditEventDto,
 } from '../../lib/contracts/admin-audit';
 
 const PAGE_SIZE = 25;
@@ -12,16 +12,31 @@ const refPattern = /^[0-9a-f]{64}$/;
 const operationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const moscowTime = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const actions: Record<AdminAuditAction, string> = {
+/* A rollback runtime may read events persisted by a newer compatible schema.
+   Do not add these actions to the old DB/write/filter contract. The reader
+   understands only this exact finite forward vocabulary. */
+const readableAuditActions = [
+  ...adminAuditActions, 'SUBSCRIPTION_SETTINGS_UPDATE', 'PROMO_CREATE', 'PROMO_UPDATE', 'USER_GRANT_TRIAL', 'POST_RETRY',
+] as const;
+type ReadAction = typeof readableAuditActions[number];
+type ReadEvent = Omit<AdminAuditEventDto, 'action'> & { action: ReadAction };
+const actions: Record<ReadAction, string> = {
   USER_BLOCK: 'Блокировка пользователя', USER_RESTORE: 'Снятие блокировки', USER_SET_EXPIRY: 'Изменение срока ручного доступа',
   USER_UNLIMITED: 'Бессрочный ручной доступ', USER_DELETE: 'Удаление аккаунта', USER_RESET_PASSWORD: 'Выдача ссылки для сброса пароля',
   USER_REVOKE_SESSIONS: 'Отзыв сессий', INVITATION_CREATE: 'Создание приглашения', INVITATION_REVOKE: 'Обработка запроса на отзыв приглашения',
   LIBRARY_SHARE: 'Открытие общего доступа к материалу', LIBRARY_UNSHARE: 'Снятие общего доступа к материалу', LIBRARY_EXPIRE: 'Автоистечение материала каталога', POST_RESCHEDULE: 'Перенос публикации',
+  SUBSCRIPTION_SETTINGS_UPDATE: 'Настройка пробного доступа и скидок', PROMO_CREATE: 'Создание промокода', PROMO_UPDATE: 'Изменение промокода',
+  USER_GRANT_TRIAL: 'Выдача пробного доступа', POST_RETRY: 'Запрос на возврат публикации в очередь',
 };
-const actionDetails: Partial<Record<AdminAuditAction, string>> = {
+const actionDetails: Partial<Record<ReadAction, string>> = {
   USER_RESTORE: 'Снятие блокировки не гарантирует доступ: оплата, подтверждение почты и срок доступа проверяются отдельно.',
   USER_RESET_PASSWORD: 'Выдача ссылки не означает смену пароля и не подтверждает получение ссылки пользователем.',
   INVITATION_REVOKE: 'Запись может отражать обработку уже истёкшего приглашения или отсутствие изменений, а не фактический отзыв.',
+  SUBSCRIPTION_SETTINGS_UPDATE: 'Запись об изменении настроек, не об оплате или текущих условиях доступа.',
+  PROMO_CREATE: 'Запись о создании настройки промокода, не о погашении или оплате.',
+  PROMO_UPDATE: 'Запись об изменении настройки промокода, не об оплате или текущей доступности.',
+  USER_GRANT_TRIAL: 'Запись о пробном доступе не означает оплату или действующий доступ сейчас.',
+  POST_RETRY: 'Запрос на возврат в очередь не подтверждает отправку, её успешность или состояние текущей задачи.',
 };
 const reasons: Record<AdminAuditReason, string> = {
   OWNER_REQUEST: 'Административное решение', SECURITY: 'Безопасность', SUPPORT: 'Поддержка',
@@ -40,7 +55,7 @@ const outcomes: Record<AdminAuditOutcome, { label: string; detail: string }> = {
 type Filters = { action: string; outcome: string; targetUserRef: string; actorRef: string };
 const blankFilters: Filters = { action: '', outcome: '', targetUserRef: '', actorRef: '' };
 type Query = { id: number; filters: Filters; cursors: (string | null)[] };
-type AuditPage = { events: AdminAuditEventDto[]; nextCursor: string | null };
+type AuditPage = { events: ReadEvent[]; nextCursor: string | null };
 type State = { kind: 'loading' | 'unauthorized' | 'forbidden' | 'invalid' | 'error' } | { kind: 'ready'; page: AuditPage };
 
 // Only the approved event vocabulary, canonical UTC timestamp and pseudonymous
@@ -64,16 +79,18 @@ function timestamp(value: unknown) {
   if (!Number.isFinite(parsed.getTime()) || parsed.toISOString() !== at) throw new Error('Invalid audit date');
   return at;
 }
-function boundary(row: AdminAuditEventDto) { return `${row.occurredAt}@${row.operationId}`; }
-function parsePage(raw: unknown, cursor: string | null): AuditPage {
+function boundary(row: ReadEvent) { return `${row.occurredAt}@${row.operationId}`; }
+function parsePage(raw: unknown, cursor: string | null, actionFilter: string): AuditPage {
   const page = record(raw);
   if (!Array.isArray(page.events) || page.events.length > PAGE_SIZE) throw new Error('Invalid audit page');
-  const events = page.events.map((item): AdminAuditEventDto => {
+  const events = page.events.map((item): ReadEvent => {
     const row = record(item);
+    const action = member(row.action, actionFilter ? adminAuditActions : readableAuditActions);
+    if (actionFilter && action !== actionFilter) throw new Error('Mismatched audit action');
     return {
       operationId: matching(row.operationId, operationPattern), relatedOperationId: row.relatedOperationId === null ? null : matching(row.relatedOperationId, operationPattern),
       actorRef: matching(row.actorRef, refPattern), subjectRef: matching(row.subjectRef, refPattern), targetUserRef: row.targetUserRef === null ? null : matching(row.targetUserRef, refPattern),
-      action: member(row.action, adminAuditActions), reason: member(row.reason, adminAuditReasons), outcome: member(row.outcome, adminAuditOutcomes), occurredAt: timestamp(row.occurredAt),
+      action, reason: member(row.reason, adminAuditReasons), outcome: member(row.outcome, adminAuditOutcomes), occurredAt: timestamp(row.occurredAt),
     };
   });
   let previous = cursor;
@@ -106,11 +123,11 @@ async function readAudit(query: Query, signal: AbortSignal): Promise<State> {
     if (response.status === 403) return { kind: 'forbidden' };
     if (response.status === 400) return { kind: 'invalid' };
     if (response.status !== 200) return { kind: 'error' };
-    return { kind: 'ready', page: parsePage(await response.json(), cursor) };
+    return { kind: 'ready', page: parsePage(await response.json(), cursor, query.filters.action) };
   } catch { return { kind: 'error' }; }
 }
 const shortRef = (ref: string) => `${ref.slice(0, 12)}…`;
-function AuditEvent({ event }: { event: AdminAuditEventDto }) {
+function AuditEvent({ event }: { event: ReadEvent }) {
   const outcome = outcomes[event.outcome];
   return <article className="admin-audit-event" data-audit-event={event.operationId} data-outcome={event.outcome}>
     <div className="admin-audit-event-top"><div><time dateTime={event.occurredAt}>{moscowTime.format(new Date(event.occurredAt))} МСК</time><h2>{actions[event.action]}</h2></div><span className="admin-audit-outcome">{outcome.label}</span></div>

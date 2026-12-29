@@ -111,3 +111,33 @@ test('nested admin entry preserves existing server layout gate and page has real
   const layout=readFileSync(new URL('../app/admin/layout.tsx',import.meta.url),'utf8');
   assert.match(page,/<AdminAuditJournal\s*\/>/);assert.match(layout,/await requireOwner\(\)/);assert.match(layout,/role !== 'ADMIN'/);assert.match(layout,/accessState !== 'ACTIVE'/);
 });
+
+test('old J30 audit reads exactly known newer J31 rows but never sends unsupported action filter',async()=>{
+  const rows=[
+    event(1,{action:'SUBSCRIPTION_SETTINGS_UPDATE',reason:'OWNER_REQUEST',targetUserRef:null}),
+    event(2,{action:'PROMO_CREATE',reason:'OWNER_REQUEST',targetUserRef:null,code:'SECRET_PROMO_FIXTURE'}),
+    event(3,{action:'PROMO_UPDATE',reason:'OWNER_REQUEST',targetUserRef:null}),
+    event(4,{action:'USER_GRANT_TRIAL',reason:'OWNER_REQUEST'}),
+    event(5,{action:'POST_RETRY',reason:'SUPPORT',outcome:'QUEUE_RECONCILE_PENDING'}),
+  ];
+  let response=rows;
+  const calls=init(()=>Response.json(page(response)));await app.settle();
+  assert.equal(events().length,5);
+  const body=visible(tree());for(const label of ['Настройка пробного доступа и скидок','Создание промокода','Изменение промокода','Выдача пробного доступа','Запрос на возврат публикации в очередь'])assert.ok(body.includes(label),label);
+  assert.match(body,/не означает оплату/);assert.match(body,/не подтверждает отправку/);assert.doesNotMatch(JSON.stringify(tree()),/SECRET_PROMO_FIXTURE/);
+  const actionOptions=all(one(n=>n.props?.['data-audit-filter']==='action'),n=>n.type==='option').map(n=>n.props.value);
+  assert.deepEqual(actionOptions,['',...contract.adminAuditActions]);
+  for(const row of rows)assert.equal(actionOptions.includes(row.action),contract.adminAuditActions.includes(row.action));
+  const unsupported=rows.find(row=>!contract.adminAuditActions.includes(row.action));
+  if(unsupported){
+    field('action',unsupported.action);submit();await app.settle();
+    assert.equal(calls.length,1);assert.match(visible(tree()),/Неверный фильтр/);
+  }
+  field('action','USER_BLOCK');submit();await app.settle();
+  assert.equal(calls.at(-1).searchParams.get('action'),'USER_BLOCK');assert.equal(events().length,0);assert.match(visible(tree()),/Журнал временно недоступен/);
+  response=[event(1,{action:'USER_BLOCK'})];click('refresh');await app.settle();assert.equal(events().length,1);
+  click('reset');await app.settle();assert.ok(!calls.at(-1).searchParams.has('action'));
+  for(const bad of [{action:'UNRECOGNIZED_PRIVATE_ACTION'},{action:'PROMO_CREATE',actorRef:'private@example.test'},{action:'USER_GRANT_TRIAL',occurredAt:'2026-12-29T05:10:00Z'},{action:'POST_RETRY',reason:'UNRECOGNIZED_PRIVATE_REASON'},{action:'POST_RETRY',outcome:'UNRECOGNIZED_PRIVATE_OUTCOME'}]){
+    response=[event(1,bad)];click('refresh');await app.settle();assert.equal(events().length,0);assert.match(visible(tree()),/Журнал временно недоступен/);assert.doesNotMatch(visible(tree()),/UNRECOGNIZED_PRIVATE|private@example.test/);
+  }
+});
