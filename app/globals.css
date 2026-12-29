@@ -192,7 +192,10 @@
 .approval-cancellation { flex: 1 0 100%; min-width: 0; display: grid; gap: 8px; overflow-wrap: anywhere; font-size: 13px; }
 .approval-cancellation p { margin: 0; }
 .approval-cancellation button { white-space: normal; height: auto; min-height: 36px; }
-.target-statuses > div:has(.approval-cancellation) { flex-wrap: wrap; }
+/* A scheduled target may also have a status and destination link. Wrap all
+   target rows, including siblings without cancellation controls. */
+.target-statuses > div { flex-wrap: wrap; min-width: 0; }
+.target-statuses > div > :is(time, a, small) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 /* Finite personal Library consent; keep long private content and IDs within mobile width. */
 .library-batch { margin-block: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: 12px; min-width: 0; overflow-wrap: anywhere; }
 .library-batch h2 { font-size: 1.4rem; }
