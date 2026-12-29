@@ -43,10 +43,10 @@ export function parsePromoPatch(input: unknown): PromoPatch {
   if (Object.hasOwn(b,'active')) { if (typeof b.active !== 'boolean') return invalid(); out.active = b.active; }
   return out;
 }
-export function parseTrialGrant(input: unknown): {userId:string} {
-  const b = record(input,['userId']);
+export function parseTrialGrant(input: unknown): {userId:string; expectedTrialDays:number} {
+  const b = record(input,['userId','expectedTrialDays']);
   if (typeof b.userId !== 'string' || b.userId.length < 1 || b.userId.length > 128 || /[\u0000-\u0020\u007f]/.test(b.userId)) return invalid();
-  return { userId: b.userId };
+  return { userId: b.userId, expectedTrialDays: number(b.expectedTrialDays,'trialDays') };
 }
 export function subscriptionMode(env: Record<string,string|undefined> = process.env): SubscriptionMode {
   return readM2Features(env).kind === 'ENFORCED' && env.LENTARO_BILLING_MODE === 'TEST' && env.PLANLY_PUBLIC_ORIGIN === subscriptionAcceptOrigin ? 'TEST' : 'UNAVAILABLE';

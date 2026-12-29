@@ -23,7 +23,7 @@ export function Analytics({ownerContext,collectionViewerId=null}:{ownerContext:A
   const ownerId=ownerContext?.id;const generation=ownerContext?.generation;
   const canCollect=!!ownerId&&collectionViewerId===ownerId;
   const visible=view?.ownerId===ownerId&&view?.generation===generation&&view?.provider===provider&&view?.period===period&&view?.page===page?view:null;
-  const data=visible?.data??null;const canRefresh=canCollect&&(provider==='max'||provider==='vk'&&data?.collectionEnabled===true);const loading=!!ownerContext&&(visible?.loading??true);const busy=visible?.busy??false;const error=visible?.error??null;const nextPage=visible?.nextPage??null;
+  const data=visible?.data??null;const canRefresh=canCollect&&data?.collectionStatus==='OWNER_CAN_REQUEST'&&(provider==='max'||provider==='vk'&&data.collectionEnabled===true);const loading=!!ownerContext&&(visible?.loading??true);const busy=visible?.busy??false;const error=visible?.error??null;const nextPage=visible?.nextPage??null;
   const [retry,setRetry]=useState(0);
   const revision=useRef(0);const selection=useRef<AnalyticsSelection|null>(null);const autoOwner=useRef<object|null>(null);const controllerRef=useRef<AbortController|null>(null);
   useEffect(()=>{
@@ -36,7 +36,7 @@ export function Analytics({ownerContext,collectionViewerId=null}:{ownerContext:A
       let loaded=false;
       try {
         const result=await loadAnalytics({provider,period,page},controller.signal);if(!current())return;loaded=true;update({data:result,loading:false});
-        if(canCollect&&provider==='max'&&autoOwner.current!==generation){
+        if(canCollect&&provider==='max'&&result.collectionStatus==='OWNER_CAN_REQUEST'&&autoOwner.current!==generation){
           autoOwner.current=generation;update({busy:true});
           const refreshed=await refreshAnalytics({provider,period,page:0},controller.signal);if(!current())return;update({nextPage:refreshed.nextPage,error:refreshed.busy?'Статистика уже обновляется. Повтори позже.':null});
           const updated=await loadAnalytics({provider,period,page},controller.signal);update({data:updated});
@@ -60,9 +60,8 @@ export function Analytics({ownerContext,collectionViewerId=null}:{ownerContext:A
     <p className="notice">Посты, опубликованные за {period} дней по Москве. Показаны последние известные значения за всё время жизни поста, а не прирост за период.</p>
     <p>MAX: просмотры постов в каналах. Telegram: реакции на посты. ВКонтакте: просмотры постов. Если сбор выключен, статистика не собирается.</p>
     {!canCollect&&ownerContext&&<p className="notice">В этом кабинете новые показатели не собираются. Если есть сохранённые значения, они видны здесь. Если измерений нет, вместо нуля показан прочерк. Число 0 означает, что результат измерили.</p>}
-    <AnalyticsSummary provider={provider} data={data} loading={loading} error={error} collecting={canCollect}/>
+    <AnalyticsSummary provider={provider} data={data} loading={loading} error={error}/>
     {error && !data && !loading && <div className="analytics-controls"><button onClick={()=>setRetry(value=>value+1)}>Повторить загрузку</button></div>}
-    {provider==='vk'&&data&&data.collectionEnabled!==true&&<p className="notice">Сбор просмотров ВКонтакте пока выключен. Без подтверждённых наблюдений показываем прочерк, а не ноль.</p>}
     {canRefresh&&data&&<div className="analytics-controls"><button disabled={busy||loading||!ownerContext} onClick={()=>{void refresh(0);}}>Обновить просмотры</button>{nextPage!==null&&<button disabled={busy||loading} onClick={()=>{void refresh(nextPage);}}>Обновить следующие 20 постов</button>}{busy&&<span role="status">Обновляем до 20 постов…</span>}</div>}
 
     {data&&data.rows.length>0&&<div className="analytics-table-wrap"><table className="analytics-results"><caption>По накопительным {provider==='telegram'?'реакциям Telegram':provider==='vk'?'просмотрам ВКонтакте':'просмотрам MAX'}. Сравнивай с учётом возраста поста.</caption><thead><tr><th scope="col">Пост</th><th scope="col">{provider==='telegram'?'Реакции':'Просмотры'}</th></tr></thead><tbody>{data.rows.filter(r=>r.metric.value!==null).map(row=><ResultRow key={row.publicationId} row={row} provider={provider} asOf={data.asOf}/>)}</tbody>{data.rows.some(r=>r.metric.value===null)&&<tbody><tr><th colSpan={2}>Без подтверждённых данных — вне рейтинга</th></tr>{data.rows.filter(r=>r.metric.value===null).map(row=><ResultRow key={row.publicationId} row={row} provider={provider} asOf={data.asOf}/>)}</tbody>}</table></div>}

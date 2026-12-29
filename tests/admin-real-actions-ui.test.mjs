@@ -127,7 +127,7 @@ test('promo creation and trial grant are explicit, with conflict not reported as
   get('select',n=>n.props.name==='trialUser').props.onChange(event('user-1'));await app.settle();
   get('input',n=>n.props.name==='trialConfirm').props.onChange({target:{checked:true}});await app.settle();
   get('form',n=>n.props['aria-label']==='Выдать пробный доступ').props.onSubmit(event());await app.settle();
-  verifyMutation(calls.find(c=>c.method==='POST'&&c.url.endsWith('/trials')),'POST',{userId:'user-1'});
+  verifyMutation(calls.find(c=>c.method==='POST'&&c.url.endsWith('/trials')),'POST',{userId:'user-1',expectedTrialDays:7});
   assert.match(visible(),/Не удалось подтвердить/);assert.doesNotMatch(visible(),/Доступ выдан|raw secret/);
   assert.equal(get('button','Сохранить настройки').props.disabled,true);
   grantFail=false;get('button','Обновить').props.onClick();await app.settle();
@@ -199,4 +199,72 @@ test('promo re-enable uses the measured response time and rechecks expiry at the
   assert.match(visible(),/Срок промокода истёк/);assert.ok(calls.every(call=>call.method==='GET'));
   get('button','Обновить').props.onClick();await app.settle();
   assert.ok(!get('button','Включить настройку'));
+});
+
+// A fresh configuration read cannot silently expand the owner's confirmed duration.
+test('trial consent binds the displayed duration, rejects changed settings, and requires fresh confirmation',async()=>{
+  const {AdminSubscriptionSettings}=load('admin-subscription-settings.tsx');
+  let currentDays=7,grants=[];
+  mount(AdminSubscriptionSettings,{},(url,options)=>{
+    if(url.endsWith('/subscription-settings'))return json({settings:{...settings,trialDays:currentDays},mode:'TEST'});
+    if(url.endsWith('/promo-codes'))return json({promos:[],mode:'TEST'});
+    if(url.endsWith('/users'))return json({users});
+    if(url.endsWith('/trials')){
+      if(options.method==='POST'){
+        const body=JSON.parse(options.body);
+        if(body.expectedTrialDays!==currentDays)return Response.json({code:'TRIAL_SETTINGS_CHANGED'}, {status:409});
+        const granted={...trial,endsAt:new Date(Date.parse(trial.startsAt)+currentDays*86400000).toISOString()};
+        grants=[granted];return json({trial:granted});
+      }
+      return json({trials:grants,mode:'TEST'});
+    }
+    throw new Error(url);
+  });
+  await app.settle();
+  const choose=async()=>{get('select',n=>n.props.name==='trialUser').props.onChange(event('user-1'));await app.settle();};
+  const confirm=async()=>{get('input',n=>n.props.name==='trialConfirm').props.onChange({target:{checked:true}});await app.settle();};
+  const submit=async()=>{get('form',n=>n.props['aria-label']==='Выдать пробный доступ').props.onSubmit(event());await app.settle();};
+  await choose();await confirm();assert.match(visible(),/на 7 дней/);
+  currentDays=30;
+  await submit();verifyMutation(calls.find(c=>c.method==='POST'&&c.url.endsWith('/trials')),'POST',{userId:'user-1',expectedTrialDays:7});
+  assert.equal(grants.length,0);assert.doesNotMatch(visible(),/Пробный доступ выдан/);assert.match(visible(),/заново подтверди срок/);
+  get('button','Обновить').props.onClick();await app.settle();await choose();
+  assert.match(visible(),/на 30 дней/);assert.equal(get('input',n=>n.props.name==='trialConfirm').props.checked,false);assert.equal(get('button','Выдать пробный доступ').props.disabled,true);
+  await confirm();await submit();
+  const mutations=calls.filter(c=>c.method==='POST'&&c.url.endsWith('/trials'));assert.equal(mutations.length,2);verifyMutation(mutations[1],'POST',{userId:'user-1',expectedTrialDays:30});
+  assert.equal(grants.length,1);assert.equal(Date.parse(grants[0].endsAt)-Date.parse(grants[0].startsAt),30*86400000);assert.match(visible(),/Пробный доступ выдан/);
+});
+
+test('trial success must match confirmed duration, not merely the agent and active flag',async()=>{
+  const {AdminSubscriptionSettings}=load('admin-subscription-settings.tsx');
+  mount(AdminSubscriptionSettings,{},(url,options)=>{
+    if(url.endsWith('/subscription-settings'))return json({settings,mode:'TEST'});
+    if(url.endsWith('/promo-codes'))return json({promos:[],mode:'TEST'});
+    if(url.endsWith('/users'))return json({users});
+    if(url.endsWith('/trials'))return options.method==='POST'?json({trial:{...trial,endsAt:new Date(Date.parse(trial.startsAt)+30*86400000).toISOString()}}):json({trials:[],mode:'TEST'});
+    throw new Error(url);
+  });
+  await app.settle();get('select',n=>n.props.name==='trialUser').props.onChange(event('user-1'));await app.settle();
+  get('input',n=>n.props.name==='trialConfirm').props.onChange({target:{checked:true}});await app.settle();
+  get('form',n=>n.props['aria-label']==='Выдать пробный доступ').props.onSubmit(event());await app.settle();
+  assert.doesNotMatch(visible(),/Пробный доступ выдан/);assert.match(visible(),/Не удалось подтвердить/);assert.match(visible(),/заново подтверди срок/);
+  assert.equal(get('select',n=>n.props.name==='trialUser').props.disabled,true);
+});
+
+test('saving a revised trial duration in the same admin tab invalidates its previous checkbox',async()=>{
+  const {AdminSubscriptionSettings}=load('admin-subscription-settings.tsx');let saved={...settings};
+  mount(AdminSubscriptionSettings,{},(url,options)=>{
+    if(url.endsWith('/subscription-settings')){if(options.method==='PATCH')saved={...JSON.parse(options.body),updatedAt:now};return json({settings:saved,mode:'TEST'});}
+    if(url.endsWith('/promo-codes'))return json({promos:[],mode:'TEST'});
+    if(url.endsWith('/users'))return json({users});
+    if(url.endsWith('/trials'))return json({trials:[],mode:'TEST'});
+    throw new Error(url);
+  });
+  await app.settle();get('select',n=>n.props.name==='trialUser').props.onChange(event('user-1'));await app.settle();
+  get('input',n=>n.props.name==='trialConfirm').props.onChange({target:{checked:true}});await app.settle();
+  assert.equal(get('input',n=>n.props.name==='trialConfirm').props.checked,true);
+  get('input',n=>n.props.name==='trialDays').props.onChange(event('30'));await app.settle();
+  get('form',n=>n.props['aria-label']==='Настройки подписки').props.onSubmit(event());await app.settle();
+  assert.match(visible(),/на 30 дней/);assert.equal(get('input',n=>n.props.name==='trialConfirm').props.checked,false);assert.equal(get('button','Выдать пробный доступ').props.disabled,true);
+  assert.ok(calls.every(c=>c.method!=='POST'));
 });

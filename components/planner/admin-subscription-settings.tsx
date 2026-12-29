@@ -80,7 +80,7 @@ export function AdminSubscriptionSettings() {
   const [editId,setEditId]=useState<string|null>(null);
   const [editDraft,setEditDraft]=useState<PromoDraft|null>(null);
   const [trialUser,setTrialUser]=useState('');
-  const [trialConfirm,setTrialConfirm]=useState(false);
+  const [trialConfirmedDays,setTrialConfirmedDays]=useState<number|null>(null);
   const [notice,setNotice]=useState('');
   const [error,setError]=useState('');
   const [hold,setHold]=useState(false);
@@ -88,17 +88,19 @@ export function AdminSubscriptionSettings() {
   const writable=!mutation.busy&&!hold&&sv?.mode==='TEST';
   const promoWritable=writable&&pv?.mode==='TEST';
   const trialWritable=writable&&tv?.mode==='TEST'&&uv!==null;
+  const displayedTrialDays=sv?.mode==='TEST'?sv.settings.trialDays:null;
+  const trialConfirm=trialConfirmedDays!==null&&trialConfirmedDays===displayedTrialDays;
   const d=sv?.mode==='TEST'?(settingsDraft??draftOf(sv.settings)):null;
   const available=uv&&tv?.mode==='TEST'?uv.filter(row=>row.eligible&&!tv.trials.some(trial=>trial.userId===row.id)):[];
   const refresh=()=>{
-    setHold(false);setSettingsDraft(null);setEditId(null);setEditDraft(null);setTrialConfirm(false);setTrialUser('');setNotice('');setError('');
+    setHold(false);setSettingsDraft(null);setEditId(null);setEditDraft(null);setTrialConfirmedDays(null);setTrialUser('');setNotice('');setError('');
     s.refresh();p.refresh();t.refresh();u.refresh();
   };
   function localError(message:string){setNotice('');setError(message);}
-  function outcome(result:{kind:string},message:string,readback:()=>void) {
+  function outcome(result:{kind:string},message:string,readback:()=>void,failureMessage=errorText) {
     if(result.kind==='ignored')return;
     if(result.kind==='ready'){setNotice(message);setError('');readback();}
-    else {setHold(true);setError(errorText);setNotice('');}
+    else {setHold(true);setError(failureMessage);setNotice('');}
   }
   async function saveSettings(event:FormEvent) {
     event.preventDefault();if(!writable||!d)return;
@@ -108,7 +110,7 @@ export function AdminSubscriptionSettings() {
       if(v.mode!=='TEST'||v.settings.updatedAt===null||Object.entries(values).some(([k,val])=>v.settings[k as keyof Settings]!==val))throw new Error('Unconfirmed settings');
       return v;
     });
-    if(r.kind==='ready')setSettingsDraft(null);
+    if(r.kind==='ready'){setSettingsDraft(null);setTrialConfirmedDays(null);}
     outcome(r,'Настройки сохранены.',s.refresh);
   }
   async function createPromo(event:FormEvent) {
@@ -140,13 +142,13 @@ export function AdminSubscriptionSettings() {
   }
   async function grant(event:FormEvent) {
     event.preventDefault();
-    if(!trialWritable||!trialConfirm||!available.some(row=>row.id===trialUser))return;
-    const id=trialUser;
-    const r=await mutation.run('/api/admin/trials','POST',{userId:id},raw=>{
-      const v=trial(record(raw).trial);if(v.userId!==id||!v.active)throw new Error('Unconfirmed trial');return v;
+    if(!trialWritable||!trialConfirm||trialConfirmedDays===null||!available.some(row=>row.id===trialUser))return;
+    const id=trialUser,expectedTrialDays=trialConfirmedDays;
+    const r=await mutation.run('/api/admin/trials','POST',{userId:id,expectedTrialDays},raw=>{
+      const v=trial(record(raw).trial);if(v.userId!==id||!v.active||Date.parse(v.endsAt)-Date.parse(v.startsAt)!==expectedTrialDays*86400000)throw new Error('Unconfirmed trial');return v;
     });
-    if(r.kind!=='ignored'){setTrialConfirm(false);setTrialUser('');}
-    outcome(r,'Пробный доступ выдан.',()=>{t.refresh();u.refresh();});
+    if(r.kind!=='ignored'){setTrialConfirmedDays(null);setTrialUser('');}
+    outcome(r,'Пробный доступ выдан.',()=>{t.refresh();u.refresh();},'Не удалось подтвердить выдачу. Обнови данные, проверь список выданных доступов и заново подтверди срок.');
   }
   function changeField(key:keyof SettingsDraft,value:string){if(d)setSettingsDraft({...d,[key]:value});}
   return <main className="admin-ops"><header className="admin-ops-heading"><div><Link href="/admin">← Обзор</Link><h1>Промокоды и пробный доступ</h1><p>Настрой правила и выдай доступ конкретному агенту.</p></div><button type="button" disabled={mutation.busy} onClick={refresh}>Обновить</button></header>
@@ -166,8 +168,8 @@ export function AdminSubscriptionSettings() {
     </section>
     <section className="admin-ops-card"><h2>Пробный доступ агентам</h2><ReadError state={t.state}/>
       {tv?.mode==='UNAVAILABLE'&&<p>Реестр пробного доступа недоступен в текущем режиме.</p>}{tv?.mode==='TEST'&&<ReadError state={u.state}/>}
-      {tv?.mode==='TEST'&&uv&&<><p>Одна выдача на агента, без создания фиктивного платежа. Доступ не отменяет блокировку аккаунта, проверку почты и ручные ограничения.</p><form aria-label="Выдать пробный доступ" onSubmit={grant}><div className="admin-ops-toolbar"><label>Агент<select name="trialUser" value={trialUser} disabled={!trialWritable||available.length===0} onChange={e=>{setTrialUser(e.target.value);setTrialConfirm(false);}}><option value="">Выбрать агента</option>{available.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}</select></label></div>
-        {available.length===0?<p className="admin-ops-meta">Нет подходящих агентов. <Link href="/admin/invitations">Пригласить агента</Link></p>:<><label className="admin-ops-check"><input name="trialConfirm" type="checkbox" checked={trialConfirm} onChange={e=>setTrialConfirm(e.target.checked)} disabled={!trialWritable||!trialUser}/> Подтверждаю однократную выдачу пробного доступа{sv?.mode==='TEST'?' на '+sv.settings.trialDays+' дней':''} выбранному агенту.</label><button type="submit" disabled={!trialWritable||!trialConfirm||!trialUser}>Выдать пробный доступ</button></>}
+      {tv?.mode==='TEST'&&uv&&<><p>Одна выдача на агента, без создания фиктивного платежа. Доступ не отменяет блокировку аккаунта, проверку почты и ручные ограничения.</p><form aria-label="Выдать пробный доступ" onSubmit={grant}><div className="admin-ops-toolbar"><label>Агент<select name="trialUser" value={trialUser} disabled={!trialWritable||available.length===0} onChange={e=>{setTrialUser(e.target.value);setTrialConfirmedDays(null);}}><option value="">Выбрать агента</option>{available.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}</select></label></div>
+        {available.length===0?<p className="admin-ops-meta">Нет подходящих агентов. <Link href="/admin/invitations">Пригласить агента</Link></p>:<><label className="admin-ops-check"><input name="trialConfirm" type="checkbox" checked={trialConfirm} onChange={e=>setTrialConfirmedDays(e.target.checked?displayedTrialDays:null)} disabled={!trialWritable||!trialUser}/> Подтверждаю однократную выдачу пробного доступа{sv?.mode==='TEST'?' на '+sv.settings.trialDays+' дней':''} выбранному агенту.</label><button type="submit" disabled={!trialWritable||!trialConfirm||!trialUser}>Выдать пробный доступ</button></>}
       </form>{tv.trials.length===0?<p>Выдач пробного доступа пока нет.</p>:<div className="admin-ops-row-list">{tv.trials.map(row=><article key={row.userId}><div className="admin-ops-row-title"><h3><Link href={'/admin/users/'+encodeURIComponent(row.userId)}>{uv.find(user=>user.id===row.userId)?.label??'Карточка агента'}</Link></h3><span>{row.active?'Доступ действует':'Доступ не действует'}</span></div><p>{when(row.startsAt)} — {when(row.endsAt)}</p></article>)}</div>}</>}
     </section>
   </main>;

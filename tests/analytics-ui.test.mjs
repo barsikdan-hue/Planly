@@ -8,7 +8,7 @@ const {Analytics}=await import('../components/planner/analytics.tsx');
 const {AnalyticsSummary,DashboardAnalytics}=await import('../components/planner/analytics-summary.tsx');
 const original=globalThis.fetch;const mounted=[];
 afterEach(()=>{mounted.splice(0).forEach(h=>h.unmount());globalThis.fetch=original;});
-const empty=(provider='max',period=7)=>({provider,period,page:0,pageSize:20,eligibleCount:0,observedCount:0,total:null,totalOverflow:false,rows:[],asOf:'2026-10-08T12:00:00Z'});
+const empty=(provider='max',period=7)=>({provider,period,page:0,pageSize:20,eligibleCount:0,observedCount:0,total:null,totalOverflow:false,rows:[],asOf:'2026-10-08T12:00:00Z',collectionStatus:provider==='max'?'OWNER_CAN_REQUEST':provider==='telegram'?'CONFIGURED_UNVERIFIED':'DISABLED'});
 function find(node,label){if(!node||typeof node!=='object')return null;if(node.type==='button'&&node.props.children===label)return node;const children=Array.isArray(node)?node:node.props?.children;for(const child of Array.isArray(children)?children:[children]){const result=find(child,label);if(result)return result;}return null;}
 function mount(owner={id:'a',generation:{}},collectionViewerId='a'){const state={owner,collectionViewerId};const h=createHarness(()=>Analytics({ownerContext:state.owner,collectionViewerId:state.collectionViewerId}));mounted.push(h);h.render();return {h,state};}
 test('summary distinguishes observed zero and unavailable coverage without demo trends',()=>{
@@ -26,7 +26,7 @@ test('late MAX reply after provider switch cannot replace Telegram selection',as
   let release;const pending=new Promise(resolve=>{release=resolve;});
   globalThis.fetch=async url=>String(url).includes('provider=max')?pending:Response.json({...empty('telegram'),eligibleCount:1});
   const {h}=mount();find(h.tree,'Telegram').props.onClick();h.render();await h.settle();release(Response.json({...empty(),total:999,observedCount:1,eligibleCount:1}));await h.settle();
-  const html=renderToStaticMarkup(h.tree);assert.doesNotMatch(html,/999/);assert.match(html,/сбор реакций ещё не дал данных/);
+  const html=renderToStaticMarkup(h.tree);assert.doesNotMatch(html,/999/);assert.match(html,/Доставка обновлений от Telegram не подтверждена/);
 });
 test('owner replacement and unmount discard old metrics',async()=>{
   let release;const pending=new Promise(resolve=>{release=resolve;});let first=true;
@@ -107,7 +107,7 @@ for(const scope of [null,'previous-owner'])test('no provider refresh for missing
 });
 test('VK shows its own metrics, no implicit provider refresh, and hides collection until explicitly enabled',async()=>{
   let enabled=false;const requests=[];
-  globalThis.fetch=async(url,init)=>{requests.push({url,init});if(init?.method==='POST')return Response.json({checked:1,observed:1,unavailable:0,skipped:0,busy:false,nextPage:null});const provider=new URL(String(url),'http://fixture').searchParams.get('provider');return Response.json(provider==='vk'?{...empty('vk'),collectionEnabled:enabled}:empty(provider));};
+  globalThis.fetch=async(url,init)=>{requests.push({url,init});if(init?.method==='POST')return Response.json({checked:1,observed:1,unavailable:0,skipped:0,busy:false,nextPage:null});const provider=new URL(String(url),'http://fixture').searchParams.get('provider');return Response.json(provider==='vk'?{...empty('vk'),collectionEnabled:enabled,collectionStatus:enabled?'OWNER_CAN_REQUEST':'DISABLED'}:empty(provider));};
   const {h}=mount();await h.settle();
   find(h.tree,'ВКонтакте').props.onClick();h.render();await h.settle();
   const disabled=renderToStaticMarkup(h.tree);
@@ -118,4 +118,35 @@ test('VK shows its own metrics, no implicit provider refresh, and hides collecti
   assert.ok(find(h.tree,'Обновить просмотры'));
   await find(h.tree,'Обновить просмотры').props.onClick();await h.settle();
   assert.equal(requests.filter(x=>x.init?.method==='POST'&&JSON.parse(x.init.body).provider==='vk').length,1);
+});
+test('owner MAX without configured collection never auto-requests and preserves measured zero',async()=>{
+ const requests=[];
+ globalThis.fetch=async(_url,init)=>{requests.push(init?.method??'GET');return Response.json({...empty(),collectionStatus:'NOT_CONFIGURED',eligibleCount:1,observedCount:1,total:0});};
+ const {h}=mount();await h.settle();
+ assert.deepEqual(requests,['GET']);assert.equal(find(h.tree,'Обновить просмотры'),null);
+ const html=renderToStaticMarkup(h.tree);assert.match(html,/<strong>0<.strong>/);assert.match(html,/Сбор просмотров MAX не настроен/);
+});
+test('owner Telegram explains missing webhook configuration and unsupported bot views, never claims live updates',async()=>{
+ const requests=[];globalThis.fetch=async(url,init)=>{requests.push(init?.method??'GET');return Response.json({...empty(String(url).includes('telegram')?'telegram':'max'),collectionStatus:'NOT_CONFIGURED',eligibleCount:1});};
+ const {h}=mount();find(h.tree,'Telegram').props.onClick();h.render();await h.settle();
+ const html=renderToStaticMarkup(h.tree);assert.match(html,/<strong>—<.strong>/);assert.match(html,/Сбор реакций Telegram не настроен/);assert.match(html,/Просмотры постов через бота недоступны/);
+ assert.doesNotMatch(html,/сбор реакций ещё не дал данных/);assert.equal(find(h.tree,'Обновить просмотры'),null);assert.ok(requests.every(x=>x==='GET'));
+});
+test('configured Telegram endpoint is not proof of actual event delivery',()=>{
+ const html=renderToStaticMarkup(AnalyticsSummary({data:{...empty('telegram'),eligibleCount:1,collectionStatus:'CONFIGURED_UNVERIFIED'},loading:false,error:null}));
+ assert.match(html,/Доставка обновлений от Telegram не подтверждена/);assert.match(html,/Просмотры постов через бота недоступны/);assert.doesNotMatch(html,/сбор реакций ещё не дал данных/);
+});
+test('owner VK enabled flag without service configuration cannot offer collection',async()=>{
+ const requests=[];globalThis.fetch=async(url,init)=>{requests.push(init?.method??'GET');const provider=String(url).includes('provider=vk')?'vk':'max';return Response.json({...empty(provider),collectionEnabled:true,collectionStatus:'NOT_CONFIGURED',eligibleCount:1});};
+ const {h}=mount();find(h.tree,'ВКонтакте').props.onClick();h.render();await h.settle();
+ assert.equal(find(h.tree,'Обновить просмотры'),null);assert.ok(requests.every(x=>x==='GET'));assert.match(renderToStaticMarkup(h.tree),/Сбор просмотров ВКонтакте не настроен/);
+});
+test('missing capability is unknown and does not auto-refresh or falsely promise collection',async()=>{
+ const {collectionStatus,...legacy}=empty();const requests=[];globalThis.fetch=async(_url,init)=>{requests.push(init?.method??'GET');return Response.json(legacy);};
+ const {h}=mount();await h.settle();assert.deepEqual(requests,['GET']);assert.equal(find(h.tree,'Обновить просмотры'),null);assert.match(renderToStaticMarkup(h.tree),/Статус сбора не подтверждён/);
+});
+test('nonowner stored values remain readable while capability says owner-only, even for measured zero',async()=>{
+ const requests=[];globalThis.fetch=async(_url,init)=>{requests.push(init?.method??'GET');return Response.json({...empty(),collectionStatus:'OWNER_ONLY',eligibleCount:1,observedCount:1,total:0});};
+ const {h}=mount({id:'agent',generation:{}},null);await h.settle();
+ const html=renderToStaticMarkup(h.tree);assert.deepEqual(requests,['GET']);assert.equal(find(h.tree,'Обновить просмотры'),null);assert.match(html,/<strong>0<.strong>/);assert.match(html,/доступно только владельцу Lentaro/);
 });

@@ -34,7 +34,7 @@ test('native TEST admin settings/promo persist, normalized duplicate denied, sin
   const input={trialDays:6,discountPercent:12,usesPerUser:2,validDays:45};
   await body(await getSettings(req(settingsPath,'')),401); await body(await getSettings(req(settingsPath,userToken)),403);
   await body(await getSettings(req(settingsPath,alternateToken)),403);await body(await patchSettings(req(settingsPath,alternateToken,'PATCH',input)),403);
-  await body(await listCodes(req(codesPath,alternateToken)),403);await body(await listTrials(req(trialsPath,alternateToken)),403);await body(await addCode(req(codesPath,alternateToken,'POST',{code:promo})),403);await body(await addTrial(req(trialsPath,alternateToken,'POST',{userId:target})),403);
+  await body(await listCodes(req(codesPath,alternateToken)),403);await body(await listTrials(req(trialsPath,alternateToken)),403);await body(await addCode(req(codesPath,alternateToken,'POST',{code:promo})),403);await body(await addTrial(req(trialsPath,alternateToken,'POST',{userId:target,expectedTrialDays:6})),403);
   await body(await patchSettings(req(settingsPath,token,'PATCH',input,{origin:'https://forged.example.invalid'})),403);
   await body(await patchSettings(req(settingsPath,token,'PATCH',{...input,discountPercent:100})),422);
   const saved=await body(await patchSettings(req(settingsPath,token,'PATCH',input)),200); assert.deepEqual(saved.settings,{...input,updatedAt:saved.settings.updatedAt}); assert.ok(saved.settings.updatedAt);
@@ -59,9 +59,17 @@ test('native TEST admin settings/promo persist, normalized duplicate denied, sin
   const disabled=await body(await change({active:false,discountPercent:15,validDays:7}),200);assert.deepEqual(await body(await quote(promo),422),absent);assert.equal(disabled.promo.status,'DISABLED');assert.equal(disabled.promo.simulatedAmountKopeks,null);assert.equal(Date.parse(disabled.promo.expiresAt)-Date.parse(disabled.promo.createdAt),7*86400000);
   const enabled=await body(await change({active:true}),200);assert.equal(enabled.promo.simulatedAmountKopeks,85000);assert.equal(enabled.promo.status,'ACTIVE');assert.equal((await body(await quote(promo),200)).quote.quotedAmountKopeks,85000);
   const listed=await body(await listCodes(req(codesPath,token)),200);assert.deepEqual(listed.promos.find((p:{id:string})=>p.id===promoId),enabled.promo);
-  await body(await addTrial(req(trialsPath,token,'POST',{userId:actor})),403);await body(await addTrial(req(trialsPath,token,'POST',{userId:unverified})),403); await body(await addTrial(req(trialsPath,userToken,'POST',{userId:target})),403);
+  await body(await addTrial(req(trialsPath,token,'POST',{userId:actor,expectedTrialDays:6})),403);await body(await addTrial(req(trialsPath,token,'POST',{userId:unverified,expectedTrialDays:6})),403); await body(await addTrial(req(trialsPath,userToken,'POST',{userId:target,expectedTrialDays:6})),403);
+  // The owner reviewed seven days before the configured duration changed to six.
+  // Missing/stale duration must fail before either the one-time grant or audit event.
+  await body(await addTrial(req(trialsPath,token,'POST',{userId:target})),422);
+  const staleGrant=await body(await addTrial(req(trialsPath,token,'POST',{userId:target,expectedTrialDays:7})),409);
+  assert.equal(staleGrant.code,'TRIAL_SETTINGS_CHANGED');
+  assert.equal((await db.select().from(testTrialGrants).where(eq(testTrialGrants.userId,target))).length,0);
+  const beforeGrantAudit=await db.select().from(adminAuditEvents).where(eq(adminAuditEvents.actorRef,adminAuditUserRef(actor)));
+  assert.equal(beforeGrantAudit.filter(event=>event.action==='USER_GRANT_TRIAL').length,0);
   assert.equal((await readBillingAccess(db,target,new Date(),'TEST')).mode,'READ_ONLY');
-  const results=await Promise.all([addTrial(req(trialsPath,token,'POST',{userId:target})),addTrial(req(trialsPath,token,'POST',{userId:target}))]);
+  const results=await Promise.all([addTrial(req(trialsPath,token,'POST',{userId:target,expectedTrialDays:6})),addTrial(req(trialsPath,token,'POST',{userId:target,expectedTrialDays:6}))]);
   assert.deepEqual(results.map(r=>r.status).sort(),[201,409]); const granted=await body(results.find(r=>r.status===201)!,201);assert.equal(granted.trial.userId,target);assert.equal(granted.trial.active,true);
   const [row]=await db.select().from(testTrialGrants).where(eq(testTrialGrants.userId,target)); assert.equal(row.grantedDays,6);assert.equal(+row.endsAt-+row.startsAt,6*86400000);
   assert.deepEqual(await readBillingAccess(db,target,row.startsAt,'TEST'),{mode:'TRIAL',paidThrough:null,emailVerified:true,trialStartedAt:row.startsAt.toISOString(),trialThrough:row.endsAt.toISOString()});

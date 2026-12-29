@@ -1,9 +1,18 @@
 'use client';
 import {useEffect,useState} from 'react';
-import type {AnalyticsDto,AnalyticsProvider} from '../../lib/contracts/analytics';
+import type {AnalyticsCollectionStatus,AnalyticsDto,AnalyticsProvider} from '../../lib/contracts/analytics';
 import type {AnalyticsOwnerContext} from '../../lib/client/analytics-state';
 import {loadAnalytics} from '../../lib/client/planly-api';
-export function AnalyticsSummary({data,loading,error,provider='max',collecting=false}:{provider?:AnalyticsProvider;collecting?:boolean;data:AnalyticsDto|null;loading:boolean;error:string|null}) {
+function collectionNotice(provider:AnalyticsProvider,status:AnalyticsCollectionStatus|undefined):string|null {
+  if(status==='OWNER_ONLY')return 'Обновление статистики доступно только владельцу Lentaro.';
+  if(status==='NOT_CONFIGURED')return provider==='telegram'?'Сбор реакций Telegram не настроен.':provider==='vk'?'Сбор просмотров ВКонтакте не настроен.':'Сбор просмотров MAX не настроен.';
+  if(provider==='vk'&&status==='DISABLED')return 'Сбор просмотров ВКонтакте пока выключен. Без подтверждённых наблюдений показываем прочерк, а не ноль.';
+  if(provider==='telegram'&&status==='CONFIGURED_UNVERIFIED')return 'Сервер готов принимать реакции. Доставка обновлений от Telegram не подтверждена.';
+  if(provider!=='telegram'&&status==='OWNER_CAN_REQUEST')return null;
+  return 'Статус сбора не подтверждён.';
+}
+export function AnalyticsSummary({data,loading,error,provider='max'}:{provider?:AnalyticsProvider;data:AnalyticsDto|null;loading:boolean;error:string|null}) {
+  const selected=data?.provider??provider;const notice=data?collectionNotice(selected,data.collectionStatus):null;
   return <section className="analytics-real-summary" aria-live="polite"><p>{(data?.provider??provider)==='telegram'?'Реакции Telegram':(data?.provider??provider)==='vk'?'Просмотры ВКонтакте':'Просмотры MAX'} · накопительно</p>
     {loading&&<p role="status">Загрузка статистики…</p>}{error&&<p role="alert">{error}</p>}
     {data && <>
@@ -15,7 +24,8 @@ export function AnalyticsSummary({data,loading,error,provider='max',collecting=f
       {data.rows.some(row=>row.metric.stale) && <p>На этой странице есть данные старше 24 часов.</p>}
     </>}
     {data?.totalOverflow&&<p>Сумма превышает точность счётчика; смотри значения отдельных постов.</p>}
-    {collecting&&data?.provider==='telegram'&&data.eligibleCount>0&&data.observedCount===0&&<p>сбор реакций ещё не дал данных</p>}
+    {notice&&<p>{notice}</p>}
+    {selected==='telegram'&&<p>Просмотры постов через бота недоступны.</p>}
   </section>;
 }
 export function DashboardAnalytics({ownerContext}:{ownerContext:AnalyticsOwnerContext}) {

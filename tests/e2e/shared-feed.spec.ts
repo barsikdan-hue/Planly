@@ -15,7 +15,7 @@ const tail='Последняя строка общего материала — 
 const fullText=[...Array.from({length:36},(_,i)=>`Строка ${i+1}: синтетический материал для проверки полного текста.`),'ДлинноеСлово'.repeat(90),tail].join('\n');
 const makeItems=():SharedLibraryItemDto[]=>shareIds.map((id,i)=>({id,title:`Общий материал ${i+1}`,text:i===0?fullText:`Синтетический общий текст ${i+1}`,updatedAt:stamp,media:[]}));
 type Recorded={owner:string;body:string;input:SharedFeedDecisionInput};
-type Fixture={vkOnly?:boolean;planOnlyAvailable?:boolean;failReadOnce?:401|503;holdFeedRead?:Promise<void>;rejectMedia?:boolean;analyticsReads?:number;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
+type Fixture={vkOnly?:boolean;planOnlyAvailable?:boolean;failReadOnce?:401|503;holdFeedRead?:Promise<void>;rejectMedia?:boolean;analyticsReads?:number;analyticsCollectionOwner?:boolean;storageFailures?:number;deniedKeys?:string[];plannerNow?:Date;owner:string;items:SharedLibraryItemDto[];requests:Recorded[];posts:Map<string,PostDto[]>;privateMedia:Map<string,MediaAssetWithPreview[]>;privateItems:Map<string,LibraryItemDto[]>;privateImageReads:number;libraryReads:number;results:Map<string,SharedFeedDecisionResult>;loss:boolean;deleted:boolean;stale:boolean;hold:Promise<void>|null;slot:string|null;pollSentinel:boolean;feedReads:number};
 const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
  const tomorrow=new Date(Date.now()+86400000);tomorrow.setUTCHours(7,0,0,0);
  const f:Fixture={owner:'feed-a',items:makeItems(),requests:[],posts:new Map([['feed-a',[]],['feed-b',[]]]),privateMedia:new Map([['feed-a',[]],['feed-b',[]]]),privateItems:new Map([['feed-a',[]],['feed-b',[]]]),privateImageReads:0,libraryReads:0,results:new Map(),loss:false,deleted:false,stale:false,hold:null,slot:tomorrow.toISOString(),pollSentinel:false,feedReads:0};
@@ -37,7 +37,8 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
   }
   if(f.analyticsReads!==undefined && path==='/api/analytics' && request.method()==='GET'){
    const provider=url.searchParams.get('provider');
-   const empty={provider,period:7,page:0,pageSize:20,eligibleCount:0,observedCount:0,total:null,totalOverflow:false,rows:[],asOf:stamp};
+   const collectionStatus=f.analyticsCollectionOwner===true&&f.owner==='feed-a'?(provider==='max'?'OWNER_CAN_REQUEST':provider==='telegram'?'CONFIGURED_UNVERIFIED':'DISABLED'):'OWNER_ONLY';
+   const empty={provider,period:7,page:0,pageSize:20,eligibleCount:0,observedCount:0,total:null,totalOverflow:false,rows:[],asOf:stamp,collectionStatus};
    if(provider==='telegram')return reply(empty);
    if(++f.analyticsReads===1)return reply({error:'offline'},503);
    return reply({...empty,eligibleCount:2,observedCount:1,total:0});
@@ -567,7 +568,7 @@ test('invalid file stays local and storage failure preserves the editor',async({
 });
 
 test('analytics distinguishes failed load, retained zero and empty Telegram',async({page,feed})=>{
- feed.analyticsReads=0;
+ feed.analyticsReads=0;feed.analyticsCollectionOwner=true;
  await page.goto('/analytics-owner-fixture#analytics');
  const summary=page.locator('.analytics-real-summary');
  await expect(summary.getByRole('alert')).toContainText('Повтори загрузку');
