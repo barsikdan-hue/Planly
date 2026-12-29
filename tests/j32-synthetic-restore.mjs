@@ -129,6 +129,70 @@ function normalizedSchema(name) {
     .filter(line => !/^\\(?:un)?restrict [A-Za-z0-9]+$/.test(line)).join('\n');
 }
 
+
+// PG17 deparses nested AND groups with redundant parentheses; rebuilding the
+// same CHECK text can flatten an associative group. E265 native CI proved
+// this on vkvi_clock. Validate only the two observed plain-dump differences
+// via PostgreSQL's own reparse in the owned, synthetic source DB, retaining
+// every other byte of the schema comparison and constraint flags.
+async function verifyRestoredSchema(sourceName, targetName, original, restored) {
+  if (original === restored) return [];
+  const left = original.split('\n');
+  const right = restored.split('\n');
+  assert.equal(left.length, right.length, 'Schema-only definition mismatch');
+  const approved = [];
+  let table = null;
+  for (let i = 0; i < left.length; i++) {
+    const header = /^-- Name: ([a-z_]+); Type: TABLE; Schema: public; Owner: -$/.exec(left[i]);
+    if (header) table = header[1];
+    if (left[i] === right[i]) continue;
+    assert.ok(table === 'vk_video_mutation_intents' || table === 'vk_video_publication_stages', 'Schema-only definition mismatch');
+    const parse = line => /^    CONSTRAINT (vk(?:vi|vs)_[a-z_]+) (CHECK .+?)(,?)$/.exec(line);
+    const a = parse(left[i]);
+    const z = parse(right[i]);
+    assert.ok(a && z && a[1] === z[1] && a[3] === z[3], 'Schema-only definition mismatch');
+    assert.ok((table === 'vk_video_mutation_intents' ? a[1].startsWith('vkvi_') : a[1].startsWith('vkvs_')), 'Schema-only definition mismatch');
+    approved.push({ table, name: a[1], original: a[2], restored: z[2] });
+  }
+  assert.equal(approved.length, 2, 'Schema-only definition mismatch');
+  assert.equal(new Set(approved.map(x => x.table + '.' + x.name)).size, approved.length, 'Schema-only definition mismatch');
+  async function check(db, tableName, name) {
+    const rows = (await db.query("SELECT pg_get_constraintdef(c.oid, false) AS definition, c.contype, c.convalidated, c.connoinherit, c.conislocal, c.coninhcount FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND t.relname=$1 AND c.conname=$2", [tableName, name])).rows;
+    assert.equal(rows.length, 1, 'Schema-only definition mismatch');
+    return rows[0];
+  }
+  const targetChecks = await withDb(targetName, async db => {
+    const list = [];
+    for (const x of approved) list.push(await check(db, x.table, x.name));
+    return list;
+  });
+  await withDb(sourceName, async db => {
+    await db.query('BEGIN');
+    try {
+      for (let i = 0; i < approved.length; i++) {
+        const x = approved[i];
+        const before = await check(db, x.table, x.name);
+        const after = targetChecks[i];
+        assert.equal(before.contype, 'c', 'Schema-only definition mismatch');
+        assert.equal(before.convalidated, true, 'Schema-only definition mismatch');
+        assert.equal(before.connoinherit, false, 'Schema-only definition mismatch');
+        assert.equal(before.definition, x.original, 'Schema-only definition mismatch');
+        assert.equal(after.definition, x.restored, 'Schema-only definition mismatch');
+        assert.deepEqual({ ...before, definition: '' }, { ...after, definition: '' }, 'Schema-only definition mismatch');
+        const temporary = 'dr_reparse_' + randomUUID().replaceAll('-', '');
+        // Same PG17 parser, same public table, same validated source DDL. Not valid
+        // only avoids scanning rows for our temporary duplicate; rollback always.
+        await db.query('ALTER TABLE public.' + ident(x.table) + ' ADD CONSTRAINT ' + ident(temporary) + ' ' + before.definition + ' NOT VALID');
+        const replay = await check(db, x.table, temporary);
+        assert.equal(replay.convalidated, false, 'Schema-only definition mismatch');
+        assert.ok(replay.definition.endsWith(' NOT VALID'), 'Schema-only definition mismatch');
+        assert.equal(replay.definition.slice(0, -' NOT VALID'.length), after.definition, 'Schema-only definition mismatch');
+      }
+    } finally { await db.query('ROLLBACK'); }
+  });
+  return approved.map(x => x.table + '.' + x.name);
+}
+
 try {
   assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Existing hosted CI only');
   assert.equal(process.env.PLANLY_SYNTHETIC_RESTORE, 'isolated-ci');
@@ -212,12 +276,14 @@ try {
 
     }));
   }
-  assert.equal(sha(restoredSchema), sha(schema), 'Schema-only definition mismatch');
+  const reparsedChecks = await verifyRestoredSchema(source, target, schema, restoredSchema);
+  assert.equal(sha(normalizedSchema(source)), sha(schema), 'Schema-only definition mismatch after source rollback');
   const after = await withDb(target, db => snapshot(db, expected));
   assert.deepEqual(after, before, 'Restored logical data differs from source');
   assert.deepEqual(await withDb(source, db => snapshot(db, expected)), before, 'Source changed during backup/restore');
   result = { status: 'SYNTHETIC_J32_LOGICAL_RESTORE_PASS', migrations: expected.length,
     tables: before.records.length, sequences: before.sequences.length, schema_sha256: sha(schema),
+    restored_schema_sha256: sha(restoredSchema), reparsed_check_constraints: reparsedChecks,
     dump_sha256: sha(dump), archive_bytes: dump.length, same_disposable_server: true,
     actual_accept_data_restored: false, whole_vps_recovery_proven: false };
 } catch (error) {
