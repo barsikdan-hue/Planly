@@ -36,3 +36,12 @@ test('receipt schema rejects partial and inconsistent durable results',()=>{
  assert.equal(parse.safeParse({...receipt,postId:'unexpected'}).success,false);
  assert.equal(parse.safeParse({...receipt,decision:'LIKE',personalItemId:randomUUID(),postId:randomUUID(),scheduledAt:'2030-01-01T10:00:00.000Z'}).success,true);
 });
+
+test('VK shared-feed approval binds the displayed community, including mixed providers',()=>{
+ const parse=contract!.sharedFeedDecisionInputSchema;const approval={scheduledAt:'2030-01-01T10:00:00.000Z',inputMethod:'gesture',expectedVkDestinationId:'-242095689'};
+ for(const providers of [['vk'],['telegram','vk'],['telegram','max','vk']]){
+  const value={...intentBase,decision:'LIKE',approval:{...approval,providers}};assert.equal(parse.safeParse(value).success,true);assert.equal(parse.safeParse({...value,approval:{...value.approval,expectedVkDestinationId:undefined}}).success,false);
+ }
+ for(const expectedVkDestinationId of ['242095689','-0','@other','-12.5'])assert.equal(parse.safeParse({...intentBase,decision:'LIKE',approval:{...approval,providers:['vk'],expectedVkDestinationId}}).success,false);
+ assert.equal(parse.safeParse({...intentBase,decision:'LIKE',approval:{...approval,providers:['telegram']}}).success,false);
+});

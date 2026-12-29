@@ -12,8 +12,8 @@ export const optionalEditorUiSchema = z.preprocess(value => {
   const parsed = editorUiSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }, editorUiSchema.optional());
-export function initialEditorUi(post: Pick<Post, 'status'>): EditorUiIntent {
-  return { publishMode: post.status === 'scheduled' ? 'scheduled' : 'now' };
+export function initialEditorUi(post: Pick<Post, 'status'|'planOnly'>): EditorUiIntent {
+  return { publishMode: post.status === 'scheduled' || post.planOnly===true ? 'scheduled' : 'now' };
 }
 const recoverySchema = z.object({
   version: z.literal(1),

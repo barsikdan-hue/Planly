@@ -249,3 +249,28 @@ test('terminal and stale outcomes never count or exit review card',async()=>{
   assert.ok(!text(h.tree).includes('Одобрено: 1'));assert.ok(!text(h.tree).includes('Отклонено: 1'));assert.equal(nodes(h.tree,n=>n.props?.className==='swipe-confirmation').length,0);
  }
 });
+
+test('shared feed VK selection pins the community and requires re-selection if it changes',async()=>{
+ const {h,state,calls}=await ui({bindVkDestination:true,providerOptions:['vk'],socialAccounts:[account('vk',{providerAccountId:'-242095689',displayName:'Fixture community'})]},false);
+ await click(h,'VK');await click(h,'Начать разбор');await h.settle();assert.equal(button(h,'В календарь').props.disabled,false);
+ state.socialAccounts=[account('vk',{providerAccountId:'-12345',displayName:'Changed community'})];h.render();await h.settle();
+ assert.equal(button(h,'В календарь').props.disabled,true);assert.deepEqual(calls.approve,[]);
+ await click(h,'VK');await click(h,'VK');await h.settle();await click(h,'В календарь');
+ assert.equal(calls.approve.length,1);assert.equal(calls.approve[0][1].expectedVkDestinationId,'-12345');
+});
+test('VK with unsupported card media cannot be approved but can be skipped',async()=>{
+ const {h,calls}=await ui({bindVkDestination:true,providerOptions:['vk'],items:[item('video'),item('photo','2026-10-05T00:00:00Z')],socialAccounts:[account('vk',{providerAccountId:'-242095689'})],providerIssue:(provider,source)=>provider==='vk'&&source.id==='video'?'VK: видео пока не поддерживается.':null},false);
+ assert.equal(button(h,'VK').props.disabled,true);await click(h,'Начать разбор');assert.equal(button(h,'В календарь').props.disabled,true);assert.match(text(h.tree),/видео пока не поддерживается/);await click(h,'Позже');await click(h,'VK');await h.settle();await click(h,'В календарь');assert.equal(calls.approve[0][0].id,'photo');
+});
+
+
+test('shared review shows plan-only warning and preserves left archive and right calendar consent',async()=>{
+ const presentation={heading:'Готовые посты',description:'Материалы',rejected:'В архиве',empty:'Нет материалов'};
+ const {h,calls}=await ui({presentation,planningOnly:true,providerOptions:['telegram']},false);
+ assert.match(text(h.tree),/Пост сохранится с датой, но автоматически не отправится/);
+ const target={closest:()=>null};const ev={pointerId:6,button:0,isPrimary:true,clientX:200,clientY:100,target};
+ card(h).props.onPointerDown(ev);card(h).props.onPointerMove({...ev,clientX:100});await h.settle();
+ const guide=nodes(h.tree,n=>n.props?.className==='feed-swipe-guide')[0];assert.match(text(guide),/В архив/);assert.equal(nodes(guide,n=>n.props?.['data-active']===true).length,1);assert.deepEqual(calls.reject,[]);
+ await card(h).props.onPointerUp({...ev,clientX:90});await h.settle();assert.equal(calls.reject.length,1);assert.deepEqual(calls.approve,[]);
+ await click(h,'Позже');assert.equal(calls.reject.length,1);
+});

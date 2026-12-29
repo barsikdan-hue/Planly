@@ -10,10 +10,13 @@ import { moscowDate, networkNames, type Media } from '@/lib/planner';
 import { swipeDirection, swipeDecision, swipeRotation, type ReviewInputMethod } from '@/lib/client/swipe-motion';
 import { orderedPostMedia } from '@/lib/post-media';
 
-export type SwipeApproval = { mode: 'draft' | 'manual' | 'next'; providers: Provider[]; scheduledAt: string | null; inputMethod?: ReviewInputMethod };
+export type SwipeApproval = { mode: 'draft' | 'manual' | 'next'; providers: Provider[]; scheduledAt: string | null; inputMethod?: ReviewInputMethod; expectedVkDestinationId?: string };
 export type SwipePlannerProps = {
     presentation?: { heading: string; description: string; rejected: string; empty: string };
     providerOptions?: Provider[];
+    bindVkDestination?: boolean;
+    planningOnly?: boolean;
+    providerIssue?: (provider:Provider,item:LibraryItemDto)=>string|null;
     editable?: boolean;
     slotRevision?: number;
     origin?: 'dashboard' | 'content';
@@ -41,7 +44,7 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 const interactive = (target: EventTarget | null) => !!(target as Element | null)?.closest?.('button, input, textarea, select, a, video, audio, img, [contenteditable], [data-swipe-ignore]');
 const scheduleLabel = (iso: string) => new Date(iso).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'medium', timeStyle: 'short' });
 
-export function SwipePlanner({ origin = 'content', onAddItem, items, media, socialAccounts, busy = false, pending = false, preferences, onPreview, onApprove, onReject, onEdit, onClose, onOpenPost, presentation, providerOptions=providers, editable=true, slotRevision=0 }: SwipePlannerProps) {
+export function SwipePlanner({ origin = 'content', onAddItem, items, media, socialAccounts, busy = false, pending = false, preferences, onPreview, onApprove, onReject, onEdit, onClose, onOpenPost, presentation, providerOptions=providers, editable=true, slotRevision=0, bindVkDestination=false, planningOnly=false, providerIssue }: SwipePlannerProps) {
     const [now, setNow] = useState(Date.now);
     const [startDate, setStartDate] = useState(todayMoscow);
     const refreshWindow = () => setStartDate(todayMoscow());
@@ -49,6 +52,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
     const [started, setStarted] = useState(!!presentation);
     const [showSchedule, setShowSchedule] = useState(false);
     const [selected, setSelected] = useState<Provider[]>([]);
+    const [selectedVkDestinationId,setSelectedVkDestinationId] = useState<string|null>(null);
     const [preset, setPreset] = useState<Preset>('daily10');
     const [days, setDays] = useState(7);
     const [weekdays, setWeekdays] = useState<number[]>([1, 2, 3, 4, 5, 6, 7]);
@@ -88,12 +92,15 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
         if (reviewStart.current?.closest('.shared-feed') && reviewStart.current.getBoundingClientRect().top < 0) {
             reviewStart.current.closest('.shared-feed')?.scrollIntoView({block:'start'});
         } } }, [current?.id, started]);
-    const available = providerOptions.filter(provider => socialAccounts.some(account => account.provider === provider && isSocialAccountUsable(account)));
+    const vkAccount = socialAccounts.find(account=>account.provider==='vk'&&isSocialAccountUsable(account)&&/^-[1-9]\d{0,31}$/.test(account.providerAccountId??''));
+    const issueFor = (provider:Provider) => nextCard ? providerIssue?.(provider,nextCard) ?? null : null;
+    const available = providerOptions.filter(provider => socialAccounts.some(account => account.provider === provider && isSocialAccountUsable(account)) && (!bindVkDestination || provider!=='vk' || !!vkAccount) && !issueFor(provider));
     const chosen = selected;
-    const accountsReady = chosen.length > 0 && chosen.every(provider => available.includes(provider));
+    const vkSelectionStale=bindVkDestination&&chosen.includes('vk')&&(!vkAccount||selectedVkDestinationId!==vkAccount.providerAccountId);
+    const accountsReady = !vkSelectionStale && chosen.length > 0 && chosen.every(provider => available.includes(provider));
     const schedule = preset === 'custom' ? { weekdays, times } : slotPresets[preset];
     const rawQuery = { swipeReview: true, providers: chosen, startDate, endDate: endDate(startDate, days), weekdays: schedule.weekdays, times: schedule.times };
-    const queryKey = mode === 'next' && slotQuerySchema.safeParse(rawQuery).success ? JSON.stringify(rawQuery) : '';
+    const queryKey = mode === 'next' && (!bindVkDestination||accountsReady) && slotQuerySchema.safeParse(rawQuery).success ? JSON.stringify(rawQuery) : '';
     const hasQuery = !!queryKey;
     useEffect(() => {
         if (!queryKey) { previewAttempt.current = null; return; }
@@ -124,7 +131,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
         locked.current = true; setHeldCard(current); setWorking(true); setError(null); gesture.current = null; setMotion({ phase: 'submitting', x: 0 });
         try {
             if (action === 'approve') {
-                const saved = await onApprove(current, { mode, providers: [...chosen], scheduledAt, inputMethod });
+                const saved = await onApprove(current, { mode, providers: [...chosen], scheduledAt, inputMethod, ...(bindVkDestination&&chosen.includes('vk')&&selectedVkDestinationId?{expectedVkDestinationId:selectedVkDestinationId}:{}) });
                 if(saved && 'status' in saved && (saved.status==='terminal'||saved.status==='stale'))return;
                 if (mounted.current) { setApproved(value => value + 1); if (saved && 'id' in saved) setResult({ ...saved, scheduledAt: saved.scheduledAt ?? scheduledAt }); }
             } else {
@@ -138,7 +145,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
             focusNext.current = true;
             if (mounted.current) { setFinished(value => [...value, current.id]); if (mode === 'next') { refreshWindow(); setPreview(null); setRefresh(value => value + 1); } }
         } catch (cause) {
-            if (mounted.current) { setError(errorMessage(cause)); }
+            if (mounted.current && !(presentation&&(cause as {sharedFeedReported?:boolean}|null)?.sharedFeedReported)) { setError(errorMessage(cause)); }
         } finally {
             locked.current = false;
             if (mounted.current) { setWorking(false); setMotion({ phase: 'idle', x: 0 }); }
@@ -219,16 +226,17 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
             <div className="page-heading"><div><div className="eyebrow">LENTARO · КОНТЕНТ И РАСПИСАНИЕ</div><h1>Разбор заготовок</h1><p>Каждую публикацию одобряешь отдельно.</p></div><Button variant="outline" disabled={working || busy} onClick={onClose}>{origin === 'dashboard' ? 'Назад на главную' : 'Назад в библиотеку'}</Button></div>
             <div className="swipe-progress" role="status">Одобрено: {approved} · Отклонено: {rejected} · Пропущено: {skipped.length} · Осталось: {remaining}</div>
         </>}
-        {pending && <p className="notice" role="alert">Предыдущее создание ещё не подтверждено. Закрой разбор и повтори исходный запрос в уведомлении восстановления.</p>}
+        {pending && !presentation && <p className="notice" role="alert">Предыдущее создание ещё не подтверждено. Закрой разбор и повтори исходный запрос в уведомлении восстановления.</p>}
         {error && <p className="notice error" role="alert">{error}</p>}
-        {archiveResult && <p className="notice" role="status">{presentation?.rejected ?? 'Не нравится · в архиве'}</p>}
-        {result && <p className="notice" role="status">{result.scheduledAt ? 'В календаре' : 'В черновиках'}{result.scheduledAt ? ` · ${scheduleLabel(result.scheduledAt)} МСК` : ''}. {onOpenPost && <Button variant="outline" disabled={blocked} onClick={() => onOpenPost(result.id)}>Открыть публикацию</Button>}</p>}
+        {archiveResult && !presentation && <p className="notice" role="status">Не нравится · в архиве</p>}
+        {result && !presentation && <p className="notice" role="status">{result.scheduledAt ? 'В календаре' : 'В черновиках'}{result.scheduledAt ? ` · ${scheduleLabel(result.scheduledAt)} МСК` : ''}. {onOpenPost && <Button variant="outline" disabled={blocked} onClick={() => onOpenPost(result.id)}>Открыть публикацию</Button>}</p>}
         {current ? <div className={`swipe-layout${presentation ? " shared-swipe-layout" : ""}${presentation && started && !showSchedule ? " shared-swipe-focused" : ""}`}>
             <div ref={schedulePanel} tabIndex={-1} id="swipe-schedule-settings" className="swipe-settings planner-card" hidden={!!presentation && started && !showSchedule}>
-                <h2>{presentation ? 'Где и когда опубликовать' : started ? 'Расписание разбора' : 'Настрой разбор'}</h2><p className="mini-note">Время публикации указано по Москве.</p>
+                <h2>{presentation ? (planningOnly?'Где и когда запланировать':'Где и когда опубликовать') : started ? 'Расписание разбора' : 'Настрой разбор'}</h2><p className="mini-note">Время публикации указано по Москве.</p>
                 <label htmlFor="swipe-mode">Режим одобрения</label><select id="swipe-mode" aria-label="Режим одобрения" className="form-input" value={mode} disabled={blocked} onChange={event => { refreshWindow(); setPreview(null); setMode(event.target.value as 'manual' | 'next'); setError(null); }}><option value="manual">Вручную</option><option value="next">Следующий слот</option></select>
-                <div className="network-choices" role="group" aria-label="Соцсети публикации">{providerOptions.map(provider => <Button key={provider} variant={chosen.includes(provider) ? 'default' : 'outline'} aria-pressed={chosen.includes(provider)} disabled={blocked || (!available.includes(provider) && !chosen.includes(provider))} onClick={() => { if (blocked || locked.current) return; refreshWindow(); setPreview(null); setSelected(value => value.includes(provider) ? value.filter(p => p !== provider) : [...value, provider]); }}>{networkNames[provider]}</Button>)}</div>
+                <div className="network-choices" role="group" aria-label="Соцсети публикации">{providerOptions.map(provider => <Button key={provider} variant={chosen.includes(provider) ? 'default' : 'outline'} aria-pressed={chosen.includes(provider)} disabled={blocked || (!available.includes(provider) && !chosen.includes(provider))} onClick={() => { if (blocked || locked.current) return; refreshWindow(); setPreview(null); setError(null); if(bindVkDestination&&provider==='vk')setSelectedVkDestinationId(chosen.includes('vk')?null:vkAccount?.providerAccountId??null); setSelected(value => value.includes(provider) ? value.filter(p => p !== provider) : [...value, provider]); }}>{networkNames[provider]}</Button>)}</div>
                 {chosen.length === 0 && <p className="mini-note">Выбери хотя бы одну подключённую соцсеть.</p>}
+                {bindVkDestination&&chosen.includes('vk')&&!vkSelectionStale&&vkAccount&&<p className="mini-note">VK: {vkAccount.displayName}</p>}
                 {available.length < 2 && <p className="mini-note">Недоступные сети подключи и включи в настройках.</p>}
                 {mode === 'manual' && <div className="date-inputs"><label>Дата публикации<input type="date" aria-label="Дата публикации" value={date} disabled={blocked} onChange={event => setDate(event.target.value)}/></label><label>Время публикации<input type="time" aria-label="Время публикации" value={time} disabled={blocked} onChange={event => setTime(event.target.value)}/></label></div>}
                 {mode === 'next' && <>
@@ -249,6 +257,7 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
                     <span id="feed-destination" aria-live="polite">
                         {chosen.length > 0 && <strong>{chosen.map(provider => networkNames[provider]).join(' · ')}</strong>}
                         {timing}
+                        {bindVkDestination&&chosen.includes('vk')&&!vkSelectionStale&&vkAccount&&<small>VK: {vkAccount.displayName}</small>}
                     </span>
                     {chosen.length > 0 || showSchedule ? <b>{showSchedule ? 'Скрыть настройки' : 'Изменить'}</b> : null}
                 </button> : <Button variant="outline" disabled={blocked} onClick={toggleSchedule}>Изменить расписание</Button>}
@@ -256,11 +265,15 @@ export function SwipePlanner({ origin = 'content', onAddItem, items, media, soci
                     onClick={() => { refreshWindow(); setPreview(null); setDays(30); reviewStart.current?.focus({preventScroll:true}); }}>
                     Найти время в пределах 30 дней
                 </Button>}
+                {presentation&&planningOnly&&<p className="notice" role="note">Пост сохранится с датой, но автоматически не отправится.</p>}
+                {presentation&&<div className="feed-swipe-guide" aria-hidden="true"><span data-active={motion.phase==='dragging'&&motion.x<0}>← В архив</span><span>Смахни по тексту</span><span data-active={motion.phase==='dragging'&&motion.x>0&&canApprove}>В календарь →</span></div>}
                 <article key={current.id} ref={cardRef} data-motion={motion.phase} style={{ transform: `translateX(${motion.x}px) rotate(${swipeRotation(motion.x)}deg)` }} className="content-card swipe-card" tabIndex={0} aria-label={`Заготовка: ${current.title || 'Без названия'}`} aria-describedby="swipe-instructions" aria-busy={working} onPointerDown={pointerDown} onPointerUp={pointerUp} onPointerCancel={cancelGesture} onLostPointerCapture={event => { if (event.target === event.currentTarget) cancelGesture(); }} onPointerMove={pointerMove} onKeyDown={keyDown}>
                     {current.mediaIds.length > 0 && <div className="library-media-preview" data-swipe-ignore>{orderedPostMedia(current.mediaIds, media).map(asset => asset.type.startsWith('video/') ? <video key={asset.id} src={asset.url} controls playsInline aria-label={asset.name}/> : <img key={asset.id} src={asset.url} alt={asset.name}/>)}</div>}
                     <div className="content-card-body">{!presentation && <p className="swipe-destination">{scheduledAt ? `${scheduleLabel(scheduledAt)} МСК` : (chosen.length ? 'Нет свободного времени. Измените расписание.' : 'Выберите соцсеть и время, чтобы добавить пост в календарь.')}{chosen.length > 0 && ` · ${chosen.map(provider => networkNames[provider]).join(', ')}`}</p>}{!presentation && <span className="pill library-status-ready">Готово</span>}{(!presentation || current.title) && <h2>{current.title || current.text.split('\n')[0] || 'Без названия'}</h2>}<p className="swipe-text">{current.text || 'Заготовка с медиа'}</p>{editable && <Button variant="outline" disabled={blocked} onClick={() => { if (!blocked && !locked.current) onEdit(current); }}>Открыть редактор</Button>}</div>
                 </article>
-                <p id="swipe-instructions" className={presentation ? 'sr-only' : 'mini-note'}>Свайп вправо — одобрить, влево — отклонить. Стрелки работают, когда выбрана карточка.</p>
+                {vkSelectionStale&&<p role="alert" className="notice">Сообщество VK изменилось или недоступно. Сними выбор и выбери VK заново.</p>}
+                {providerOptions.map(provider=>{const issue=issueFor(provider);return issue?<p key={provider} className="mini-note">{issue}</p>:null;})}
+                <p id="swipe-instructions" className={presentation ? 'sr-only' : 'mini-note'}>{presentation?'Свайп по тексту вправо — в календарь, влево — в архив. «Позже» — пропустить сейчас.':'Свайп вправо — одобрить, влево — отклонить.'} Стрелки работают, когда выбрана карточка.</p>
                 <div className="swipe-actions">
                     <Button variant="outline" disabled={blocked} onClick={() => decide('reject')}>{presentation ? <><Archive/>В архив</> : 'Не нравится'}</Button>
                     <Button variant="outline" aria-label={presentation ? 'Посмотреть позже' : undefined} disabled={blocked} onClick={skip}>{presentation && <Clock3/>}Позже</Button>

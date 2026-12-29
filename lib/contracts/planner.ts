@@ -93,6 +93,7 @@ export type CancelApprovalDto = {
 
 export type PostDto = {
   id: string;
+  planOnly?: true;
   editBlockedReason?: string | null;
   title: string | null;
   baseText: string;

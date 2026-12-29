@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { z, ZodError } from 'zod';
 import { savePostInputSchema } from '../lib/contracts/planner.ts';
+import {hasTestCalendarMarker,testCalendarReadOnlyReason} from '../lib/test-calendar.ts';
 
 // Actual admin route, Post update/projection and reconciliation functions;
 // only an in-memory Drizzle-shaped relational model. No real DB, queue or
@@ -16,7 +17,7 @@ const compile = path => ts.transpileModule(readFileSync(new URL('../' + path, im
 const table = (name, keys) => Object.assign({ tableName: name }, Object.fromEntries(keys.map(key => [key, { table: name, key }])));
 const schema = {
   users: table('users', ['id','role','authInitialized','email']),
-  posts: table('posts', ['id','userId','createdAt','sourceLibraryItemId','status']),
+  posts: table('posts', ['id','userId','createdAt','sourceLibraryItemId','status','creationKey']),
   postTargets: table('postTargets', ['id','postId','socialAccountId','active','scheduledAt']),
   publications: table('publications', ['id','postId','userId','postTargetId','createdAt','status']),
   vkVideoPublicationStages: table('vkVideoPublicationStages',['publicationId','userId']),
@@ -115,14 +116,14 @@ function fixture() {
   // Use the real stage-history query over the fixture join, not a hardcoded
   // permit: copied stage owner fields are not authoritative.
   const stageGuard=loader('lib/server/vk-video/legacy-stage-guard.ts',{'drizzle-orm':orm,'../../../db/schema.ts':schema});
-  const reconciler=loader('lib/server/publications.ts',{'./publication-interlock.ts':interlock,'drizzle-orm':orm,'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,'./social-connections/publication-authorization.ts':binding,'./planner-slots.ts':{lockOwnerSchedule:never},'./vk-video/legacy-stage-guard.ts':stageGuard,'./post-editability.ts':editability});
+  const reconciler=loader('lib/server/publications.ts',{'../test-calendar.ts':{hasTestCalendarMarker,testCalendarReadOnlyReason},'./publication-interlock.ts':interlock,'drizzle-orm':orm,'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,'./social-connections/publication-authorization.ts':binding,'./planner-slots.ts':{lockOwnerSchedule:never},'./vk-video/legacy-stage-guard.ts':stageGuard,'./post-editability.ts':editability});
   const revisionPath='lib/server/admin-reschedule.ts';
   const revision=existsSync(new URL('../'+revisionPath,import.meta.url))?loader(revisionPath,{'./post-editability.ts':editability}):{};
   const adminAuth={withAdmin:async(_req,work)=>{if(authDenied)throw new ForbiddenError('fixture admin denied');return work(db,admin);}};
   const auditContract=loader('lib/contracts/admin-audit.ts',{});
   const audit=loader('lib/server/auth/admin-audit.ts',{'drizzle-orm':orm,'../../../db/schema.ts':schema,'./admin.ts':adminAuth,'../../contracts/admin-audit.ts':auditContract});
   const posts=loader('lib/server/posts.ts',{
-    './publication-interlock.ts':interlock,'drizzle-orm':orm,'./auth/access.ts':{ForbiddenError},zod:{ZodError},'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,
+    '../test-calendar.ts':{hasTestCalendarMarker,testCalendarReadOnlyReason},'./publication-interlock.ts':interlock,'drizzle-orm':orm,'./auth/access.ts':{ForbiddenError},zod:{ZodError},'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,
     '../contracts/planner.ts':{fromDbProvider,toDbProvider,savePostInputSchema:{parse:v=>structuredClone(v)},createPostSourceSchema:{parse:never}},
     './vk-video/legacy-stage-guard.ts':stageGuard,'./publications.ts':reconciler,'./scheduler/reconcile.ts':{applyPublicationQueueChanges:async changes=>{queue.push(...structuredClone(changes));}},
     './post-relations.ts':{validatePostRelations:async(_tx,_owner,input)=>new Map(state.socialAccounts.filter(a=>input.targets.some(t=>toDbProvider(t.provider)===a.provider)).map(a=>[a.provider,a.id]))},

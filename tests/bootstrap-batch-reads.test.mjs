@@ -7,6 +7,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
+import {hasTestCalendarMarker} from '../lib/test-calendar.ts';
 const root=resolve(import.meta.dirname,'..');
 const cache=new Map();
 function source(file){if(!cache.has(file)){const b=readFileSync(resolve(root,file),'utf8');cache.set(file,ts.createSourceFile(file,b,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS));}return cache.get(file);}
@@ -40,7 +41,7 @@ function fixture(P,L,M,owner,pending=1){const data=Object.fromEntries(tables.map
  const {fromDbProvider}=expose('lib/contracts/planner.ts',['fromDbProvider'],'{fromDbProvider}',{});
  const {postEditBlockedReason}=expose('lib/server/post-editability.ts',['postEditBlockedReason'],'{postEditBlockedReason}',{});
  const {cancellationPreview}=expose('lib/server/publication-approval-history.ts',['approvalHistory','cancellationPreview'],'{cancellationPreview}',{});
- const posts=expose('lib/server/posts.ts',['providerOrder','projectOwnedPost','readOwnedPost','listPlannerPosts'],'{listPlannerPosts,readOwnedPost}',{...base,fromDbProvider,postEditBlockedReason,cancellationPreview});
+ const posts=expose('lib/server/posts.ts',['providerOrder','projectOwnedPost','readOwnedPost','listPlannerPosts'],'{listPlannerPosts,readOwnedPost}',{...base,fromDbProvider,postEditBlockedReason,cancellationPreview,hasTestCalendarMarker});
  const lib=expose('lib/server/library-items.ts',['projectOwnedLibraryItem','readOwnedLibraryItem','listLibraryItems'],'{listLibraryItems,readOwnedLibraryItem}',base);
  const media=expose('lib/server/media.ts',['toDto','listMediaAssets','privateMediaPreviewUrl','listMediaAssetsWithPreview'],'{listMediaAssetsWithPreview}',base);
  const profile=expose('lib/server/profile.ts',['toDto','getProfile'],'{getProfile}',base);
@@ -156,7 +157,7 @@ test('actual Drizzle compiles owner-scoped batched predicates and correlated LIM
   if(key==='as')return value.bind(target);
   return (...args)=>wrap(value.apply(target,args));
  }});
- const env={...schema,...orm,getDb:()=>({select:(...args)=>wrap(builder.select(...args))}),...expose('lib/server/read-batches.ts',['READ_BATCH_SIZE','readBatches','groupRows'],'{readBatches,groupRows}',{}),
+ const env={...schema,...orm,hasTestCalendarMarker,getDb:()=>({select:(...args)=>wrap(builder.select(...args))}),...expose('lib/server/read-batches.ts',['READ_BATCH_SIZE','readBatches','groupRows'],'{readBatches,groupRows}',{}),
   ...expose('lib/contracts/planner.ts',['fromDbProvider'],'{fromDbProvider}',{}),
   ...expose('lib/server/post-editability.ts',['postEditBlockedReason'],'{postEditBlockedReason}',{}),
   ...expose('lib/server/publication-approval-history.ts',['approvalHistory','cancellationPreview'],'{cancellationPreview}',{})};

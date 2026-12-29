@@ -29,7 +29,7 @@ function write(storage:SharedJournalStorage,entry:SharedJournalEntry){
  if(storage.getItem(name)!==encoded)throw Error('Браузер не сохранил защиту от повторного выбора. Запрос не подтверждён.');
 }
 function matches(input:SharedFeedDecisionInput,receipt:SharedFeedDecisionReceipt){
- return input.operationId===receipt.operationId&&input.shareId===receipt.shareId&&input.sourceRevision===receipt.sourceRevision&&input.decision===receipt.decision&&(input.decision!=='LIKE'||receipt.scheduledAt===input.approval.scheduledAt);
+ return input.operationId===receipt.operationId&&input.shareId===receipt.shareId&&input.sourceRevision===receipt.sourceRevision&&input.decision===receipt.decision&&(input.decision!=='LIKE'||receipt.decision==='LIKE'&&receipt.scheduledAt===input.approval.scheduledAt&&receipt.planOnly===input.approval.planOnly);
 }
 type Sender=(input:SharedFeedDecisionInput)=>Promise<Response>;
 const send:Sender=input=>fetch('/api/shared-feed/decisions',{method:'POST',cache:'no-store',headers:{'content-type':'application/json'},body:JSON.stringify(input)});
@@ -42,14 +42,24 @@ async function dispatch(storage:SharedJournalStorage,entry:SharedJournalEntry,is
  if(!current||JSON.stringify(current.input)!==JSON.stringify(entry.input))return {status:'stale'};
  if(response.status===410){write(storage,{...entry,state:'terminal',error:'Результат предыдущего выбора удалён. Повторная копия не создана.'});return {status:'terminal'};}
  if(!response.ok){
-  const body=await response.json().catch(()=>null) as {code?:string}|null;
-  const error=response.status===422&&body?.code==='TELEGRAM_MEDIA_FORMAT'?'Telegram поддерживает JPEG, PNG и MP4. Отложи материал или выбери другой пост.':body?.code==='SHARED_FEED_ACTOR_CHANGED'?'Кабинет изменился в другой вкладке. Вернись в исходный кабинет для проверки выбора.':message(response.status);
+  const body=await response.json().catch(()=>null) as {code?:unknown;commitApplied?:unknown}|null;
+  const code=typeof body?.code==='string'?body.code:undefined;
+  // A generic 503 (or even PUBLICATION_DISABLED without explicit false) can
+  // describe an earlier ambiguous transaction. Only the exact fresh-refusal
+  // marker from the owner-locked server transaction releases the saved key.
+  const publicationDenied=response.status===503&&code==='PUBLICATION_DISABLED'&&body?.commitApplied===false;
+  const error=publicationDenied?'На тестовом стенде планирование отключено. Пост не создан. Можно отложить материал или добавить его себе как заготовку.':
+   response.status===422&&code==='TELEGRAM_MEDIA_FORMAT'?'Telegram поддерживает JPEG, PNG и MP4. Отложи материал или выбери другой пост.':
+   response.status===422&&code==='VK_MEDIA_FORMAT'?'VK поддерживает JPEG и PNG для публикации из готовых материалов. Отложи материал или выбери другой пост.':
+   response.status===409&&code==='SHARED_FEED_PLAN_ONLY_UNAVAILABLE'?'Календарь без отправки недоступен. Обнови ленту. Пост не создан.':
+   response.status===409&&code==='VK_DESTINATION_CHANGED'?'Сообщество VK изменилось. Обнови ленту и проверь подключение.':
+   code==='SHARED_FEED_ACTOR_CHANGED'?'Кабинет изменился в другой вкладке. Вернись в исходный кабинет для проверки выбора.':message(response.status);
   if(!isCurrent())return {status:'stale'};
   // Recognized fresh-input failures have no outcome. Access loss, unknown errors and
   // operation-key conflicts cannot establish whether an earlier attempt committed.
-  const refused=[400,422].includes(response.status)||(response.status===404&&body?.code==='SHARED_SOURCE_UNAVAILABLE')||(response.status===409&&['SHARED_FEED_SOURCE_STALE','SHARED_FEED_ALREADY_DECIDED','PLANNER_SLOT_CONFLICT'].includes(body?.code??''));
+  const refused=publicationDenied||[400,422].includes(response.status)||(response.status===404&&code==='SHARED_SOURCE_UNAVAILABLE')||(response.status===409&&['SHARED_FEED_SOURCE_STALE','SHARED_FEED_ALREADY_DECIDED','PLANNER_SLOT_CONFLICT','VK_DESTINATION_CHANGED','SHARED_FEED_PLAN_ONLY_UNAVAILABLE'].includes(code??''));
   if(refused)write(storage,{...entry,state:'refused',error});
-  throw Object.assign(new Error(error),{status:response.status});
+  throw Object.assign(new Error(error),{status:response.status,code,definitive:refused,...(publicationDenied?{commitApplied:false}:{})});
  }
  const result=z.object({receipt:sharedFeedDecisionReceiptSchema,replayed:z.boolean()}).strict().parse(await response.json());
  if(!isCurrent())return {status:'stale'};

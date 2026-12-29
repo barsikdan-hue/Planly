@@ -13,6 +13,7 @@ export type Media = {
 };
 export type Post = {
   id: string;
+  planOnly?: true;
   title?: string | null;
   sourceLibraryItemId?: string | null;
   editBlockedReason?: string | null;
@@ -61,7 +62,8 @@ export function targetLabel(target: Post['targets'][number]) {
   return statusNames[target.status];
 }
 
-export function publicationLabel(post: Pick<Post,'targets' | 'status'>) {
+export function publicationLabel(post: Pick<Post,'targets' | 'status' | 'planOnly'>) {
+  if(post.planOnly)return post.status==='draft'&&!post.targets.some(target=>target.publicationState)?post.targets.some(target=>!!target.scheduledAt)?'Черновик с датой · без отправки':'Черновик · без отправки':'Черновик: требуется проверка';
   const {targets,status} = post;
   const delivered = targets.filter(t => t.status === 'published').length;
   const count = delivered > 0 && delivered < targets.length ? ` · опубликовано ${delivered} из ${targets.length}` : '';
@@ -239,6 +241,7 @@ export function fromServerPost(input: PostDto): Post {
   }
   return {
     id: input.id,
+    ...(input.planOnly===true?{planOnly:true as const}:{}),
     title: input.title,
     sourceLibraryItemId: null,
     editBlockedReason: input.editBlockedReason ?? null,
@@ -257,7 +260,7 @@ export function fromServerPost(input: PostDto): Post {
 export function toSavePostInput(post: Post, status: 'draft' | 'scheduled'): ComposerPostInput {
   const error = status === 'scheduled' ? mixedScheduleEditError(post) : null;
   if (error) throw new Error(error);
-  const retained = status === 'scheduled' ? retainedTimes(post) : null;
+  const retained = status === 'scheduled' ? retainedTimes(post) : post.planOnly===true&&post.id&&post.scheduleBaseline?new Map(post.scheduleBaseline.map(target=>[target.provider,target.scheduledAt])):null;
   const scheduledAt = status === 'scheduled' && !retained ? moscowDate(post.date, post.time).toISOString() : null;
   return {
     ...(post.id && post.scheduleBaseline ? { expectedSchedule: post.scheduleBaseline.map(target => ({ ...target })) } : {}),
@@ -276,7 +279,7 @@ export function toSavePostInput(post: Post, status: 'draft' | 'scheduled'): Comp
 
 /** Calendar slots are grouped by their actual Moscow minute, never by the first target. */
 export function calendarEntries(posts: Post[]): Post[] {
-  return posts.filter(post => post.status !== 'draft').flatMap(post => {
+  return posts.filter(post => post.status !== 'draft'||post.planOnly===true&&post.targets.some(target=>!!target.scheduledAt)).flatMap(post => {
     if (!hasMixedSchedule(post)) return [post];
     const groups = new Map<string, Post>();
     for (const target of post.targets) {

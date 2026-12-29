@@ -23,7 +23,7 @@ function request(who=owner,method='POST'){return new Request('http://planly.test
 let shareId:string,revision:string;const mirrors:unknown[][]=[];
 const options={mirrorQueue:async(changes:unknown[])=>{assert.equal((await db.select().from(schema.posts)).length,1,'queue only after commit');mirrors.push(changes);}};
 function intent(decision='LIKE',expectedActorId=owner){return {expectedActorId,operationId:randomUUID(),shareId,sourceRevision:revision,decision,...(decision==='LIKE'?{approval:{providers:['telegram','max'],scheduledAt:'2030-01-01T10:00:00.000Z',inputMethod:'button'}}:{})};}
-async function decide(input=intent(),who=owner){return api.commitSharedFeedDecision(request(who),input,options);}
+async function decide(input:unknown=intent(),who=owner){return api.commitSharedFeedDecision(request(who),input,options);}
 const code=(value:string)=>(e:unknown)=>!!e&&typeof e==='object'&&'code'in e&&e.code===value;
 async function counts(){return {posts:(await db.select().from(schema.posts)).length,receipts:(await db.select().from(schema.sharedFeedDecisions)).length,publications:(await db.select().from(schema.publications)).length,copies:(await db.select().from(schema.libraryItems)).filter(x=>x.title==='Shared fixture'&&x.userId!==admin).length};}
 before(async()=>{assert.ok(api?.commitSharedFeedDecision,'atomic shared feed service must exist');await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const addr=server.address();assert.ok(addr&&typeof addr!=='string');Object.assign(process.env,{S3_ENDPOINT:`http://127.0.0.1:${addr.port}`,S3_REGION:'fixture',S3_BUCKET:'fixtures',S3_ACCESS_KEY_ID:'fixture',S3_SECRET_ACCESS_KEY:'fixture'});delete process.env.S3_PUBLIC_ENDPOINT;resetServerEnvForTests();});
@@ -176,4 +176,79 @@ test('expiry also denies direct feed acquisition and keeps previously committed 
  await assert.rejects(decide(intent('DISLIKE',other),other),code('SHARED_SOURCE_UNAVAILABLE'));
  assert.equal((await decide(input)).receipt.personalItemId,saved.receipt.personalItemId);
  assert.equal(puts.length,1);assert.deepEqual(await counts(),{posts:0,receipts:1,publications:0,copies:1});
+});
+
+async function seedVk(who:string,extra:Partial<typeof schema.socialAccounts.$inferInsert>={}){
+ await db.insert(schema.socialAccounts).values({id:`${who}-VK`,userId:who,provider:'VK',providerAccountId:'-242095689',displayName:'Synthetic community',enabled:true,connectionStatus:'CONNECTED',bindingRevision:4,...extra});
+}
+function vkIntent(who:string,expectedVkDestinationId='-242095689',providers=['vk']){
+ const input=intent('LIKE',who);return {...input,approval:{...input.approval!,providers,expectedVkDestinationId}};
+}
+const saveVkFlag=()=>{const prior=process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED;return ()=>{if(prior===undefined)delete process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED;else process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED=prior;};};
+test('configured owner can schedule actual connected VK without a TG/MAX social_bindings row',async t=>{
+ t.after(saveVkFlag());process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED='false';await seedVk(configured);
+ const input=vkIntent(configured),saved=await decide(input,configured);assert.equal(saved.receipt.decision,'LIKE');
+ const [publication]=await db.select().from(schema.publications).where(eq(schema.publications.userId,configured));assert.equal(publication.provider,'VK');assert.equal(publication.socialBindingRevision,4);assert.equal(publication.socialBindingDestinationId,'-242095689');
+ assert.equal((await db.select().from(schema.socialBindings).where(eq(schema.socialBindings.accountId,`${configured}-VK`))).length,0);
+ assert.deepEqual((await decide(input,configured)).receipt,saved.receipt);assert.equal(puts.length,1);
+});
+test('agent without the VK connection flag cannot create VK work or copy bytes',async t=>{
+ t.after(saveVkFlag());process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED='false';await seedVk(owner);
+ await assert.rejects(decide(vkIntent(owner)),(e:unknown)=>e instanceof Error&&e.name==='ForbiddenError');assert.deepEqual(puts,[]);assert.deepEqual(await counts(),{posts:0,receipts:0,publications:0,copies:0});
+});
+test('agent with enabled VK access can schedule all three exact destinations once',async t=>{
+ t.after(saveVkFlag());process.env.LENTARO_VK_AGENT_CONNECTIONS_ENABLED='true';await seedVk(owner);
+ const saved=await decide(vkIntent(owner,'-242095689',['telegram','max','vk']));assert.ok(saved.receipt.postId);assert.equal((await counts()).publications,3);
+ const [vk]=await db.select().from(schema.publications).where(eq(schema.publications.provider,'VK'));assert.equal(vk.socialBindingRevision,4);assert.equal(vk.socialBindingDestinationId,'-242095689');assert.equal(puts.length,1);
+});
+test('VK stale community or disabled account is rejected before copied objects',async()=>{
+ await seedVk(configured,{providerAccountId:'-12345'});
+ await assert.rejects(decide(vkIntent(configured),configured),(e:unknown)=>e instanceof Error&&e.constructor.name==='VkDestinationChangedError');
+ await db.update(schema.socialAccounts).set({enabled:false}).where(eq(schema.socialAccounts.id,`${configured}-VK`));
+ await assert.rejects(decide(vkIntent(configured,'-12345'),configured),(e:unknown)=>e instanceof Error&&e.name==='PlannerAccountUnavailableError');assert.deepEqual(puts,[]);assert.deepEqual(await counts(),{posts:0,receipts:0,publications:0,copies:0});
+});
+test('VK video remains refused and leaves no copied bytes, Post, publication or decision',async()=>{
+ await seedVk(configured);await db.update(schema.mediaAssets).set({mimeType:'video/mp4'}).where(eq(schema.mediaAssets.id,'shared-media'));
+ await assert.rejects(decide(vkIntent(configured),configured),code('VK_MEDIA_FORMAT'));assert.deepEqual(await counts(),{posts:0,receipts:0,publications:0,copies:0});assert.deepEqual(deletes,puts);assert.deepEqual(mirrors,[]);
+});
+test('blocked deployment definitively refuses new VK approval without touching storage; historical replay remains readable',async t=>{
+ const [old]=[process.env.LENTARO_PUBLICATION_MODE];t.after(()=>{if(old===undefined)delete process.env.LENTARO_PUBLICATION_MODE;else process.env.LENTARO_PUBLICATION_MODE=old;});
+ await seedVk(configured);const input=vkIntent(configured);const saved=await decide(input,configured);process.env.LENTARO_PUBLICATION_MODE='blocked';
+ assert.deepEqual((await decide(input,configured)).receipt,saved.receipt);
+ await db.update(schema.libraryItems).set({updatedAt:new Date('2026-10-19T10:00:01.000Z')}).where(eq(schema.libraryItems.id,'shared-source'));revision='2026-10-19T10:00:01.000Z';
+ const route=await import('../app/api/shared-feed/decisions/route.ts');const response=await route.POST(new Request('http://planly.test/api/shared-feed/decisions',{method:'POST',headers:{cookie:`planly_session=${token(configured)}`,'content-type':'application/json'},body:JSON.stringify(vkIntent(configured))}));assert.equal(response.status,503);assert.equal((await response.json()).commitApplied,false);
+ assert.deepEqual(await counts(),{posts:1,receipts:1,publications:1,copies:1});assert.equal(puts.length,1);
+});
+
+test('owner-only blocked accept plan-only writes a dated DRAFT, immutable receipt, no publication or queue',async t=>{
+ const keys=['PLANLY_PUBLIC_ORIGIN','LENTARO_BILLING_MODE','LENTARO_PUBLICATION_MODE'] as const,prior=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ t.after(()=>{for(const k of keys)if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];});
+ Object.assign(process.env,{PLANLY_PUBLIC_ORIGIN:'https://accept.lentaro.ru',LENTARO_BILLING_MODE:'TEST',LENTARO_PUBLICATION_MODE:'blocked'});
+ await db.update(schema.users).set({role:'ADMIN'}).where(eq(schema.users.id,configured));
+ const plan=(who:string)=>{const i=intent('LIKE',who);return {...i,approval:{...i.approval!,planOnly:true}};};
+ const capability=await api.listSharedFeedResult(request(configured,'GET'));assert.equal(capability.planOnlyAvailable,true);assert.equal((await api.listSharedFeedResult(request(owner,'GET'))).planOnlyAvailable,false);
+ await assert.rejects(decide(plan(owner),owner),code('SHARED_FEED_PLAN_ONLY_UNAVAILABLE'));
+ await assert.rejects(decide(plan(admin),admin),code('SHARED_FEED_PLAN_ONLY_UNAVAILABLE'));
+ assert.deepEqual(await counts(),{posts:0,receipts:0,publications:0,copies:0});assert.deepEqual(puts,[]);
+ process.env.PLANLY_PUBLIC_ORIGIN='https://lentaro.ru';await assert.rejects(decide(plan(configured),configured),code('SHARED_FEED_PLAN_ONLY_UNAVAILABLE'));process.env.PLANLY_PUBLIC_ORIGIN='https://accept.lentaro.ru';
+ const ordinary=intent('LIKE',configured);await assert.rejects(decide(ordinary,configured),code('PUBLICATION_DISABLED'));assert.deepEqual(puts,[]);
+ const input=plan(configured),saved=await decide(input,configured);assert.equal(saved.receipt.planOnly,true);assert.equal(saved.receipt.scheduledAt,input.approval.scheduledAt);assert.equal(saved.replayed,false);
+ const [post]=await db.select().from(schema.posts),[stored]=await db.select().from(schema.sharedFeedDecisions),targets=await db.select().from(schema.postTargets);assert.equal(post.status,'DRAFT');assert.equal(post.creationKey,'lentaro:test-plan:v1:'+input.operationId);assert.match(stored.inputHash,/^plan-only:[a-f0-9]{64}$/);assert.equal(post.creationInputHash,stored.inputHash);assert.equal(targets.length,2);assert.ok(targets.every(x=>x.scheduledAt?.toISOString()===input.approval.scheduledAt&&x.active));
+ assert.deepEqual(await counts(),{posts:1,receipts:1,publications:0,copies:1});assert.equal(puts.length,1);assert.deepEqual(mirrors,[]);assert.equal((await db.select().from(schema.swipeDecisionReceipts)).length,0);
+ assert.deepEqual((await decide(input,configured)).receipt,saved.receipt);assert.deepEqual((await api.readSharedFeedDecision(request(configured,'GET'),input.operationId)).receipt,saved.receipt);assert.equal(puts.length,1);
+ await assert.rejects(decide({...input,approval:{...input.approval,planOnly:undefined}},configured),code('SHARED_FEED_OPERATION_CONFLICT'));
+ const {listPlannerPosts,updatePost}=await import('../lib/server/posts.ts'),{previewPlannerSlot}=await import('../lib/server/planner-slots.ts');
+ const projected=(await listPlannerPosts(configured))[0];assert.equal(projected.planOnly,true);assert.equal(projected.status,'DRAFT');assert.ok(projected.targets.every(x=>!x.publication));
+ const next=await previewPlannerSlot(configured,{providers:['telegram','max'],startDate:'2030-01-01',endDate:'2030-01-01',weekdays:[1,2,3,4,5,6,7],times:['13:00','18:00']},new Date('2029-12-31T00:00:00Z'));assert.equal(next.scheduledAt,'2030-01-01T15:00:00.000Z');
+ const change={title:projected.title,baseText:'Edited draft',status:'DRAFT' as const,mediaIds:projected.mediaIds,targets:projected.targets.map(x=>({provider:x.provider,textOverride:x.textOverride,scheduledAt:x.scheduledAt}))};
+ await updatePost(configured,projected.id,change,{mirrorQueue:async changes=>{assert.deepEqual(changes,[]);}});assert.equal((await listPlannerPosts(configured))[0].planOnly,true);
+ process.env.LENTARO_PUBLICATION_MODE='live';assert.equal((await api.listSharedFeedResult(request(configured,'GET'))).planOnlyAvailable,false);assert.deepEqual((await decide(input,configured)).receipt,saved.receipt);
+ await assert.rejects(updatePost(configured,projected.id,{...change,status:'READY'},options),code('POST_EDIT_BLOCKED'));
+ const {readSchedulingSnapshots,schedulingEligibility}=await import('../lib/server/scheduling-plan-snapshot.ts');const [snapshot]=await db.transaction(tx=>readSchedulingSnapshots(tx,configured,[projected.id]));for(const row of snapshot.targets)row.target.scheduledAt=null;assert.equal(schedulingEligibility(snapshot),'POST_INELIGIBLE');
+ const {reconcilePostPublications}=await import('../lib/server/publications.ts'),{runDuePublications}=await import('../lib/server/scheduler/tick.ts');assert.deepEqual(await reconcilePostPublications(configured,projected.id),[]);const spy=()=>{throw Error('unexpected provider resolver');};assert.deepEqual(await runDuePublications({resolveConnector:spy,now:new Date('2031-01-01')}),{scanned:0,processed:0,published:0,skipped:0,failed:0});
+ // Last common reconciliation barrier also denies an accidentally promoted marked row, even in live mode.
+ await db.update(schema.posts).set({status:'READY'}).where(eq(schema.posts.id,projected.id));await assert.rejects(reconcilePostPublications(configured,projected.id),code('POST_EDIT_BLOCKED'));await db.update(schema.posts).set({status:'DRAFT'}).where(eq(schema.posts.id,projected.id));
+ const anomaly=randomUUID();await db.insert(schema.publications).values({id:anomaly,userId:configured,postId:projected.id,postTargetId:targets[0].id,provider:'TELEGRAM',status:'CANCELLED',idempotencyKey:'fixture:'+anomaly});
+ await assert.rejects(api.readSharedFeedDecision(request(configured,'GET'),input.operationId),code('SHARED_FEED_RESULT_INCONSISTENT'));await db.delete(schema.publications).where(eq(schema.publications.id,anomaly));
+ assert.deepEqual(await counts(),{posts:1,receipts:1,publications:0,copies:1});assert.deepEqual(mirrors,[]);
 });
