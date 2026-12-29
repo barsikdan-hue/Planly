@@ -27,7 +27,7 @@ function candidate(){
 function pin(bundle){return hash(JSON.stringify([bundle.schema,bundle.bundleVersion,bundle.effectiveAt,bundle.decisionRef,bundle.enrollmentOrigin,bundle.pdChoice,...keys.map(k=>[k,bundle.documents[k].version,bundle.documents[k].hash])]));}
 const config=bundle=>({mode:'READ_ONLY',bundle,approvedPin:pin(bundle)});
 const context=(extra={})=>({now,configuredOrigin:origin,testDocuments:null,...extra});
-async function selector(){const module=await import('../lib/server/auth/legal-display.ts');return module.selectLegalDisplay;}
+async function selector(){const imported=await import('../lib/server/auth/legal-display.ts');return imported.selectLegalDisplay;}
 function proof(docs){return {terms:{version:docs.terms.version,hash:docs.terms.hash,accepted:true},policy:{version:docs.policy.version,hash:docs.policy.hash,read:true},pdConsent:{version:docs.pdConsent.version,hash:docs.pdConsent.hash,accepted:false},marketingConsent:{version:docs.marketingConsent.version,hash:docs.marketingConsent.hash,accepted:false}};}
 
 test('current default stays HOLD outside the isolated TEST fixture; identical existing test document bytes inside fixture',async()=>{
@@ -91,10 +91,10 @@ function renderPage(state){
   // Transpile and execute the *actual* page with inert JSX factory; inspect semantic render tree.
   const source=readFileSync(new URL('../app/legal/page.tsx',import.meta.url),'utf8');
   const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2020}}).outputText;
-  const element=(type,props)=>({type,props}); const module={exports:{}};
-  runInNewContext(js,{exports:module.exports,module,require(name){if(name==='react/jsx-runtime')return {jsx:element,jsxs:element,Fragment:'Fragment'};if(name.includes('/auth/legal-display'))return {legalPageDocuments:()=>state};if(name.includes('/auth/legal'))return {legalDocuments:()=>state.mode==='TEST'?state.documents:null};throw Error('Unexpected dependency '+name);}});
+  const element=(type,props)=>({type,props}); const vmModule={exports:{}};
+  runInNewContext(js,{exports:vmModule.exports,module:vmModule,require(name){if(name==='react/jsx-runtime')return {jsx:element,jsxs:element,Fragment:'Fragment'};if(name.includes('/auth/legal-display'))return {legalPageDocuments:()=>state};if(name.includes('/auth/legal'))return {legalDocuments:()=>state.mode==='TEST'?state.documents:null};throw Error('Unexpected dependency '+name);}});
   function collect(node,out=[]){if(Array.isArray(node)){for(const child of node)collect(child,out);}else if(node&&typeof node==='object'){out.push(node);collect(node.props?.children,out);}else if(typeof node==='string'){out.push(node);}return out;}
-  return collect(module.exports.default());
+  return collect(vmModule.exports.default());
 }
 test('actual /legal page renders exact read-only synthetic docs, preserved paragraphs and closed registration without TEST links or consent inputs',async()=>{
   const select=await selector();const bundle=candidate();const state=select(config(bundle),context());const nodes=renderPage(state);
