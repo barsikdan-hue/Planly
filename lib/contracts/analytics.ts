@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const analyticsQuerySchema = z.object({
-  provider: z.enum(['telegram', 'max']),
+  provider: z.enum(['telegram', 'max', 'vk']),
   period: z.union([z.literal(7), z.literal(30)]),
   page: z.number().int().min(0).max(10000),
 }).strict();
@@ -16,5 +16,5 @@ export type MetricObservation = {
   stale: boolean; collectionError: AnalyticsError | null;
 };
 export type AnalyticsRow = { publicationId: string; text: string; publishedAt: string; providerUrl: string | null; primaryMessageOnly: boolean; metric: MetricObservation };
-export type AnalyticsDto = { provider: AnalyticsProvider; period: 7 | 30; page: number; pageSize: 20; eligibleCount: number; observedCount: number; total: number | null; totalOverflow: boolean; rows: AnalyticsRow[]; asOf: string };
+export type AnalyticsDto = { provider: AnalyticsProvider; period: 7 | 30; page: number; pageSize: 20; eligibleCount: number; observedCount: number; total: number | null; totalOverflow: boolean; rows: AnalyticsRow[]; asOf: string; collectionEnabled?: boolean };
 export type RefreshSummary = { checked: number; observed: number; unavailable: number; skipped: number; busy: boolean; nextPage: number | null };
