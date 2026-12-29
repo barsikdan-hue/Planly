@@ -10,13 +10,13 @@ export const sharedFeedDecisionInputSchema=z.discriminatedUnion('decision',[
  z.object({...intentIdentity,decision:z.literal('LIKE'),approval:z.object({
   providers:z.array(providerSchema).min(1).max(3).refine(values=>new Set(values).size===values.length,'Duplicate provider'),
   expectedVkDestinationId:z.string().regex(/^-[1-9]\d{0,31}$/).optional(),
-  scheduledAt:minute,inputMethod:z.enum(['button','gesture','keyboard']),
+  scheduledAt:minute,inputMethod:z.enum(['button','gesture','keyboard']),planOnly:z.literal(true).optional(),
  }).strict().refine(approval=>approval.providers.includes('vk')===(approval.expectedVkDestinationId!==undefined),{message:'Confirm the selected VK community',path:['expectedVkDestinationId']})}).strict(),
 ]);
 export type SharedFeedDecisionInput=z.infer<typeof sharedFeedDecisionInputSchema>;
 export const sharedFeedDecisionReceiptSchema=z.discriminatedUnion('decision',[
  z.object({...identity,decision:z.literal('DISLIKE'),personalItemId:z.string().min(1).nullable(),postId:z.null(),scheduledAt:z.null()}).strict(),
- z.object({...identity,decision:z.literal('LIKE'),personalItemId:z.string().min(1),postId:z.string().min(1),scheduledAt:minute}).strict(),
+ z.object({...identity,decision:z.literal('LIKE'),personalItemId:z.string().min(1),postId:z.string().min(1),scheduledAt:minute,planOnly:z.literal(true).optional()}).strict(),
 ]);
 export type SharedFeedDecisionReceipt=z.infer<typeof sharedFeedDecisionReceiptSchema>;
 export type SharedFeedDecisionResult={receipt:SharedFeedDecisionReceipt;replayed:boolean};

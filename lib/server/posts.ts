@@ -1,3 +1,4 @@
+import {hasTestCalendarMarker,testCalendarReadOnlyReason} from '../test-calendar.ts';
 import { publicationBlocked, requirePublicationEnabled, UncommittedPublicationDisabledError } from './publication-interlock.ts';
 import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -122,6 +123,7 @@ function projectOwnedPost(
 
   return {
     id: post.id,
+    ...(hasTestCalendarMarker(post.creationKey)?{planOnly:true as const}:{}),
     editBlockedReason: postEditBlockedReason(publicationRows),
     title: post.title,
     baseText: post.baseText,
@@ -310,6 +312,7 @@ export async function updatePost(
     const [owned] = await tx.select().from(posts)
       .where(and(eq(posts.id, postId), eq(posts.userId, userId))).limit(1).for('update');
     if (!owned) throw new Error('Post not found');
+    if(hasTestCalendarMarker(owned.creationKey)&&input.status==='READY')throw new PostEditConflictError(testCalendarReadOnlyReason);
     // Lock every publication before changing shared content. The processor claim
     // UPDATE uses these same rows, so the post cannot change after a claim wins.
     const history = await tx.select().from(publications)

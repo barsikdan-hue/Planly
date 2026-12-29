@@ -1,3 +1,4 @@
+import {hasTestCalendarMarker} from '../test-calendar.ts';
 import { createHash } from 'node:crypto';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { posts, postTargets, socialAccounts, mediaAssets, postMedia, publications } from '../../db/schema.ts';
@@ -20,7 +21,7 @@ export async function readSchedulingSnapshots(tx:Transaction,userId:string,postI
 }
 export function schedulingEligibility(snapshot:SchedulingSnapshot):SchedulingIssue|null {
   const active=snapshot.targets.filter(row=>row.target.active);
-  if(snapshot.post.status!=='DRAFT'||snapshot.history.length||!active.length||active.some(row=>row.account.provider==='VK'||row.target.scheduledAt!==null))return 'POST_INELIGIBLE';
+  if(snapshot.post.status!=='DRAFT'||hasTestCalendarMarker(snapshot.post.creationKey)||snapshot.history.length||!active.length||active.some(row=>row.account.provider==='VK'||row.target.scheduledAt!==null))return 'POST_INELIGIBLE';
   if(active.some(row=>!row.account.enabled||row.account.connectionStatus!=='CONNECTED'||row.account.userId!==snapshot.post.userId))return 'ACCOUNT_UNAVAILABLE';
   if(active.some(row=>validatePublicationContent(row.account.provider,row.target.textOverride??snapshot.post.baseText,snapshot.media.map(row=>row.asset))))return 'CONTENT_INVALID';
   return null;

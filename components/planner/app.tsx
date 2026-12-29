@@ -754,7 +754,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
         if (replaceEditor({ ...post, sourceLibraryItemId: null, mediaIds: [...post.mediaIds], networks: [...post.networks], overrides: { ...post.overrides } }, false, view === 'calendar')) setDetailId(null);
     };
     const duplicatePost = (post: Post, preservesCurrent = false) => {
-        if (replaceEditor({ ...post, id: '', sourceLibraryItemId: null, status: 'draft', targets: [], scheduleBaseline: undefined, scheduleOverride: undefined, editBlockedReason: null,
+        if (replaceEditor({ ...post, id: '', planOnly:undefined, sourceLibraryItemId: null, status: 'draft', targets: [], scheduleBaseline: undefined, scheduleOverride: undefined, editBlockedReason: null,
             mediaIds: [...post.mediaIds], networks: [...post.networks], overrides: { ...post.overrides } }, preservesCurrent)) {
             setDetailId(null);
             toast.info('Копия открыта в редакторе. Сохрани её как новый пост.');

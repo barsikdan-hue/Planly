@@ -64,12 +64,12 @@ test('blocked accept fresh refusal releases only the exact pending key and expla
 });
 test('legacy blocked response remains recoverable until exact same-key definitive refusal, never generic 503',async()=>{
  const m=await api(),s=new Storage();const sent:string[]=[];
- await assert.rejects(m.submitSharedDecision(s,owner,input,()=>true,async body=>{sent.push(JSON.stringify(body));return new Response(JSON.stringify({code:'PUBLICATION_DISABLED'}),{status:503});}));
+ await assert.rejects(m.submitSharedDecision(s,owner,input,()=>true,async (body:unknown)=>{sent.push(JSON.stringify(body));return new Response(JSON.stringify({code:'PUBLICATION_DISABLED'}),{status:503});}));
  assert.equal(m.readSharedJournal(s,owner).pending.length,1);
  for(const body of [{code:'PUBLICATION_DISABLED',commitApplied:true},{code:'PUBLICATION_DISABLED',commitApplied:'false'},{code:'OTHER_ERROR',commitApplied:false}]){
-  await assert.rejects(m.retrySharedDecision(s,owner,input.operationId,()=>true,async raw=>{sent.push(JSON.stringify(raw));return new Response(JSON.stringify(body),{status:503});}));assert.equal(m.readSharedJournal(s,owner).pending.length,1);
+  await assert.rejects(m.retrySharedDecision(s,owner,input.operationId,()=>true,async (raw:unknown)=>{sent.push(JSON.stringify(raw));return new Response(JSON.stringify(body),{status:503});}));assert.equal(m.readSharedJournal(s,owner).pending.length,1);
  }
- await assert.rejects(m.retrySharedDecision(s,owner,input.operationId,()=>true,async raw=>{sent.push(JSON.stringify(raw));return new Response(JSON.stringify({code:'PUBLICATION_DISABLED',commitApplied:false}),{status:503});}));
+ await assert.rejects(m.retrySharedDecision(s,owner,input.operationId,()=>true,async (raw:unknown)=>{sent.push(JSON.stringify(raw));return new Response(JSON.stringify({code:'PUBLICATION_DISABLED',commitApplied:false}),{status:503});}));
  assert.equal(m.readSharedJournal(s,owner).pending.length,0);assert.equal(m.readSharedJournal(s,owner).history[0].state,'refused');assert.ok(sent.every(x=>x===JSON.stringify(input)));
 });
 test('VK known destination conflict and media refusal expose exact typed operator errors',async()=>{
@@ -77,4 +77,17 @@ test('VK known destination conflict and media refusal expose exact typed operato
   const s=new Storage();await assert.rejects(m.submitSharedDecision(s,owner,input,()=>true,async()=>new Response(JSON.stringify({code}),{status})),e=>{const x=e as Error&{status:number;code:string;definitive:boolean};assert.equal(x.status,status);assert.equal(x.code,code);assert.equal(x.definitive,true);assert.match(x.message,copy);return true;});
   assert.equal(m.readSharedJournal(s,owner).pending.length,0);assert.equal(m.readSharedJournal(s,owner).history[0].state,'refused');
  }
+});
+
+test('plan-only recovery requires exact planOnly receipt, ordinary success cannot acknowledge it',async()=>{
+ const m=await api(),s=new Storage(),plan={...input,approval:{...input.approval,planOnly:true as const}};
+ await assert.rejects(m.submitSharedDecision(s,owner,plan,()=>true,async()=>new Response(JSON.stringify({receipt,replayed:false}))));
+ assert.equal(m.readSharedJournal(s,owner).pending.length,1);
+ const result=await m.retrySharedDecision(s,owner,input.operationId,()=>true,async (raw:unknown)=>{assert.deepEqual(raw,plan);return new Response(JSON.stringify({receipt:{...receipt,planOnly:true},replayed:true}));});
+ assert.equal(result.status,'confirmed');assert.equal(m.readSharedJournal(s,owner).pending.length,0);
+});
+test('specific plan-only capability refusal releases the exact pending operation',async()=>{
+ const m=await api(),s=new Storage(),plan={...input,approval:{...input.approval,planOnly:true as const}};
+ await assert.rejects(m.submitSharedDecision(s,owner,plan,()=>true,async()=>new Response(JSON.stringify({code:'SHARED_FEED_PLAN_ONLY_UNAVAILABLE'}),{status:409})),e=>{assert.match((e as Error).message,/Пост не создан/);return true;});
+ assert.equal(m.readSharedJournal(s,owner).pending.length,0);assert.equal(m.readSharedJournal(s,owner).history[0].state,'refused');
 });

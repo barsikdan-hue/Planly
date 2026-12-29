@@ -1,3 +1,4 @@
+import {hasTestCalendarMarker,testCalendarReadOnlyReason} from '../test-calendar.ts';
 import { requirePublicationEnabled } from './publication-interlock.ts';
 import { and, asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -31,9 +32,10 @@ export async function reconcilePostPublicationsInTx(
 ): Promise<PublicationQueueChange[]> {
   // Existing Post mutations hold owner -> Post -> history locks; createPost
   // holds the owner lock and owns its newly inserted Post/history.
-  const [post] = await tx.select({ status: posts.status }).from(posts)
+  const [post] = await tx.select({ status: posts.status,creationKey:posts.creationKey }).from(posts)
     .where(and(eq(posts.id, postId), eq(posts.userId, userId))).limit(1);
   if (!post) throw new Error('Post not found');
+  if(post.status==='READY'&&hasTestCalendarMarker(post.creationKey))throw new PostEditConflictError(testCalendarReadOnlyReason);
 
   const targetRows = await tx.select({ target: postTargets, account: socialAccounts })
     .from(postTargets)
