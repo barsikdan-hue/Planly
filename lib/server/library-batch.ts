@@ -1,3 +1,4 @@
+import { PublicationDisabledError } from './publication-interlock.ts';
 import {and,asc,eq,inArray,or} from 'drizzle-orm';
 import {randomUUID} from 'node:crypto';
 import { BillingWriteDenied, requireBillingWrite } from './billing/access.ts';
@@ -52,7 +53,7 @@ function freshActor(actor:Actor){if(actor.user.role!=='USER'||actor.user.email==
 async function transaction<T>(run:(tx:Transaction)=>Promise<T>):Promise<T>{
  try{return await getDb().transaction(run);}
  catch(error){
-  if(error instanceof LibraryBatchError || error instanceof BillingWriteDenied)throw error;
+  if(error instanceof LibraryBatchError || error instanceof BillingWriteDenied || error instanceof PublicationDisabledError)throw error;
   throw new LibraryBatchError('BATCH_RESULT_UNCERTAIN');
  }
 }

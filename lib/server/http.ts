@@ -1,3 +1,4 @@
+import { PublicationDisabledError, UncommittedPublicationDisabledError } from './publication-interlock.ts';
 import { ZodError } from 'zod';
 import { ForbiddenError, rejectIdentityPayload } from './auth/access.ts';
 import { DecisionResultDeletedError } from './swipe-feedback.ts';
@@ -12,11 +13,22 @@ import { LibrarySourceStaleError, PlannerAccountUnavailableError, PlannerSlotCon
 import { ManualAccessExpiredError } from './auth/manual-access.ts';
 import { BillingWriteDenied } from './billing/access.ts';
 
+// Compatibility for existing local plain Error throws only. Never classify
+// an unknown database/provider error or a substring of its private parameters.
+const legacyNotFoundMessages = new Set([
+  'Managed user not found', 'Post not found', 'Post target not found',
+  'Library item not found', 'Media not found for owner', 'Owner not found',
+  'Social account not found', 'Scheduled target not found', 'Profile not found',
+  'Publication not found',
+]);
+
 export function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers:{'cache-control':'private, no-store'} });
 }
 
 export function apiError(error: unknown): Response {
+  if (error instanceof PublicationDisabledError) return json({error:error.message,code:error.code,
+    ...(error instanceof UncommittedPublicationDisabledError ? {commitApplied:false} : {})},503);
   if (error instanceof BillingWriteDenied) return error.unavailable
     ? json({ error: 'Проверка подписки временно недоступна.', code: 'BILLING_UNAVAILABLE' }, 503)
     : json({ error: 'Для этого действия нужна активная подписка.', code: 'SUBSCRIPTION_REQUIRED' }, 403);
@@ -31,14 +43,20 @@ export function apiError(error: unknown): Response {
   if (error instanceof CreationConflictError) return json({ error: error.message, code: 'CREATION_KEY_CONFLICT' }, 409);
   if (error instanceof LibraryCreationConflictError) return json({ error: error.message, code: 'LIBRARY_CREATION_KEY_CONFLICT' }, 409);
   if (error instanceof LibraryCreationDeletedError) return json({ error: error.message, code: 'LIBRARY_CREATION_RESULT_DELETED' }, 410);
-  if (error instanceof PostEditConflictError) return json({ error: error.message, code: 'POST_EDIT_BLOCKED' }, 409);
+  if (error instanceof PostEditConflictError) return json({ error: error.message, code: error.code }, 409);
   if (error instanceof VkDestinationChangedError) return json({ error: error.message, code: 'VK_DESTINATION_CHANGED' }, 409);
   if (error instanceof LibrarySourceConflictError) return json({ error: error.message, code: 'LIBRARY_SOURCE_CONFLICT' }, 409);
   if (error instanceof LibrarySourceStaleError) return json({ error: error.message, code: 'LIBRARY_SOURCE_STALE' }, 409);
   if (error instanceof PlannerSlotConflictError) return json({ error: error.message, code: 'PLANNER_SLOT_CONFLICT' }, 409);
   if (error instanceof PlannerAccountUnavailableError) return json({ error: error.message, code: 'PLANNER_ACCOUNT_UNAVAILABLE' }, 422);
-  if (error instanceof Error && /not found/i.test(error.message)) return json({ error: 'Not found' }, 404);
-  console.error('API request failed', error instanceof Error ? error.message : 'unknown error');
+  const localMessage = error instanceof Error && Object.getPrototypeOf(error) === Error.prototype ? error.message : undefined;
+  if (localMessage !== undefined && legacyNotFoundMessages.has(localMessage))
+    return json({ error: 'Not found' }, 404);
+  // Unexpected errors can contain SQL, bound values, credentials or user
+  // content even in their message and cause. Log only fixed safe markers.
+  // Media deletion already replaces its transaction error before reaching here.
+  console.error('API request failed', localMessage === 'Media deletion transaction failed'
+    ? 'Media deletion transaction failed' : 'UNEXPECTED_API_ERROR');
   return json({ error: 'Internal server error' }, 500);
 }
 

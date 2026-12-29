@@ -1,3 +1,4 @@
+import { requirePublicationEnabled } from '../publication-interlock.ts';
 import type { ControlValidationResult, PublicationErrorType, PublishInput, PublishResult, SocialConnector } from './types.ts';
 import { validatePublicationContent } from '../../publication-content.ts';
 
@@ -10,6 +11,7 @@ const failure = (errorType: PublicationErrorType, code: string, message: string)
 const ambiguous = () => failure('PERMANENT', 'AMBIGUOUS_DELIVERY', 'Telegram delivery outcome is unknown. Check the channel before sending again.');
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const validDestination = (value: string | null) => !!value && (/^-[1-9]\d{0,15}$/.test(value) || /^@[A-Za-z][A-Za-z0-9_]{4,31}$/.test(value));
+
 
 export function createTelegramConnector(options: { token: string; fetcher?: typeof fetch; timeoutMs?: number }): SocialConnector & {
   validate(destinationId: string): Promise<TelegramValidationResult>;
@@ -98,6 +100,7 @@ export function createTelegramConnector(options: { token: string; fetcher?: type
       return { ok: true, destinationId: canonicalId, displayName: typeof chat!.title === 'string' ? chat!.title.slice(0, 200) : 'Telegram' };
     },
     async publish(input: PublishInput): Promise<PublishResult> {
+      requirePublicationEnabled();
       if (input.provider !== 'TELEGRAM' || !validDestination(input.destinationId)) return failure('VALIDATION', 'TELEGRAM_DESTINATION', 'Use a valid connected Telegram channel or group.');
       const media = input.media ?? [];
       const issue = validatePublicationContent('TELEGRAM', input.text, media.map(asset => ({ ...asset, byteSize: asset.bytes.length })));

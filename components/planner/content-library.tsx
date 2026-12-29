@@ -8,7 +8,8 @@ import { orderedPostMedia } from '@/lib/post-media';
 import type { Media, Post } from '@/lib/planner';
 import type { CreateLibraryItemInput, LibraryItemDto } from '@/lib/contracts/library';
 import type { LibraryEditorFields } from '@/lib/client/library-editor-recovery';
-import { SharedLibrary, useLibrarySharing } from './shared-library';
+import { CatalogExpiryControl, SharedLibrary, useLibrarySharing } from './shared-library';
+import { renderMaterialsTabs, inactiveMaterialsPanels } from './materials-tabs';
 
 type EditableContent = CreateLibraryItemInput & { status?: 'READY' | 'ARCHIVED' };
 type Editor = { id?: string; title: string; text: string; mediaIds: string[]; status: 'READY' | 'ARCHIVED' };
@@ -120,20 +121,7 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
     const next = selected && filtered[filtered.indexOf(selected) + 1];
     return <div className="content-library">
         <div className="page-heading library-heading"><h1>Мои материалы</h1>{tab === 'prepared' && scope === 'mine' && !editor && <Button className="action" disabled={busy} onClick={() => edit()}><Plus size={17}/>Новая заготовка</Button>}</div>
-        <div className="library-navigation">
-            <div className="library-tabs" role="tablist" aria-label="Библиотека" onKeyDown={event => {
-                if (busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                event.preventDefault();
-                const nextTab = event.key === 'Home' ? 'prepared' : event.key === 'End' ? 'publications'
-                    : tab === 'prepared' ? 'publications' : 'prepared';
-                event.currentTarget.querySelector<HTMLButtonElement>('#' + nextTab + '-tab')?.focus();
-                setTab(nextTab);
-            }}>
-                <Button role="tab" id="prepared-tab" aria-controls={tab + '-panel'} tabIndex={tab === 'prepared' ? 0 : -1} aria-selected={tab === 'prepared'} variant="ghost" disabled={busy} onClick={() => setTab('prepared')}>Заготовки</Button>
-                <Button role="tab" id="publications-tab" aria-controls={tab + '-panel'} tabIndex={tab === 'publications' ? 0 : -1} aria-selected={tab === 'publications'} variant="ghost" disabled={busy} onClick={() => setTab('publications')}>Публикации</Button>
-            </div>
-            {openMedia && <Button variant="ghost" disabled={busy} onClick={openMedia}>Медиа</Button>}
-        </div>
+        {renderMaterialsTabs(tab, next => { if (next === 'media') openMedia?.(); else setTab(next); }, busy, !!openMedia)}
         {tab === 'publications' ? <section role="tabpanel" id="publications-panel" aria-labelledby="publications-tab">{children}</section> : <section role="tabpanel" id="prepared-panel" aria-labelledby="prepared-tab">
             {!editor && <div className="library-browser-toolbar">
                 <div className="library-scope" role="group" aria-label="Источник заготовок">
@@ -195,6 +183,7 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
                                     <Button variant="ghost" disabled={busy} onClick={() => edit(selected)}>Редактировать</Button>
                                     {selected.status === 'USED' && selected.sourcePostId && posts.some(post => post.id === selected.sourcePostId) && <Button variant="ghost" disabled={busy} onClick={() => openPublication(selected.sourcePostId!)}>Открыть публикацию</Button>}
                                     {sharing.admin && (selected.status === 'READY' || sharing.sourceIds.includes(selected.id)) && <Button variant="ghost" disabled={busy || sharing.busy} onClick={() => sharing.toggle(selected.id)}>{sharing.sourceIds.includes(selected.id) ? 'Убрать из общей библиотеки' : 'Добавить в общую библиотеку'}</Button>}
+                                    {sharing.admin && selected.status==='READY' && <CatalogExpiryControl key={`${selected.id}:${sharing.expiryBySource[selected.id]??'none'}`} expiry={sharing.expiryBySource[selected.id]} shared={sharing.sourceIds.includes(selected.id)} disabled={busy||sharing.busy} onSave={expiry=>sharing.saveExpiry(selected.id,expiry)}/>}
                                     <Button variant="ghost" disabled={busy} className="delete-button" onClick={() => { setDeleting(selected); setError(null); }}>Удалить</Button>
                                 </div>
                             </details>
@@ -204,6 +193,7 @@ export function ContentLibrary({ items, media, posts, activeTab, onTabChange, up
                 </article>
             </div> : <Card><Empty title="Заготовки не найдены" description={query || filter !== 'all' ? 'Измени запрос или статус.' : 'Создай первую заготовку с текстом или медиа.'}/></Card>}
         </section>}
+        {inactiveMaterialsPanels(tab)}
         {deleting && <AlertDialog open onOpenChange={open => { if (!open && !busy) setDeleting(null); }}><AlertDialogContent><AlertDialogTitle>Удалить заготовку?</AlertDialogTitle><AlertDialogDescription>«{deleting.title || 'Без названия'}» будет удалена. Медиа и созданная публикация останутся.</AlertDialogDescription>{error && <p role="alert">{error}</p>}<AlertDialogFooter><AlertDialogCancel disabled={busy}>Отмена</AlertDialogCancel><Button disabled={busy} className="destructive-action" onClick={() => { void perform(async () => { await deleteItem(deleting.id); if (mounted.current) setDeleting(null); }); }}>Подтвердить удаление</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>}
     </div>;
 }

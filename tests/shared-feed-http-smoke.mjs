@@ -62,7 +62,8 @@ export async function runSharedFeedHttpSmoke(){
     const period=`2030-0${index+1}`, manifestPath=join(releaseDir,`${period}.json`);
     const textPath=`${period}.txt`;
     await writeFile(join(releaseDir,textPath),title);
-    await writeFile(manifestPath,JSON.stringify({period,items:[{id:'L01',title,text:{path:textPath,sha256:sha256(title)},media:[{path:'cover.png',sha256:sha256(f.media[1].bytes)}]}]}));
+    const expiry=index===0?new Date(Date.now()+24*60*60*1000).toISOString():null;
+    await writeFile(manifestPath,JSON.stringify({period,items:[{id:'L01',title,expiresAt:expiry,text:{path:textPath,sha256:sha256(title)},media:[{path:'cover.png',sha256:sha256(f.media[1].bytes)}]}]}));
     const writes=[];
     const options={manifestPath,journalPath:join(releaseDir,`${period}.journal.json`),apply:true,baseUrl:f.backend,session,fetchImpl:(url,init)=>{
      if(init.method==='POST')writes.push(url.pathname);
@@ -71,6 +72,10 @@ export async function runSharedFeedHttpSmoke(){
     assert.equal((await runCatalogImport(options)).complete,1);
     assert.equal((await runCatalogImport(options)).complete,1);
     assert.equal(writes.length,3);
+    const sharedSourceId=decodeURIComponent(writes[2].split('/').at(-1));
+    const shares=await read(await api('/api/admin/shared-library',admin),200);
+    assert.ok(shares.sourceIds.includes(sharedSourceId));
+    assert.equal(shares.expiryBySource?.[sharedSourceId]??null,expiry);
     for(const cookie of [a,b]){
      const visible=await feed(cookie);
      for(const expected of titles.slice(0,index+1)){

@@ -65,7 +65,7 @@ export async function commitSchedulingPlan(userId:string,raw:SchedulingPlanCommi
       changes.push(...await reconcilePostPublicationsInTx(tx,userId,row.postId));
       const scheduled=await tx.select().from(publications).where(and(eq(publications.userId,userId),inArray(publications.postTargetId,targetIds),eq(publications.status,'SCHEDULED')));
       if(scheduled.length!==targetIds.length||scheduled.some(p=>p.scheduledAt?.toISOString()!==row.scheduledAt))throw new Error('Scheduling publication invariant failed');
-      receipt.rows.push({postId:row.postId,targetIds,scheduledAt:row.scheduledAt});
+      receipt.rows.push({postId:row.postId,fingerprint:row.fingerprint,targetIds,scheduledAt:row.scheduledAt});
     }
     await tx.insert(schedulingPlanOperations).values({userId,operationId:input.operationId,requestHash,receipt,createdAt:current});
     return {receipt,replayed:false,changes};

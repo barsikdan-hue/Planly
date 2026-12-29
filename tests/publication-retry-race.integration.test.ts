@@ -1,3 +1,4 @@
+import './helpers/require-disposable-fixture.ts';
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { eq, sql } from 'drizzle-orm';
@@ -31,6 +32,10 @@ const resolver: ConnectorResolver = () => ({ provider: 'TELEGRAM', async publish
 function input(text = 'Original', status: SavePostInput['status'] = 'READY'): SavePostInput {
   return { baseText: text, status, mediaIds: [],
     targets: [{ provider: 'telegram', textOverride: null, scheduledAt: due }] };
+}
+function rescheduledInput(text: string): SavePostInput {
+  const request = input(text);
+  return { ...request, targets: request.targets.map(target => ({ ...target, scheduledAt: '2020-01-02T09:00:00.000Z' })) };
 }
 async function failedPublication() {
   const post = await createPost(owner, input(), options);
@@ -103,16 +108,18 @@ after(async () => {
 
 test('edit between temporary rejection and retry delivers edited content only once', async () => {
   const { post, row } = await failedPublication();
+  const previous = (await history(post.id))[0]!;
   await updatePost(owner, post.id, input('Edited'), options);
-  await prepareTemporaryPublicationRetry(row.id, 5, [0]);
+  assert.deepEqual(await history(post.id), [previous], 'content edit preserves the existing failure and retry budget');
+  assert.deepEqual(await prepareTemporaryPublicationRetry(row.id, 5, [0]), { scheduled: true, delayMs: 0 });
   await runDuePublications({ userId: owner, resolveConnector: resolver });
-  assert.deepEqual(delivered, ['Edited'], 'The stale retry and replacement must not both deliver');
+  assert.deepEqual(delivered, ['Edited'], 'The existing eligible retry delivers the edited content once');
   assert.equal((await history(post.id)).filter(item => item.status === 'PUBLISHED').length, 1);
 });
 
 test('superseded temporary failure is not requeued after replacement is published', async () => {
   const { post, row } = await failedPublication();
-  await updatePost(owner, post.id, input('Replacement'), options);
+  await updatePost(owner, post.id, rescheduledInput('Replacement'), options);
   await runDuePublications({ userId: owner, resolveConnector: resolver });
   assert.deepEqual(await prepareTemporaryPublicationRetry(row.id, 5, [0]), { scheduled: false });
   await runDuePublications({ userId: owner, resolveConnector: resolver });
@@ -127,12 +134,12 @@ test('draft downgrade during retry gap cannot resurrect a failed job', async () 
   assert.deepEqual(delivered, []);
 });
 
-test('edit-first durably cancels old failure and stale duplicate deliveries cannot send', { timeout: 15_000 }, async () => {
+test('reschedule-first durably cancels old failure and stale duplicate deliveries cannot send', { timeout: 15_000 }, async () => {
   const { post, row } = await failedPublication();
   const failed = (await history(post.id))[0]!;
   const changes: { publicationId: string; action: string }[] = [];
   await orderedRace(
-    () => updatePost(owner, post.id, input('Edit first'), { mirrorQueue: async value => { changes.push(...value); } }),
+    () => updatePost(owner, post.id, rescheduledInput('Edit first'), { mirrorQueue: async value => { changes.push(...value); } }),
     () => prepareTemporaryPublicationRetry(row.id, 5, [0]),
   );
   const cancelled = (await history(post.id)).find(item => item.id === row.id)!;
@@ -170,7 +177,7 @@ test('deactivation cancels the failed history and reactivation cannot revive it'
 
 test('replacement cancellation remains authoritative when Redis cleanup fails', async () => {
   const { post, row } = await failedPublication();
-  await updatePost(owner, post.id, input('Cleanup failed'), { mirrorQueue: async () => { throw new Error('fixture queue unavailable'); } });
+  await updatePost(owner, post.id, rescheduledInput('Cleanup failed'), { mirrorQueue: async () => { throw new Error('fixture queue unavailable'); } });
   assert.equal((await history(post.id)).find(item => item.id === row.id)!.status, 'CANCELLED');
   assert.deepEqual(await processPublication(row.id, resolver), { status: 'CANCELLED', skipped: true });
   await runDuePublications({ userId: owner, resolveConnector: resolver });
@@ -190,7 +197,7 @@ test('Redis removes superseded job and repeated restoration preserves one retry 
   const ids = new Set([row.id]);
   try {
     await ensurePublicationJob(row.id, new Date(Date.now() + 600_000));
-    await updatePost(owner, post.id, input('Redis replacement'), { mirrorQueue: async changes => {
+    await updatePost(owner, post.id, rescheduledInput('Redis replacement'), { mirrorQueue: async changes => {
       for (const change of changes) ids.add(change.publicationId);
       await applyPublicationQueueChanges(changes);
     } });
@@ -319,4 +326,21 @@ test('reconciliation preserves overdue FIFO jobs but moves a postponed job to de
   } finally {
     await removePublicationJob(id);
   }
+});
+
+test('content-only edit cannot reset an exhausted failure budget; explicit new time can', async () => {
+  const { post, row } = await failedPublication();
+  await getDb().update(publications).set({attemptCount:5,nextRetryAt:new Date('2029-01-01T00:00:00Z')}).where(eq(publications.id,row.id));
+  const previous = (await history(post.id))[0]!;
+  const changes: { publicationId: string; action: string }[] = [];
+  await updatePost(owner, post.id, {...input('Text correction'),expectedSchedule:[{provider:'telegram',scheduledAt:due}]}, {mirrorQueue:async value=>{changes.push(...value);}});
+  assert.deepEqual(await history(post.id), [previous]);
+  assert.deepEqual(changes, []);
+  assert.deepEqual(await prepareTemporaryPublicationRetry(row.id, 5, [0]), {scheduled:false});
+  await runDuePublications({userId:owner,resolveConnector:resolver});
+  assert.deepEqual(delivered,[]);
+  await updatePost(owner,post.id,rescheduledInput('Explicit reschedule'),options);
+  assert.equal((await history(post.id)).find(value=>value.id===row.id)!.status,'CANCELLED');
+  await runDuePublications({userId:owner,resolveConnector:resolver});
+  assert.deepEqual(delivered,['Explicit reschedule']);
 });

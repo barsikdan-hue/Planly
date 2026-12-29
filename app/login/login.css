@@ -159,6 +159,12 @@
 .billing-history li { display: grid; gap: 4px; padding: 12px 0; border-top: 1px solid #e4eaf3; }
 .billing-history span { font-size: 0.875rem; }
 
+.login-support { display: block; margin-top: 16px; overflow-wrap: anywhere; color: #234cbf; text-decoration: underline; font-size: 14px; }
 .login-help { margin-top: 16px; font-size: 14px; }
 .login-help summary { color: #234cbf; cursor: pointer; padding: 12px 0; }
 .login-help p { margin: 0; line-height: 1.5; color: #415575; }
+
+.legal-fields { min-width: 0; padding: 12px; border: 1px solid #dfe6f0; border-radius: 12px; }
+.legal-fields summary { cursor: pointer; color: #234bb4; padding-block: 6px; }
+.legal-fields label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.login-card .legal-fields input { width: 20px; height: 20px; flex: none; }

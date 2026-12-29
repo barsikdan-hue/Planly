@@ -39,7 +39,13 @@ export function parseMaxViews(message: unknown, expected: {destinationId:string;
   const views = record(data.stat)?.views;
   return isCount(views) ? {coverage:'AVAILABLE',value:views,error:null} : invalid;
 }
-export function safeAnalyticsUrl(url:string|null,provider:'telegram'|'max'):string|null {
+export type VkWallIdentity = { destinationId: string; remoteId: string };
+export function parseVkWallIdentity(remoteId: string): VkWallIdentity | null {
+  const match=/^(-[1-9]\d{0,15})_([1-9]\d{0,15})$/.exec(remoteId);
+  if(!match || !numericDestination(match[1]) || !Number.isSafeInteger(Number(match[2]))) return null;
+  return {destinationId:match[1],remoteId};
+}
+export function safeAnalyticsUrl(url:string|null,provider:'telegram'|'max'|'vk'):string|null {
   if(!url)return null;
-  try{const u=new URL(url);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&(provider==='telegram'?u.hostname==='t.me':u.hostname==='max.ru')?u.href:null;}catch{return null;}
+  try{const u=new URL(url);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&(provider==='telegram'?u.hostname==='t.me':provider==='max'?u.hostname==='max.ru':u.hostname==='vk.com'&&u.pathname.startsWith('/wall')&&!!parseVkWallIdentity(u.pathname.slice(5)))?u.href:null;}catch{return null;}
 }
