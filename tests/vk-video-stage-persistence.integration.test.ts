@@ -14,8 +14,9 @@ import { deleteMediaAsset, MediaNotFoundError, MediaStageHeldError } from '../li
 import type { AuthTransaction } from '../lib/server/auth/admin.ts';
 import { encodeVkVideoStage, hydrateVkVideoStage, lockFreshVkVideoStageGraph, lockVkVideoStageGraph,
   persistVkVideoStageProjection, persistVkVideoMutationObservationStorage, recordVkVideoOriginalObservationStorage, formatLockedVkVideoEffectForReview,
-  type VkVideoOriginalMutation, VkVideoStageStorageUnavailable } from '../lib/server/vk-video/stage-repository.ts';
+  type VkVideoOriginalMutation, type VkVideoMutationObservation, VkVideoStageStorageUnavailable } from '../lib/server/vk-video/stage-repository.ts';
 import { advanceVkVideoStage, vkVideoStageFence, type VkVideoStage, type VkVideoStageCommand } from '../lib/server/vk-video/stage-machine.ts';
+import { prepareVkVideoReplyReview, consumeVkVideoReplyReview } from '../lib/server/vk-video/reply-storage-bridge.ts';
 import { type FixtureRef, fixtureInitialProjection, fixtureTransitionProjection, insertFixtureStage,
   advanceFixtureStage, fixtureCommit, fixtureOriginal, fixtureActiveObservation } from './helpers/vk-video-stage-fixture.ts';
 
@@ -1086,5 +1087,64 @@ test('native locked graph wrapper formats after durable stage commit and cannot 
       assert.deepEqual(await formatLockedVkVideoEffectForReview(tx,locked.snapshot,effect),{kind:'HOLD',code:'VK_VIDEO_WIRE_FENCE'});
     });
     assert.equal((await stage(g)).phase,'ALLOCATING');
+  }finally{await cleanOwnedFixtures();}
+});
+
+// The parser-to-storage bridge is exercised only with a synthetic admitted
+// fixture response and explicit fixture-only authority. The matching
+// reservation fact is retained even though upload transport is still HOLD.
+test('native exact response review persists original reservation identity without authorizing upload or late progression',async t=>{
+  let fetches=0;t.mock.method(globalThis,'fetch',async()=>{fetches++;throw Error('UNEXPECTED_SYNTHETIC_FETCH');});
+  try {
+    for(const late of [false,true]){
+      const g=await seed(),pre=await start(g);
+      // Actual transaction resolution precedes construction of the process-
+      // local response expectation. Still no real handoff or provider proof.
+      const d=await bounded(async tx=>{
+        const lock=await lockVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+        const snap=lock.snapshot;assert.deepEqual(snap.current,pre);
+        const authority={scope:snap.scope,checkedAtMs:snap.nowMs,publicationStatus:'PUBLISHING',publicationMode:'live',
+          featureEnabled:true,appVideoApproved:true,videoGrantVerified:true,communityControlVerified:true,connectionVerified:true,
+          manualAccessAllowed:true,billingAccessAllowed:true,mediaVerified:true};
+        const decision=advanceVkVideoStage(pre,vkVideoStageFence(pre),snap.nowMs,{kind:'BEGIN_ALLOCATION',leaseId:randomUUID(),authorization:authority});
+        assert.equal(decision.kind,'APPLY');if(decision.kind!=='APPLY')throw Error('fixture decision');
+        assert.ok(decision.effectAfterCommit);
+        assert.equal((await persistVkVideoStageProjection(tx,snap,{previous:pre,next:decision.next})).kind,'STAGED');
+        return decision;
+      });
+      const head=d.next;assert.deepEqual(await stage(g),head);
+      const review=prepareVkVideoReplyReview(head,d.effectAfterCommit,head.updatedAtMs);
+      assert.equal(review.kind,'REVIEW_ONLY');if(review.kind!=='REVIEW_ONLY')throw Error('fixture reply review');
+      const original=fixtureOriginal(head),before=await rowsFor(g),originalJournal=await intents(g);
+      assert.equal(originalJournal.length,1);assertIntent(originalJournal[0],head);
+      const terminal=late?await move(g,head,{kind:'STOP',reason:'AUTHORIZATION_CHANGED'}):null;
+      const secret='SYNTHETIC_SIGNED_UPLOAD_DO_NOT_STORE';
+      const observed=consumeVkVideoReplyReview(review.ticket,200,{response:{owner_id:-g.groupId,video_id:789,
+        upload_url:'https://synthetic.invalid/upload?opaque='+secret}});
+      assert.equal(observed.kind,'MUTATION_REVIEW');if(observed.kind!=='MUTATION_REVIEW')throw Error('fixture response observation');
+      assert.equal(observed.mutation,'ALLOCATE');assert.deepEqual(observed.fence,vkVideoStageFence(head));
+      assert.equal(observed.sendAllowed,false);assert.equal(observed.canRetryMutation,false);
+      assert.equal(observed.diagnostic,'VK_VIDEO_UPLOAD_ORIGIN_UNVERIFIED');
+      const fact:VkVideoMutationObservation=observed.observation;
+      assert.deepEqual(fact,{kind:'KNOWN',ownerId:-g.groupId,objectId:789});
+      assert.doesNotMatch(JSON.stringify(observed),new RegExp(secret+'|uploadProof|upload_url'));
+      assert.equal(consumeVkVideoReplyReview(review.ticket,200,{}).kind,'HOLD');
+      if(late){
+        assert.equal(terminal?.phase,'AMBIGUOUS_DELIVERY');
+        assert.deepEqual(await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,fact)),{kind:'RECORDED',state:'KNOWN'});
+        assert.deepEqual(await stage(g),terminal,'terminal stage must not be revived by original late fact');
+      }else{
+        assert.equal((await bounded(tx=>activeOriginal(tx,g,original,fact))).kind,'STAGED');
+        const retained=await stage(g);
+        assert.equal(retained.phase,'REVIEW_REQUIRED');assert.equal(retained.reason,'ALLOCATION_UPLOAD_PROOF_MISSING');assert.equal(retained.video?.videoId,789);
+      }
+      const journal=await intents(g);assert.equal(journal.length,1);assert.equal(journal[0].nonce,head.lease?.id);
+      assert.equal(journal[0].receiptOwnerId,-g.groupId);assert.equal(journal[0].receiptObjectId,789);
+      assert.notEqual(journal[0].knownObservedAtMs,null);assert.equal(journal[0].unknownObservedAtMs,null);
+      assert.doesNotMatch(JSON.stringify(journal),new RegExp(secret));
+      const after=await rowsFor(g);assert.deepEqual(after,before);
+      assert.equal(after.pub[0].status,'PUBLISHING');assert.equal(after.pub[0].providerRemoteId,null);
+      assert.equal(fetches,0);
+    }
   }finally{await cleanOwnedFixtures();}
 });
