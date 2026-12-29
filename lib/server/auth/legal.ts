@@ -6,7 +6,7 @@ function document(version: string, text: string) {
 }
 
 // No approved public editions yet. Only an explicitly enabled, isolated TEST database.
-export function legalDocuments() {
+export function testLegalDocuments() {
   const env = process.env;
   if (env.LENTARO_LEGAL_FIXTURE !== 'true' || env.LENTARO_BILLING_MODE !== 'TEST') return null;
   try {
@@ -24,6 +24,10 @@ export function legalDocuments() {
   };
 }
 
+// Existing enrollment API compatibility name stays TEST-only. Public approved
+// document presentation is a separate module; never widen this alias.
+export const legalDocuments = testLegalDocuments;
+
 // Existing rows may contain only the original TEST terms/policy receipt. No retroactive consent.
 type LegacyEnrollmentReceipt = Pick<ReturnType<typeof enrollmentReceipt>, 'terms' | 'policy' | 'source' | 'basis' | 'at'>;
 export type TestEnrollmentReceipt = ReturnType<typeof enrollmentReceipt> & { marketingWithdrawal?: { at: string; source: 'self-service'; scope: 'TEST_NON_OPERATIVE' } };
@@ -38,13 +42,13 @@ export const evidence = z.strictObject({
   pdConsent: edition.extend({ accepted: z.boolean() }).strict(),
   marketingConsent: edition.extend({ accepted: z.boolean() }).strict(),
 }).refine(value => {
-  const current = legalDocuments();
+  const current = testLegalDocuments();
   return current && (['terms','policy','pdConsent','marketingConsent'] as const).every(k =>
     value[k].version === current[k].version && value[k].hash === current[k].hash);
 });
 
 export function enrollmentReceipt(input: unknown, source: 'registration' | 'invitation') {
-  if (!legalDocuments()) throw new LegalUnavailable();
+  if (!testLegalDocuments()) throw new LegalUnavailable();
   const proof = evidence.parse(input);
   const at = new Date().toISOString();
   return {

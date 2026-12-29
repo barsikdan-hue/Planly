@@ -1,8 +1,8 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import type { legalDocuments } from '../../lib/server/auth/legal.ts';
+import type { testLegalDocuments } from '../../lib/server/auth/legal.ts';
 
-type Documents = ReturnType<typeof legalDocuments>;
+type Documents = ReturnType<typeof testLegalDocuments>;
 const documentKeys = ['terms','policy','pdConsent','marketingConsent'] as const;
 // A mixed old/new build must not turn a missing document into valid proof.
 function validDocuments(value: unknown): value is NonNullable<Documents> {
