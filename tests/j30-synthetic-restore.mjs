@@ -73,7 +73,7 @@ async function fixtureIdentity(name, db) {
 
 function expectedJournal() {
   const journal = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8'));
-  assert.ok([31,33].includes(journal.entries.length), 'Exact J31 or combined J33 only');
+  assert.equal(journal.entries.length,31,'Exact J31 only');
   const rows = journal.entries.map((e, i) => {
     assert.equal(e.idx, i);
     assert.match(e.tag, /^\d{4}_[a-z0-9_]+$/);
@@ -85,13 +85,8 @@ function expectedJournal() {
     ['7614624de191c0e2a6e4c730858bfbbc542664b9a2b28bc9046efd5c16c46255', '1798486857686'],
   ], 'Exact J30 expiration migration pins');
   const subscription = ['acbf5e5ef35371beaa6ec25169f5e5cfb68e6b2519aacb5d5829c61c43b7c749','1798520324599'];
-  const vk = [
-    ['0e2e9c4c706e1f221a9df88879965b7f752ecc011669dd059db656e0857d6778','1798520324597'],
-    ['4a96651844f4fd16783eac18726968ee00b08ec3360ab872bcead00ef91cb117','1798520324598'],
-  ];
-  assert.deepEqual(rows.slice(30).map(x=>[x.hash,x.created_at]),rows.length===31?[subscription]:[...vk,subscription], 'Exact TEST subscription and optional VK migration pins');
-  const tags=journal.entries.slice(30).map(e=>e.tag);
-  assert.deepEqual(tags,rows.length===31?['0032_admin_subscription_controls']:['0030_vk_video_publication_stages','0031_vk_video_mutation_intents','0032_admin_subscription_controls']);
+  assert.deepEqual(rows.slice(30).map(x=>[x.hash,x.created_at]),[subscription], 'Exact TEST subscription migration pin');
+  assert.deepEqual(journal.entries.slice(30).map(e=>e.tag),['0032_admin_subscription_controls']);
   return rows;
 }
 
@@ -100,7 +95,7 @@ async function snapshot(db, expected) {
   const journal = (await db.query('SELECT id, hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY id')).rows;
   assert.deepEqual(journal, expected, 'Migration journal differs from exact source');
   const tables = (await db.query("SELECT table_schema AS schema, table_name AS name FROM information_schema.tables WHERE table_schema IN ('public','drizzle') AND table_type='BASE TABLE' ORDER BY table_schema,table_name")).rows;
-  assert.equal(tables.length, expected.length===31?42:44, 'J31/J33 public + migration journal tables');
+  assert.equal(tables.length,42,'J31 public + migration journal tables');
   const records = [];
   for (const { schema, name } of tables) {
     const { rows } = await db.query('SELECT row_to_json(t)::text AS row FROM ' + ident(schema) + '.' + ident(name) + ' t');
@@ -174,7 +169,7 @@ try {
   run('pnpm', ['db:migrate'], { PATH: process.env.PATH, HOME: process.env.HOME,
     CI: 'true', NODE_ENV: 'test', DATABASE_URL: dbUrl(source) }, undefined, 60000);
 
-  stage = 'seed passwordless synthetic J31/J33 records';
+  stage = 'seed passwordless synthetic J31 records';
   const before = await withDb(source, async db => {
     // Nothing from the ordinary fixture is copied. No credentials, real
     // media, social accounts, sessions, invoices, or external provider calls.
@@ -211,7 +206,7 @@ try {
   const code = /^[A-Z0-9_]+$/.test(error?.code ?? '') ? error.code : 'FAILED';
   // Report only an allow-listed label, never arbitrary assertion text/diffs.
   const assertion = code === 'ERR_ASSERTION' && [
-    'Migration journal differs from exact source', 'J31/J33 public + migration journal tables',
+    'Migration journal differs from exact source', 'J31 public + migration journal tables',
     'Exact J30 sequence count', 'Both sequence states covered', 'Synthetic invoice sequence state',
     'Unexpected fixture data in ', 'Synthetic passwordless identities',
     'Synthetic shared expiry', 'Synthetic admin audit','Synthetic TEST settings','Synthetic TEST promo','Synthetic TEST trial', 'Schema-only definition mismatch',
