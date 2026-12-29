@@ -26,8 +26,14 @@ export type AdminOperationsInvoice = {
   endsAt:string|null; paidThrough:string|null; receiptStatus:typeof operationReceiptStatuses[number];
   subscriptionStatus:typeof operationSubscriptionStatuses[number];
 };
+export type AdminOperationsBillingAnalytics = {
+  scope:'LOCAL_LEDGER_SELECTED_MODE_CURRENT_AGENTS';
+  invoiceConversion:{invoiceUsers:number;confirmedUsers:number;percent:number|null};
+  firstPaidPeriodRenewal:{maturedUsers:number;renewedWithoutGapUsers:number;notMaturedUsers:number;unassessableUsers:number;percent:number|null};
+};
 export type AdminOperationsBillingSummary = {
   monthStartMoscow:string; recordedActivePaidUsers:number; confirmedReceiptCount:number; grossConfirmedKopeks:string;
+  analytics:AdminOperationsBillingAnalytics;
 };
 export type AdminOperationsBilling = {
   asOf:string; mode:BillingMode|null; configuredMode:BillingMode|null;

@@ -37,7 +37,7 @@ async function fixture(actor:Actor|null,run:(calls:{sql:string[];transactions:un
         async execute(query:Parameters<PgDialect['sqlToQuery']>[0]) {
           const statement=dialect.sqlToQuery(query).sql;calls.sql.push(statement);
           if(fail&&!statement.startsWith('set local'))throw new Error('SECRET raw SQL and credentials');
-          if(statement.includes('AS paid_count')) return {rows:[{month:'2026-12-01',paid_count:'0',receipt_count:'0',gross_kopeks:'0'}]};
+          if(statement.includes('AS paid_count')) return {rows:[{month:'2026-12-01',paid_count:'0',receipt_count:'0',gross_kopeks:'0',invoice_users:'0',invoice_confirmed_users:'0',renewal_matured_users:'0',renewal_contiguous_users:'0',renewal_immature_users:'0',renewal_unassessable_users:'0'}]};
           return {rows:[]};
         },
       });

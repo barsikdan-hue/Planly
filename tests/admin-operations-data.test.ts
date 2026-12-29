@@ -7,6 +7,7 @@ import {
 } from '../lib/server/admin-operations-data.ts';
 
 const clock = new Date('2026-12-29T05:10:00.000Z');
+const emptyAnalytics={invoice_users:'0',invoice_confirmed_users:'0',renewal_matured_users:'0',renewal_contiguous_users:'0',renewal_immature_users:'0',renewal_unassessable_users:'0'};
 const updated = new Date('2026-12-29T05:00:00.123Z');
 const pub = {
   id:'publication-1',user_id:'agent-1',provider:'VK',status:'FAILED',
@@ -60,7 +61,7 @@ test('rows preserve independent facts, avoid blind retry and never leak raw prov
 
 test('billing rows identify actual mode, enumerated local receipt/period state and config unavailable',()=>{
   const live=parseOperationsPage('https://accept.test/api/admin/operations/billing?mode=LIVE','billing','TEST');
-  const summary=shapeBillingSummary({month:'2026-12-01',paid_count:'1',receipt_count:'1',gross_kopeks:'100000'},clock);
+  const summary=shapeBillingSummary({...emptyAnalytics,month:'2026-12-01',paid_count:'1',receipt_count:'1',gross_kopeks:'100000'},clock);
   const result=shapeBillingPage([invoice],clock,'TEST',live,summary);
   assert.equal(result.mode,'LIVE');assert.equal(result.configuredMode,'TEST');
   assert.equal(result.status,'LOCAL_LEDGER_ONLY');
@@ -80,8 +81,8 @@ test('billing rows identify actual mode, enumerated local receipt/period state a
 });
 
 test('billing summary zero is a measured selected ledger, not unavailable or provider verified',()=>{
-  const result=shapeBillingSummary({month:'2026-12-01',paid_count:'0',receipt_count:'0',gross_kopeks:'0'},clock);
-  assert.deepEqual(result,{monthStartMoscow:'2026-12-01',recordedActivePaidUsers:0,confirmedReceiptCount:0,grossConfirmedKopeks:'0'});
+  const result=shapeBillingSummary({...emptyAnalytics,month:'2026-12-01',paid_count:'0',receipt_count:'0',gross_kopeks:'0'},clock);
+  assert.deepEqual(result,{monthStartMoscow:'2026-12-01',recordedActivePaidUsers:0,confirmedReceiptCount:0,grossConfirmedKopeks:'0',analytics:{scope:'LOCAL_LEDGER_SELECTED_MODE_CURRENT_AGENTS',invoiceConversion:{invoiceUsers:0,confirmedUsers:0,percent:null},firstPaidPeriodRenewal:{maturedUsers:0,renewedWithoutGapUsers:0,notMaturedUsers:0,unassessableUsers:0,percent:null}}});
   assert.throws(()=>shapeBillingSummary({month:'2026-11-01',paid_count:'0',receipt_count:'0',gross_kopeks:'0'},clock));
   assert.deepEqual(shapeConnections([{provider:'VK',connection_status:'CONNECTED',enabled:true,count:'3'},{provider:'VK',connection_status:'CONNECTED',enabled:false,count:'2'}]).find(x=>x.provider==='vk'),{provider:'vk',connected:5,connectedEnabled:3,connectedDisabled:2,disconnected:0,error:0});
   assert.equal(shapeConnections([]).find(x=>x.provider==='telegram')?.connected,0);

@@ -176,25 +176,74 @@ export function billingSummarySql(ownerEmail:string,mode:BillingMode) {
     WITH clock AS (
       SELECT transaction_timestamp() AS ts,
         (date_trunc('month',transaction_timestamp() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') AS month_start
-    ), ledger AS (
-      SELECT i.user_id,i.mode,i.amount_kopeks,p.id AS payment_id,p.confirmed_at
+    ), selected_invoices AS MATERIALIZED (
+      SELECT i.id,i.user_id,i.mode,i.amount_kopeks,i.status,i.created_at
       FROM billing_invoices i
-      JOIN billing_payments p ON p.invoice_id=i.id AND p.user_id=i.user_id AND p.mode=i.mode
       JOIN users u ON u.id=i.user_id AND u.role='USER' AND u.auth_initialized AND lower(trim(u.email))<>${ownerEmail}
+      WHERE i.mode::text=${mode} AND i.currency='RUB' AND i.amount_kopeks>0
+    ), ledger AS MATERIALIZED (
+      SELECT i.user_id,i.mode,i.amount_kopeks,i.created_at,p.id AS payment_id,p.confirmed_at
+      FROM selected_invoices i
+      JOIN billing_payments p ON p.invoice_id=i.id AND p.user_id=i.user_id AND p.mode=i.mode
       CROSS JOIN clock
-      WHERE i.mode::text=${mode} AND i.status='CONFIRMED' AND i.currency='RUB'
-        AND i.amount_kopeks>0 AND p.confirmed_at <= clock.ts
+      WHERE i.status='CONFIRMED' AND p.confirmed_at <= clock.ts
     ), paid AS (
       SELECT DISTINCT l.user_id FROM ledger l
       JOIN billing_periods b ON b.payment_id=l.payment_id AND b.user_id=l.user_id AND b.mode=l.mode
       JOIN billing_entitlements e ON e.user_id=l.user_id AND e.mode=l.mode
       CROSS JOIN clock
       WHERE b.starts_at <= clock.ts AND clock.ts < b.ends_at AND clock.ts < e.paid_through
+    ), invoice_cohort AS (
+      SELECT DISTINCT i.user_id FROM selected_invoices i CROSS JOIN clock
+      WHERE i.created_at>=clock.month_start AND i.created_at<=clock.ts
+    ), qualifying_ledger AS MATERIALIZED (
+      -- A receipt confirmed before its own invoice was created cannot prove
+      -- conversion or a coherent paid term. Keep existing gross ledger totals
+      -- intact, but exclude that inconsistent record from this measurement.
+      SELECT * FROM ledger WHERE confirmed_at>=created_at
+    ), invoice_confirmed_cohort AS (
+      SELECT DISTINCT q.user_id FROM qualifying_ledger q CROSS JOIN clock
+      WHERE q.created_at>=clock.month_start AND q.created_at<=clock.ts
+    ), terms AS MATERIALIZED (
+      SELECT q.user_id,q.mode,q.payment_id,q.confirmed_at,b.starts_at,b.ends_at
+      FROM qualifying_ledger q
+      JOIN billing_periods b ON b.payment_id=q.payment_id AND b.user_id=q.user_id AND b.mode=q.mode
+      WHERE b.starts_at>=q.confirmed_at AND b.ends_at>b.starts_at
+    ), ranked_receipts AS (
+      -- Rank all locally confirmed receipts first, even inconsistent ones.
+      -- Never skip an incomplete first receipt and call a later one the first.
+      SELECT l.*,row_number() OVER (PARTITION BY l.user_id ORDER BY l.confirmed_at,l.payment_id) AS ordinal,
+        count(*) OVER (PARTITION BY l.user_id,l.confirmed_at) AS same_instant
+      FROM ledger l
+    ), first_terms AS MATERIALIZED (
+      SELECT f.user_id,f.mode,f.payment_id,t.starts_at,t.ends_at,
+        (f.same_instant=1 AND t.payment_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM terms oth WHERE oth.user_id=f.user_id AND oth.mode=f.mode AND oth.payment_id<>f.payment_id
+            AND oth.starts_at<t.ends_at AND oth.ends_at>t.starts_at
+        )) IS TRUE AS assessable
+      FROM ranked_receipts f LEFT JOIN terms t ON t.payment_id=f.payment_id AND t.user_id=f.user_id AND t.mode=f.mode
+      WHERE f.ordinal=1
+    ), matured AS MATERIALIZED (
+      SELECT f.user_id,f.mode,f.payment_id,f.ends_at FROM first_terms f CROSS JOIN clock
+      WHERE f.assessable AND f.ends_at<=clock.ts
+    ), renewed AS (
+      SELECT m.user_id FROM matured m WHERE EXISTS (
+        SELECT 1 FROM terms n WHERE n.user_id=m.user_id AND n.mode=m.mode AND n.payment_id<>m.payment_id
+          AND n.starts_at=m.ends_at AND n.confirmed_at<=m.ends_at
+          AND NOT EXISTS (SELECT 1 FROM terms overlap_term WHERE overlap_term.user_id=n.user_id AND overlap_term.mode=n.mode
+            AND overlap_term.payment_id<>n.payment_id AND overlap_term.starts_at<n.ends_at AND overlap_term.ends_at>n.starts_at)
+      )
     )
     SELECT (clock.month_start AT TIME ZONE 'Europe/Moscow')::date::text AS month,
       (SELECT count(*)::text FROM paid) AS paid_count,
       (SELECT count(*)::text FROM ledger WHERE confirmed_at>=clock.month_start) AS receipt_count,
-      (SELECT coalesce(sum(amount_kopeks::numeric),0)::text FROM ledger WHERE confirmed_at>=clock.month_start) AS gross_kopeks
+      (SELECT coalesce(sum(amount_kopeks::numeric),0)::text FROM ledger WHERE confirmed_at>=clock.month_start) AS gross_kopeks,
+      (SELECT count(*)::text FROM invoice_cohort) AS invoice_users,
+      (SELECT count(*)::text FROM invoice_confirmed_cohort) AS invoice_confirmed_users,
+      (SELECT count(*)::text FROM matured) AS renewal_matured_users,
+      (SELECT count(*)::text FROM renewed) AS renewal_contiguous_users,
+      (SELECT count(*)::text FROM first_terms WHERE assessable AND ends_at>clock.ts) AS renewal_immature_users,
+      (SELECT count(*)::text FROM first_terms WHERE NOT assessable) AS renewal_unassessable_users
     FROM clock
   `;
 }
@@ -218,7 +267,19 @@ export function shapeBillingSummary(row:Record<string,unknown>,clock:Date):Admin
   if(row.month!==monthStartMoscow)return invalid();
   const confirmedReceiptCount=nonNegative(row.receipt_count),grossConfirmedKopeks=decimal(row.gross_kopeks);
   if((confirmedReceiptCount===0)!==(grossConfirmedKopeks==='0'))return invalid();
-  return {monthStartMoscow,recordedActivePaidUsers:nonNegative(row.paid_count),confirmedReceiptCount,grossConfirmedKopeks};
+  const invoiceUsers=nonNegative(row.invoice_users),confirmedUsers=nonNegative(row.invoice_confirmed_users);
+  const maturedUsers=nonNegative(row.renewal_matured_users),renewedWithoutGapUsers=nonNegative(row.renewal_contiguous_users);
+  const notMaturedUsers=nonNegative(row.renewal_immature_users),unassessableUsers=nonNegative(row.renewal_unassessable_users);
+  const percent=(n:number,d:number)=>{
+    if(n>d)return invalid();
+    return d===0?null:Math.round(n/d*1000)/10;
+  };
+  if(!Number.isSafeInteger(maturedUsers+notMaturedUsers+unassessableUsers))return invalid();
+  return {monthStartMoscow,recordedActivePaidUsers:nonNegative(row.paid_count),confirmedReceiptCount,grossConfirmedKopeks,
+    analytics:{scope:'LOCAL_LEDGER_SELECTED_MODE_CURRENT_AGENTS',
+      invoiceConversion:{invoiceUsers,confirmedUsers,percent:percent(confirmedUsers,invoiceUsers)},
+      firstPaidPeriodRenewal:{maturedUsers,renewedWithoutGapUsers,notMaturedUsers,unassessableUsers,percent:percent(renewedWithoutGapUsers,maturedUsers)},
+    }};
 }
 export function shapeBillingPage(rows:Record<string,unknown>[],clock:Date,configuredMode:BillingMode|null,page:OperationsPage,summary:AdminOperationsBillingSummary|null):AdminOperationsBilling {
   if(rows.length>page.limit+1||page.mode===null&&(rows.length||summary!==null)||page.mode!==null&&summary===null)return invalid();
