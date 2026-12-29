@@ -203,7 +203,13 @@ try {
       left_sha: sha(schema), right_sha: sha(restoredSchema), left_lines: left.length, right_lines: right.length,
       sorted_lines_equal: sha([...left].sort().join('\n')) === sha([...right].sort().join('\n')),
       first_diff_line: first + 1, left_header: header(left, first), right_header: header(right, first),
-      left_line_sha: sha(left[first] ?? ''), right_line_sha: sha(right[first] ?? '')
+      left_line_sha: sha(left[first] ?? ''), right_line_sha: sha(right[first] ?? ''),
+      // All input is synthetic and built from public repository DDL. Only disclose
+      // bounded CHECK expressions attached to our known VK tables, never other lines.
+      left_vk_check: /^\s*CONSTRAINT vkvi_[a-z_]+ CHECK /i.test(left[first] ?? '') ? left[first].slice(0, 8000) : null,
+      right_vk_check: /^\s*CONSTRAINT vkvi_[a-z_]+ CHECK /i.test(right[first] ?? '') ? right[first].slice(0, 8000) : null,
+      differing_line_count: left.reduce((n, line, i) => n + Number(line !== right[i]), 0)
+
     }));
   }
   assert.equal(sha(restoredSchema), sha(schema), 'Schema-only definition mismatch');
