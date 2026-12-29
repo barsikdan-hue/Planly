@@ -18,6 +18,7 @@ import { addUtcDays, parseNewPromo, parsePromoPatch, parseSubscriptionSettings, 
 
 class SubscriptionUnavailable extends Error {}
 class SubscriptionConflict extends Error {}
+class TrialSettingsChanged extends Error {}
 class SubscriptionNotFound extends Error {}
 const promoId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxRows = 500;
@@ -27,6 +28,7 @@ export function subscriptionError(error: unknown): Response {
   if (error instanceof ForbiddenError) return subscriptionJson({error:'Действие недоступно.'},403);
   if (error instanceof SubscriptionUnavailable) return subscriptionJson({error:'Настройки доступны на площадке предварительной приёмки. Приём платежей не подключён.'},503);
   if (error instanceof SubscriptionNotFound) return subscriptionJson({error:'Запись не найдена.'},404);
+  if (error instanceof TrialSettingsChanged) return subscriptionJson({error:'Пробный срок изменился. Обнови данные и заново подтверди срок.',code:'TRIAL_SETTINGS_CHANGED'},409);
   if (error instanceof SubscriptionConflict) return subscriptionJson({error:'Код уже существует, пробный период уже выдавался или есть платёжная история.'},409);
   if (error instanceof SubscriptionInputError || error instanceof SyntaxError) return subscriptionJson({error:'Проверь данные запроса.'},422);
   if (error instanceof PayloadLimitError) return subscriptionJson({error:'Запрос слишком большой.'},413);
@@ -168,7 +170,7 @@ export async function listTrials(request: Request) {
 export async function grantTrial(request: Request) {
   return withAuditedSubscriptionOwner(request,async (tx,actor) => {
     requireTestMutation(request);
-    const {userId}=parseTrialGrant(await input(request));
+    const {userId,expectedTrialDays}=parseTrialGrant(await input(request));
     if (userId===actor) throw new ForbiddenError();
     // Acquire the eligible USER lifecycle lock after the actor lock. Never
     // acquire another ADMIN lock, and never write a payment/entitlement.
@@ -182,7 +184,10 @@ export async function grantTrial(request: Request) {
     const [entitlement]=await tx.select({userId:billingEntitlements.userId}).from(billingEntitlements).where(and(eq(billingEntitlements.userId,userId),eq(billingEntitlements.mode,'TEST'))).limit(1);
     if (invoice || entitlement) throw new SubscriptionConflict();
     const settings=await readSettings(tx);
-    const [row]=await tx.insert(testTrialGrants).values({userId,startsAt:now,endsAt:addUtcDays(now,settings.trialDays),grantedDays:settings.trialDays})
+    // Settings updates and grants share the exact owner row lock. Bind this one-time
+    // grant to the duration the owner reviewed, not a newer setting from another tab.
+    if (settings.trialDays!==expectedTrialDays) throw new TrialSettingsChanged();
+    const [row]=await tx.insert(testTrialGrants).values({userId,startsAt:now,endsAt:addUtcDays(now,expectedTrialDays),grantedDays:expectedTrialDays})
       .onConflictDoNothing({target:testTrialGrants.userId}).returning();
     if (!row) throw new SubscriptionConflict();
     return {result:{trial:trialDto(row,now)},event:{action:'USER_GRANT_TRIAL',subjectId:userId,reason:'OWNER_REQUEST',outcome:'DB_COMMITTED'}};
