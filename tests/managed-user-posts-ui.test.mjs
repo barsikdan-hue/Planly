@@ -100,3 +100,27 @@ test('stale or unknown transfer never shows success and refreshes instead of bli
     app.unmount();
   }
 });
+
+
+test('unchanged Moscow minute with stored sub-minute precision never submits a reschedule', async () => {
+  const writes = [], precisePost = structuredClone(post);
+  precisePost.targets[0].scheduledAt = '2030-01-02T07:00:42.543Z';
+  await setup(writes, { post: precisePost });
+  const shown = '2030-01-02T10:00', changed = '2030-01-02T10:01';
+  await openDate();
+  const save = () => button('Сохранить перенос');
+  assert.equal(dateInput().props.value, shown);
+  assert.equal(save().props.disabled, true);
+  save().props.onClick(); await app.settle();
+  assert.deepEqual(writes, [], 'submit handler also rejects an unchanged displayed value');
+  dateInput().props.onChange({ target: { value: changed } }); await app.settle();
+  assert.equal(save().props.disabled, false);
+  dateInput().props.onChange({ target: { value: shown } }); await app.settle();
+  assert.equal(save().props.disabled, true);
+  save().props.onClick(); await app.settle();
+  assert.deepEqual(writes, [], 'returning to the original minute preserves seconds and milliseconds');
+  dateInput().props.onChange({ target: { value: changed } }); await app.settle();
+  save().props.onClick(); await app.settle();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].scheduledAt, '2030-01-02T07:01:00.000Z');
+});

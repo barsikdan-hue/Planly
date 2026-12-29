@@ -16,6 +16,12 @@ function futureMoscowValue(value: string): string | null {
   if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now() || moscowInput(date.toISOString()) !== value) return null;
   return date.toISOString();
 }
+// The control edits minutes, while a stored schedule can include seconds.
+// A confirmation must not move that schedule unless its displayed minute changed.
+function changedFutureSchedule(selection: Transfer | null): string | null {
+  if (!selection || selection.value === moscowInput(selection.previous)) return null;
+  return futureMoscowValue(selection.value);
+}
 async function loadPosts(path: string, signal: AbortSignal): Promise<Post[]> {
   const response = await fetch(path, { cache: 'no-store', signal });
   if (!response.ok) throw new Error('LOAD_FAILED');
@@ -77,8 +83,8 @@ export function ManagedUserPosts({ userId, email, displayName }: { userId: strin
     const controller = lifetime.current;
     const chosen = selection;
     if (!controller || controller.signal.aborted || !chosen || inFlight.current) return;
-    const scheduledAt = futureMoscowValue(chosen.value);
-    if (!scheduledAt || Date.parse(scheduledAt) === Date.parse(chosen.previous)) return;
+    const scheduledAt = changedFutureSchedule(chosen);
+    if (!scheduledAt) return;
     inFlight.current = controller; setBusy(true); setError(''); setNotice('');
     let accepted = false, failure = '';
     try {
@@ -113,8 +119,7 @@ export function ManagedUserPosts({ userId, email, displayName }: { userId: strin
       }
     }
   }
-  const proposed = selection && futureMoscowValue(selection.value);
-  const canConfirm = !!(selection && proposed && Date.parse(proposed) !== Date.parse(selection.previous));
+  const canConfirm = changedFutureSchedule(selection) !== null;
   return <main className="users-shell"><section className="users-card">
     <Link href="/admin/users">← Пользователи</Link><h1>{displayName}</h1><p>{email}</p><p>Время публикации — московское (МСК).</p>
     {!loading && error && <p role="alert">{error}</p>}{!loading && notice && <p role="status">{notice}</p>}
