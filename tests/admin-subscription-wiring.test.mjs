@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 const file=p=>new URL('../'+p,import.meta.url), text=p=>{assert.ok(existsSync(file(p)),`${p} is missing`);return readFileSync(file(p),'utf8')}, json=p=>JSON.parse(text(p));
 test('append-only TEST schema has three real tables and preserves legacy billing data',()=>{
- const sql=text('drizzle/0032_admin_subscription_controls.sql'), base=json(existsSync(file('drizzle/meta/0031_snapshot.json'))?'drizzle/meta/0031_snapshot.json':'drizzle/meta/0029_snapshot.json'), next=json('drizzle/meta/0032_snapshot.json');
+ const sql=text('drizzle/0032_admin_subscription_controls.sql'), base=json('drizzle/meta/0029_snapshot.json'), next=json('drizzle/meta/0032_snapshot.json');
  assert.equal(next.prevId,base.id);
  assert.deepEqual(Object.keys(next.tables).filter(k=>!(k in base.tables)).sort(),['public.test_promo_codes','public.test_subscription_settings','public.test_trial_grants']);
  for(const name of Object.keys(base.tables))assert.deepEqual(next.tables[name],base.tables[name],name);
  assert.doesNotMatch(sql,/INSERT INTO|UPDATE\s+"|DELETE FROM|DROP\s|ALTER TABLE\s+"(?:billing_|users|admin_audit_events)/i);
  assert.match(sql,/CREATE TABLE "test_trial_grants"/);assert.match(sql,/"user_id" text PRIMARY KEY NOT NULL/);assert.match(sql,/test_trial_grants_user_id_users_id_fk/);
  assert.match(sql,/test_promo_codes_code_unique/);assert.match(sql,/test_subscription_settings_singleton/);
- const journal=json('drizzle/meta/_journal.json').entries;assert.equal(journal.at(-1).tag,'0032_admin_subscription_controls');assert.equal(journal.at(-1).idx,journal.length-1);
+ const journal=json('drizzle/meta/_journal.json').entries;assert.equal(journal[30].tag,'0032_admin_subscription_controls');assert.equal(journal[30].idx,30);assert.equal(journal[30].when,1798520324599);
+ assert.equal(journal.filter(e=>e.tag==='0032_admin_subscription_controls').length,1);
 });
 test('admin POST/PATCH implementations authenticate, audit and gate TEST-only without payments',()=>{
  const source=text('lib/server/billing/admin-subscription.ts');

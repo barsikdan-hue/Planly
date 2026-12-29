@@ -78,7 +78,7 @@ async function fixtureIdentity(name, db) {
 
 function expectedJournal() {
   const journal = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8'));
-  assert.equal(journal.entries.length,31,'Exact independent admin J31 only');
+  assert.equal(journal.entries.length,33,'Exact J33 journal only');
   const rows = journal.entries.map((e, i) => {
     assert.equal(e.idx, i);
     assert.match(e.tag, /^\d{4}_[a-z0-9_]+$/);
@@ -90,19 +90,25 @@ function expectedJournal() {
     ['7614624de191c0e2a6e4c730858bfbbc542664b9a2b28bc9046efd5c16c46255', '1798486857686'],
   ], 'Exact J30 expiration migration pins');
   const subscription = ['acbf5e5ef35371beaa6ec25169f5e5cfb68e6b2519aacb5d5829c61c43b7c749','1798520324599'];
-  assert.deepEqual(rows.slice(30).map(x=>[x.hash,x.created_at]),[subscription], 'Exact TEST subscription migration pin');
-  assert.deepEqual(journal.entries.slice(30).map(e=>e.tag),['0032_admin_subscription_controls']);
+  assert.deepEqual(rows.slice(30,31).map(x=>[x.hash,x.created_at]),[subscription], 'Exact TEST subscription migration pin');
+  assert.deepEqual(journal.entries.slice(30).map(e=>e.tag),['0032_admin_subscription_controls','0033_vk_video_publication_stages','0034_vk_video_mutation_intents']);
+  assert.deepEqual(rows.slice(31).map(x=>[x.hash,x.created_at]),[
+    ['0e2e9c4c706e1f221a9df88879965b7f752ecc011669dd059db656e0857d6778','1798520324600'],
+    ['4a96651844f4fd16783eac18726968ee00b08ec3360ab872bcead00ef91cb117','1798520324601'],
+  ],'Exact appended VK migration pins');
   const canonical=journal.entries.map((entry,i)=>({idx:entry.idx,tag:entry.tag,when:entry.when,version:entry.version,breakpoints:entry.breakpoints,hash:rows[i].hash}));
   assert.equal(sha(JSON.stringify(canonical.slice(0,30))),'bb999c5d6d4afdb10c8851e607503cb0f6e2824278467f7293c19e5129afc5f5','Exact J30 prefix digest');
-  assert.equal(sha(JSON.stringify(canonical)),'2b2d4e891e38d23331cbd9df37dfe972055a184f4fd3340be89ab53ee0eb9361','Exact J31 journal digest');
+  assert.equal(sha(JSON.stringify(canonical.slice(0,31))),'2b2d4e891e38d23331cbd9df37dfe972055a184f4fd3340be89ab53ee0eb9361','Exact J31 journal digest');
+  assert.equal(sha(JSON.stringify(canonical)),'e38b3d547d3ed0fbcdbf14b88333a54898ff0e3b4e3477eb9294bcf5eed03109','Exact J33 journal digest');
+  assert.ok(canonical.every((e,i)=>i===0||e.when>canonical[i-1].when),'Strict migration chronology');
   return rows;
 }
 
 // Use the real Drizzle migrator on an exact immutable prefix of checked-in SQL.
-// This is not manual journal seeding. Later the project's ordinary migration
-// CLI upgrades the already-populated J30 source to the exact J31 journal.
+// No manual journal seeding. Apply the exact J30 then J31 prefix using Drizzle;
+// the ordinary project CLI then upgrades populated J31 to exact J33.
 async function applyPrefix(name,expected,count) {
-  assert.equal(count,30,'Only exact J30 prefix');
+  assert.ok(count===30||count===31,'Only exact J30/J31 prefix');
   const journal=JSON.parse(readFileSync('drizzle/meta/_journal.json','utf8'));
   const parent=realpathSync(tmpdir()), folder=mkdtempSync(join(parent,'planly-admin-prefix-'));
   prefixFolders.push({folder,parent});
@@ -122,7 +128,8 @@ async function snapshot(db, expected) {
   const journal = (await db.query('SELECT id, hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY id')).rows;
   assert.deepEqual(journal, expected, 'Migration journal differs from exact source');
   const tables = (await db.query("SELECT table_schema AS schema, table_name AS name FROM information_schema.tables WHERE table_schema IN ('public','drizzle') AND table_type='BASE TABLE' ORDER BY table_schema,table_name")).rows;
-  assert.equal(tables.length,expected.length===30?39:42,'Exact J30/J31 public + migration journal tables');
+  assert.ok([30,31,33].includes(expected.length));
+  assert.equal(tables.length,{30:39,31:42,33:44}[expected.length],'Exact J30/J31/J33 public + migration journal tables');
   const records = [];
   for (const { schema, name } of tables) {
     const { rows } = await db.query('SELECT row_to_json(t)::text AS row FROM ' + ident(schema) + '.' + ident(name) + ' t');
@@ -134,7 +141,7 @@ async function snapshot(db, expected) {
     const { rows } = await db.query('SELECT last_value::text, is_called FROM ' + ident(schema) + '.' + ident(name));
     sequences.push({ sequence: schema + '.' + name, ...rows[0] });
   }
-  assert.equal(sequences.length, 2, 'Exact J30/J31 sequence count');
+  assert.equal(sequences.length, 2, 'Exact J30/J31/J33 sequence count');
   assert.deepEqual(sequences.find(s => s.sequence === 'public.billing_invoices_inv_id_seq'),
     { sequence: 'public.billing_invoices_inv_id_seq', last_value: '7', is_called: false }, 'Synthetic invoice sequence state');
   const migrationSequence=sequences.find(s=>s.sequence==='drizzle.__drizzle_migrations_id_seq');
@@ -144,7 +151,7 @@ async function snapshot(db, expected) {
 
 // A journal and its own sequence must grow; every old public row and its
 // contents (including immutable audit) must remain byte-equivalent by digest.
-function assertForwardPreserved(before,after,newTables=[]) {
+function assertForwardPreserved(before,after,newTables=[],appendCount=1) {
   const prior=before.records.filter(r=>r.table!=='drizzle.__drizzle_migrations');
   const current=after.records.filter(r=>r.table!=='drizzle.__drizzle_migrations');
   assert.deepEqual(current.filter(x=>prior.some(y=>y.table===x.table)),prior,'Existing public rows changed by migration');
@@ -153,10 +160,10 @@ function assertForwardPreserved(before,after,newTables=[]) {
   assert.ok(added.every(x=>x.count===0),'New tables not empty at migration');
   assert.deepEqual(after.journal.slice(0,before.journal.length),before.journal,'Old journal prefix changed');
   // The invoice sequence state must survive; only the migration journal and
-  // its own serial sequence advance by exactly one.
+  // its own serial sequence advance by exactly the pinned append count.
   const businessSequence=s=>s.sequences.filter(x=>x.sequence!=='drizzle.__drizzle_migrations_id_seq');
   assert.deepEqual(businessSequence(after),businessSequence(before),'Existing business sequence changed');
-  assert.equal(after.journal.length,before.journal.length+1,'Expected one migration append');
+  assert.equal(after.journal.length,before.journal.length+appendCount,'Exact migration append count');
 }
 
 // All IDs are deterministic synthetic values; audit refs are fictional hashes.
@@ -212,13 +219,15 @@ function normalizedSchema(name) {
 // Compare every dump byte except the existing random psql restriction keys.
 // PostgreSQL 17 may flatten associative CHECK expression groups when a dump
 // is parsed again (native proof in PR154 for different, VK-only constraints).
-// Here that is only a hypothesis. Admit a mismatch solely for the six exact
-// public CHECK names introduced by the pinned J31 subscription migration,
-// and require PostgreSQL's own reparse to prove it on this synthetic source.
-const j31Checks = new Map([
+// Preserve the six exact J31 CHECK-name admissions and add only the two exact
+// VK clock CHECKs proven in standalone PR154. No other CHECK or SQL-line
+// equivalence is allowed; native same-PG17 flags and source reparse remain mandatory.
+const admittedChecks = new Map([
   ['test_subscription_settings', new Set(['test_subscription_settings_singleton', 'test_subscription_settings_bounds'])],
   ['test_promo_codes', new Set(['test_promo_code_format', 'test_promo_bounds', 'test_promo_expiry'])],
   ['test_trial_grants', new Set(['test_trial_grant_duration'])],
+  ['vk_video_mutation_intents',new Set(['vkvi_clock'])],
+  ['vk_video_publication_stages',new Set(['vkvs_clock'])],
 ]);
 let schemaMismatch = null;
 
@@ -241,11 +250,11 @@ async function verifyRestoredSchema(sourceName, targetName, sourceOid, targetOid
     if (left[i] === right[i]) continue;
     differences++;
     const a = parse(left[i]), z = parse(right[i]);
-    const known = Boolean(table && a && z && a[1] === z[1] && a[3] === z[3] && j31Checks.get(table)?.has(a[1]));
+    const known = Boolean(table && a && z && a[1] === z[1] && a[3] === z[3] && admittedChecks.get(table)?.has(a[1]));
     if (samples.length < 8) samples.push({
       line: i + 1, public_object: object, public_table: table,
       check: a?.[1]?.slice(0, 63) ?? z?.[1]?.slice(0, 63) ?? null,
-      allowed_j31_name: known, source_line_sha256: hashLine(left[i]), restored_line_sha256: hashLine(right[i]),
+      allowed_exact_check_name: known, source_line_sha256: hashLine(left[i]), restored_line_sha256: hashLine(right[i]),
     });
     if (known) approved.push({ table, name: a[1], original: a[2], restored: z[2] });
     else rejected++;
@@ -255,7 +264,7 @@ async function verifyRestoredSchema(sourceName, targetName, sourceOid, targetOid
     source_schema_sha256: sha(original), restored_schema_sha256: sha(restored) };
   assert.equal(left.length, right.length, 'Schema-only definition mismatch');
   assert.equal(rejected, 0, 'Schema-only definition mismatch');
-  assert.ok(approved.length > 0 && approved.length <= 6, 'Schema-only definition mismatch');
+  assert.ok(approved.length > 0 && approved.length <= 8, 'Schema-only definition mismatch');
   assert.equal(new Set(approved.map(x => x.table + '.' + x.name)).size, approved.length, 'Schema-only definition mismatch');
   assert.ok(owned.includes(sourceName) && owned.includes(targetName) && sourceName !== targetName, 'Schema-only definition mismatch');
   assert.match(sourceName, /^planly_dr_src_[a-f0-9]{32}$/);
@@ -351,13 +360,24 @@ try {
   await applyPrefix(source,expected,30);
   const j30=await withDb(source,async db=>{await seedOldJ30(db);return snapshot(db,expected.slice(0,30));});
 
-  stage = 'upgrade populated J30 to exact J31 with actual project runner';
-  run('pnpm', ['db:migrate'], { PATH: process.env.PATH, HOME: process.env.HOME,
-    CI: 'true', NODE_ENV: 'test', DATABASE_URL: dbUrl(source) }, undefined, 60000);
-  const j31Empty=await withDb(source,db=>snapshot(db,expected));
+  stage = 'upgrade populated J30 to exact J31 using actual Drizzle prefix';
+  await applyPrefix(source,expected,31);
+  const j31Empty=await withDb(source,db=>snapshot(db,expected.slice(0,31)));
   assertForwardPreserved(j30,j31Empty,['public.test_subscription_settings','public.test_promo_codes','public.test_trial_grants']);
   stage = 'seed valid subscription settings, promo, trial and all four J31 audit actions';
-  const before=await withDb(source,async db=>{await seedJ31(db);return finalSnapshot(db,expected);});
+  const j31Populated=await withDb(source,async db=>{await seedJ31(db);return finalSnapshot(db,expected.slice(0,31));});
+
+  stage = 'append two VK migrations to populated J31 via actual project runner';
+  run('pnpm', ['db:migrate'], { PATH: process.env.PATH, HOME: process.env.HOME,
+    CI: 'true', NODE_ENV: 'test', DATABASE_URL: dbUrl(source) }, undefined, 60000);
+  const before=await withDb(source,db=>finalSnapshot(db,expected));
+  assertForwardPreserved(j31Populated,before,['public.vk_video_publication_stages','public.vk_video_mutation_intents'],2);
+  // Re-run the exact project migration command: neither old data nor the new
+  // empty VK tables / journal / sequences may change or double-apply.
+  stage = 'repeat exact J33 migration no-op';
+  run('pnpm', ['db:migrate'], { PATH: process.env.PATH, HOME: process.env.HOME,
+    CI: 'true', NODE_ENV: 'test', DATABASE_URL: dbUrl(source) }, undefined, 60000);
+  assert.deepEqual(await withDb(source,db=>finalSnapshot(db,expected)),before,'Exact J33 rerun changed state');
 
   stage = 'native PG17 custom dump and restore';
   const schema = normalizedSchema(source);
@@ -374,7 +394,7 @@ try {
   const after = await withDb(target, db => finalSnapshot(db, expected));
   assert.deepEqual(after, before, 'Restored logical data differs from source');
   assert.deepEqual(await withDb(source, db => finalSnapshot(db, expected)), before, 'Source changed during backup/restore');
-  result = { status: 'SYNTHETIC_TEST_SUBSCRIPTION_LOGICAL_RESTORE_PASS', migrations: expected.length, forward_populated_j30_j31:true, legacy_rows_preserved:true,
+  result = { status: 'SYNTHETIC_J33_FORWARD_LOGICAL_RESTORE_PASS', migrations: expected.length, forward_populated_j30_j31:true, forward_populated_j31_j33:true, legacy_rows_preserved:true, vk_stage_tables_empty:true, migration_rerun_no_change:true,
     tables: before.records.length, sequences: before.sequences.length, schema_sha256: sha(schema),
     restored_schema_sha256: sha(restoredSchema), reparsed_check_constraints: reparsedChecks,
     dump_sha256: sha(dump), archive_bytes: dump.length, same_disposable_server: true,
@@ -383,9 +403,9 @@ try {
   const code = /^[A-Z0-9_]+$/.test(error?.code ?? '') ? error.code : 'FAILED';
   // Report only an allow-listed label, never arbitrary assertion text/diffs.
   const assertion = code === 'ERR_ASSERTION' && [
-    'Migration journal differs from exact source', 'Exact J30/J31 public + migration journal tables',
-    'Exact J30/J31 sequence count', 'Exact migration sequence state', 'Synthetic invoice sequence state',
-    'Existing public rows changed by migration', 'Unexpected tables during migration', 'New tables not empty at migration', 'Old journal prefix changed', 'Exact staged prefix SQL','Existing business sequence changed','Expected one migration append','Exact J30 prefix digest','Exact J31 journal digest',
+    'Migration journal differs from exact source', 'Exact J30/J31/J33 public + migration journal tables',
+    'Exact J30/J31/J33 sequence count', 'Exact migration sequence state', 'Synthetic invoice sequence state',
+    'Existing public rows changed by migration', 'Unexpected tables during migration', 'New tables not empty at migration', 'Old journal prefix changed', 'Exact staged prefix SQL','Existing business sequence changed','Exact migration append count','Exact J30 prefix digest','Exact J31 journal digest','Exact J33 journal digest','Exact appended VK migration pins','Strict migration chronology','Exact J33 rerun changed state',
     'Unexpected fixture data in ', 'Synthetic passwordless identities',
     'Synthetic shared expiry', 'Synthetic admin audit','Synthetic TEST settings','Synthetic TEST promo','Synthetic TEST trial', 'Schema-only definition mismatch',
     'Restored logical data differs from source', 'Source changed during backup/restore',
@@ -408,7 +428,7 @@ try {
 }
 
 if (failure) {
-  console.error('SYNTHETIC_TEST_SUBSCRIPTION_LOGICAL_RESTORE_FAIL ' + JSON.stringify(failure));
+  console.error('SYNTHETIC_J33_FORWARD_LOGICAL_RESTORE_FAIL ' + JSON.stringify(failure));
   process.exitCode = 1;
 } else {
   console.log(JSON.stringify({ ...result, cleanup: true, elapsed_ms: Date.now() - began }));

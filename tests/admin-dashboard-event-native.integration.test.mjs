@@ -61,13 +61,13 @@ test('native exact J30/J31 dashboard: real event transitions, correlated health 
     pool=new Pool({connectionString:url.toString(),max:1,connectionTimeoutMillis:2500,statement_timeout:15000});
     const identity=(await q("select current_database() as db, current_user::text as role, inet_server_addr()::text as addr, inet_server_port() as port, d.oid::text as oid, pg_catalog.shobj_description(d.oid,'pg_database') as marker, (select count(*)::int from pg_tables where schemaname='public') as objects from pg_database d where d.datname=current_database()")).rows[0];
     assert.deepEqual(identity,{db:dbname,role:'planly_test_runner',addr:controlIdentity.addr,port:controlIdentity.port,oid,marker,objects:0});
-    step='exact pinned J30/J31 migrations';
+    step='exact pinned J30/J31/J33 migrations';
     const pinned=readPinnedDashboardJournal();
     await migrate(drizzle(pool), { migrationsFolder:'./drizzle' });
     const applied=(await q('select id,hash,created_at::text from drizzle.__drizzle_migrations order by id')).rows;
     assert.deepEqual(applied,pinned.expectedRows);
     const tables=(await q("select count(*)::int as n from pg_tables where schemaname='public'")).rows[0].n;
-    assert.equal(tables,pinned.version===30?38:41,'exact public-table count');
+    assert.equal(tables,{30:38,31:41,33:43}[pinned.version],'exact public-table count');
     const {now,month}=(await q(clockSql)).rows[0];
     const day = moscowDay(now), monthDay = moscowDay(month);
     const date=ms=>new Date(now.getTime()+ms);

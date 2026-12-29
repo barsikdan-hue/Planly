@@ -4,6 +4,7 @@ import { getDb } from '../../../db/index.ts';
 import { publications } from '../../../db/schema.ts';
 import type { PublicationQueueChange } from '../publications.ts';
 import { assertPublicationQueueBudget, ensurePublicationJob, publicationQueueDeadline, removePublicationJob } from './queue.ts';
+import { legacyTargetWithoutVideoStage } from '../vk-video/legacy-stage-guard.ts';
 
 export type PublicationQueueOperations = {
   ensurePublicationJob(publicationId: string, runAt: Date, deadline?: number): Promise<boolean>;
@@ -42,7 +43,7 @@ export async function reconcileScheduledJobs(
     scheduledAt: publications.scheduledAt,
     nextRetryAt: publications.nextRetryAt,
   }).from(publications)
-    .where(inArray(publications.status, ['SCHEDULED', 'QUEUED']));
+    .where(and(inArray(publications.status, ['SCHEDULED', 'QUEUED']), legacyTargetWithoutVideoStage()));
 
   let enqueued = 0;
   for (const row of rows) {
@@ -77,7 +78,7 @@ export function createPeriodicPublicationReconciler() {
   return async (operations: PublicationQueueOperations = defaultOperations): Promise<PublicationReconcileProgress> => {
     if (publicationBlocked()) return { scanned: 0, enqueued: 0, pending: true };
     const db = getDb();
-    const eligible = and(inArray(publications.status, ['SCHEDULED', 'QUEUED']), isNotNull(publications.scheduledAt));
+    const eligible = and(inArray(publications.status, ['SCHEDULED', 'QUEUED']), isNotNull(publications.scheduledAt), legacyTargetWithoutVideoStage());
     if (through === null) {
       const [last] = await db.select({ id: publications.id }).from(publications)
         .where(eligible).orderBy(desc(publications.id)).limit(1);

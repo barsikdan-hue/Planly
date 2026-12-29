@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { hasManualAccess } from '../../manual-access.ts';
 import { getPool } from '../../../db/index.ts';
-import { getVkConfig, VkOAuthError, type VkConfig, type VkOAuthDiagnostic } from './config.ts';
+import { getVkConfig, vkVideoConsentPilotEnabled, VkOAuthError, type VkConfig, type VkOAuthDiagnostic } from './config.ts';
 import { vkInvalidGrantReason, vkProviderFailureReason, vkTokenExchangeMetadata } from './diagnostics.ts';
 import { openVkPayload, sealVkPayload } from './crypto.ts';
 import { readVkAccount, rowEnvelope, withVkAccountLock } from './credentials.ts';
@@ -50,25 +50,45 @@ async function lockVkOAuthUser(client: PoolClient, userId: string): Promise<numb
   return user.session_version;
 }
 
-export async function startVkOAuth(userId: string, accountId: string, intendedCommunityId: string): Promise<{ authorizationUrl: string }> {
+async function pilotBinding(client: PoolClient, account: Awaited<ReturnType<typeof readVkAccount>>, community: string, revision?: unknown) {
+  if (!vkVideoConsentPilotEnabled() || !account.enabled || account.connection_status !== 'CONNECTED' ||
+      account.provider_account_id !== `-${community}` || !Number.isSafeInteger(account.binding_revision) ||
+      account.binding_revision < 0 || (revision !== undefined && account.binding_revision !== revision)) throw new VkOAuthError('STATE');
+  // Call only inside the transaction already holding the user and account FOR UPDATE.
+  // Creation, reconciliation, reschedule and temporary retry take the same user lock;
+  // capturePublicationBinding additionally locks the account before inserting work.
+  // Thus final read + credential/binding write cannot be overtaken by a new schedule.
+  // Include all unresolved history, not just ready or active targets: e.g. a FAILED
+  // row can be picked up by a retry; a PUBLISHING row may have dispatched remotely.
+  const { rows } = await client.query<{pending: boolean}>(
+    "SELECT EXISTS (SELECT 1 FROM publications p JOIN post_targets t ON p.post_target_id = t.id WHERE t.social_account_id=$1 AND p.status NOT IN ('PUBLISHED', 'CANCELLED')) AS pending",
+    [account.id],
+  );
+  if (rows.length !== 1 || rows[0].pending !== false) throw new VkOAuthError('PENDING_PUBLICATIONS');
+  return account.binding_revision;
+}
+
+export async function startVkOAuth(userId: string, accountId: string, intendedCommunityId: string, consent?: 'video'): Promise<{ authorizationUrl: string }> {
   return withVkAccountLock(accountId, async client => {
     await client.query('BEGIN');
     const sessionVersion = await lockVkOAuthUser(client, userId);
-    await readVkAccount(client, accountId, userId);
+    const account = await readVkAccount(client, accountId, userId);
     const community = communityId(intendedCommunityId); const config = getVkConfig();
+    if (consent !== undefined && consent !== 'video') throw new VkOAuthError('VALIDATION');
+    const videoIntent = consent === 'video' ? { videoBindingRevision: await pilotBinding(client, account, community) } : {};
     const state = randomBytes(32).toString('base64url'); const verifier = randomBytes(48).toString('base64url');
-    const envelope = sealVkPayload({ verifier, stateHash: hashState(state), userId, communityId: community, sessionVersion }, { accountId, provider: 'VK', purpose: 'OAUTH_INTENT' }, config);
+    const envelope = sealVkPayload({ verifier, stateHash: hashState(state), userId, communityId: community, sessionVersion, ...videoIntent }, { accountId, provider: 'VK', purpose: 'OAUTH_INTENT' }, config);
     await client.query('DELETE FROM vk_oauth_intents WHERE account_id=$1', [accountId]);
     await client.query('INSERT INTO vk_oauth_intents(state_hash,user_id,account_id,community_id,ciphertext,iv,tag,key_version,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [hashState(state), userId, accountId, community, envelope.ciphertext, envelope.iv, envelope.tag, envelope.keyVersion, new Date(Date.now() + 10 * 60_000)]);
     await client.query('COMMIT');
     const url = new URL('https://id.vk.ru/authorize');
-    url.search = new URLSearchParams({ response_type: 'code', client_id: config.clientId, redirect_uri: config.redirectUri, state, scope: 'wall photos', code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') }).toString();
+    url.search = new URLSearchParams({ response_type: 'code', client_id: config.clientId, redirect_uri: config.redirectUri, state, scope: consent === 'video' ? 'wall photos video' : 'wall photos', code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') }).toString();
     return { authorizationUrl: url.toString() };
   });
 }
 
 type IntentRow = { state_hash: string; user_id: string; account_id: string; community_id: string; ciphertext: string; iv: string; tag: string; key_version: string; expires_at: Date };
-export async function completeVkOAuth(userId: string, input: { state: string; code: string; deviceId: string }, validateCommunity: (token: string, communityId: string) => Promise<{ destinationId: string; displayName: string }>): Promise<void> {
+export async function completeVkOAuth(userId: string, input: { state: string; code: string; deviceId: string }, validateCommunity: (token: string, communityId: string) => Promise<{ destinationId: string; displayName: string }>): Promise<'connected' | 'video-consent'> {
   if (!input.state || input.state.length > 256 || !input.code || input.code.length > 16000 || !input.deviceId || input.deviceId.length > 16000) throw new VkOAuthError('STATE', { stage: 'CALLBACK', reason: 'INVALID_RESPONSE' });
   let stage: VkOAuthDiagnostic['stage'] = 'OAUTH_INTENT';
   try {
@@ -76,21 +96,24 @@ export async function completeVkOAuth(userId: string, input: { state: string; co
     const found = await getPool().query<IntentRow>('SELECT account_id FROM vk_oauth_intents WHERE state_hash=$1 AND user_id=$2', [stateHash, userId]);
     if (!found.rows[0]) throw new VkOAuthError('STATE');
     const accountId = found.rows[0].account_id;
-    await withVkAccountLock(accountId, async client => {
+    return await withVkAccountLock(accountId, async client => {
       await client.query('BEGIN');
       const sessionVersion = await lockVkOAuthUser(client, userId);
-      await readVkAccount(client, accountId, userId);
+      const account = await readVkAccount(client, accountId, userId);
       const result = await client.query<IntentRow>('SELECT * FROM vk_oauth_intents WHERE state_hash=$1 AND account_id=$2 AND user_id=$3 FOR UPDATE', [stateHash, accountId, userId]); const intent = result.rows[0];
       if (!intent || new Date(intent.expires_at).getTime() <= Date.now()) throw new VkOAuthError('STATE');
       const config = getVkConfig();
       const decrypted = openVkPayload(rowEnvelope(intent), { accountId, provider: 'VK', purpose: 'OAUTH_INTENT' }, config) as {
-        verifier?: unknown; stateHash?: unknown; userId?: unknown; communityId?: unknown; sessionVersion?: unknown;
+        verifier?: unknown; stateHash?: unknown; userId?: unknown; communityId?: unknown; sessionVersion?: unknown; videoBindingRevision?: unknown;
       };
       if (!decrypted || typeof decrypted.verifier !== 'string' || decrypted.stateHash !== stateHash || decrypted.userId !== userId ||
           decrypted.communityId !== intent.community_id || decrypted.sessionVersion !== sessionVersion) throw new VkOAuthError('STATE');
+      const wantsVideo = Object.hasOwn(decrypted, 'videoBindingRevision');
+      if (wantsVideo) await pilotBinding(client, account, intent.community_id, decrypted.videoBindingRevision);
       await client.query('DELETE FROM vk_oauth_intents WHERE state_hash=$1', [stateHash]); await client.query('COMMIT');
       stage = 'TOKEN_EXCHANGE';
       const grant = await requestVkGrant({ grant_type: 'authorization_code', code: input.code, device_id: input.deviceId, state: input.state, code_verifier: decrypted.verifier }, config);
+      if (wantsVideo && !grant.scopes.includes('video')) throw new VkOAuthError('AUTH', { stage: 'GRANT_VALIDATION', reason: 'MISSING_PUBLISHING_SCOPES' });
       stage = 'COMMUNITY_VALIDATION';
       let destination: { destinationId: string; displayName: string };
       try { destination = await validateCommunity(grant.accessToken, intent.community_id); } catch { throw new VkOAuthError('AUTH'); }
@@ -99,10 +122,12 @@ export async function completeVkOAuth(userId: string, input: { state: string; co
       const envelope = sealVkPayload({ accessToken: grant.accessToken, refreshToken: grant.refreshToken, deviceId: input.deviceId, scopes: grant.scopes }, { accountId, provider: 'VK', purpose: 'CREDENTIALS' }, config);
       await client.query('BEGIN');
       if (await lockVkOAuthUser(client, userId) !== sessionVersion) throw new VkOAuthError('STATE');
-      await readVkAccount(client, accountId, userId);
+      const current = await readVkAccount(client, accountId, userId);
+      if (wantsVideo) await pilotBinding(client, current, intent.community_id, decrypted.videoBindingRevision);
       await client.query("INSERT INTO vk_credentials(account_id,ciphertext,iv,tag,key_version,expires_at,refresh_state) VALUES ($1,$2,$3,$4,$5,$6,'READY') ON CONFLICT(account_id) DO UPDATE SET ciphertext=EXCLUDED.ciphertext,iv=EXCLUDED.iv,tag=EXCLUDED.tag,key_version=EXCLUDED.key_version,expires_at=EXCLUDED.expires_at,refresh_state='READY',updated_at=now()", [accountId, envelope.ciphertext, envelope.iv, envelope.tag, envelope.keyVersion, new Date(Date.now() + grant.expiresIn * 1000)]);
       await client.query("UPDATE social_accounts SET provider_account_id=$2,display_name=$3,connection_status='CONNECTED',enabled=true,binding_revision=binding_revision+1,updated_at=now() WHERE id=$1 AND user_id=$4", [accountId, destination.destinationId, destination.displayName, userId]);
       await client.query('COMMIT');
+      return wantsVideo ? 'video-consent' as const : 'connected' as const;
     });
   } catch (error) {
     if (error instanceof VkOAuthError) {
