@@ -56,3 +56,25 @@ test('matches the digest known when validation started, not a later mutable obje
   changed.mediaSha256=media.mediaSha256;
   await assert.rejects(result,/VK_VIDEO_WIRE_INPUT/);
 });
+
+
+test('overridden File.arrayBuffer cannot make checked bytes differ from actual serialized multipart bytes',async()=>{
+  const underlying=Uint8Array.from(bytes);underlying[8]=90;
+  const spoof=new File([underlying],'wrong.mp4',{type:'video/mp4'});
+  assert.equal(spoof.size,media.mediaBytes);
+  Object.defineProperty(spoof,'arrayBuffer',{value:async()=>Uint8Array.from(bytes).buffer});
+  const body=await v.encodeVkVideoUpload(spoof,media);
+  const req=new Request('https://unit-test.invalid/',{method:'POST',body});
+  const part=(await req.formData()).get('video_file');
+  assert.equal(part.name,'video.mp4');
+  assert.deepEqual(new Uint8Array(await part.arrayBuffer()),bytes);
+  assert.notDeepEqual(new Uint8Array(await part.arrayBuffer()),underlying);
+});
+test('overridden File.arrayBuffer cannot launder a different actual byte length',async()=>{
+  const bigger=Uint8Array.from([...bytes,1,2,3,4]);
+  const spoof=new File([bytes],'wrong-size.mp4',{type:'video/mp4'});
+  Object.defineProperty(spoof,'arrayBuffer',{value:async()=>bigger.buffer});
+  await assert.rejects(v.encodeVkVideoUpload(spoof,{
+    mediaBytes:bytes.length,mediaSha256:createHash('sha256').update(bigger).digest('hex'),
+  }),/VK_VIDEO_WIRE_INPUT/);
+});

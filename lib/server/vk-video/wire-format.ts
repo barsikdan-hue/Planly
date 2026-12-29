@@ -42,21 +42,29 @@ export function encodeVkVideoMethod(groupId: number, op: Operation) {
 }
 
 /** Format one already-owned local MP4, bound to its retained size and digest.
- * File bytes are immutable; the canonical filename avoids propagating its local name.
- * A container header and digest confirm identity, not decodability/playback at VK.
+ * Do not assume caller-provided File methods and its serialized bytes agree.
+ * Snapshot into a new native File first; validate and serialize that same
+ * immutable object, not the original. Header+digest prove identity only.
  */
 export async function encodeVkVideoUpload(
   file: File,
   expected: Readonly<{mediaBytes: number; mediaSha256: string}>,
 ): Promise<FormData> {
-  if (!(file instanceof File) || file.type !== 'video/mp4' || !expected ||
-      !positive(expected.mediaBytes) || expected.mediaBytes > VK_VIDEO_MAX_BYTES ||
-      file.size !== expected.mediaBytes || typeof expected.mediaSha256 !== 'string' ||
-      !/^[0-9a-f]{64}$/.test(expected.mediaSha256)) return invalid();
-  const expectedDigest = expected.mediaSha256;
-  const checked = await validateMediaUpload(file).catch(invalid);
-  if (checked.checksum !== expectedDigest) return invalid();
-  const data = new FormData();
-  data.append('video_file',file,'video.mp4');
-  return data;
+  try {
+    if (!(file instanceof File) || file.type !== 'video/mp4' || !expected) return invalid();
+    const expectedBytes = expected.mediaBytes;
+    const expectedDigest = expected.mediaSha256;
+    if (!positive(expectedBytes) || expectedBytes > VK_VIDEO_MAX_BYTES ||
+        file.size !== expectedBytes || typeof expectedDigest !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(expectedDigest)) return invalid();
+    const supplied = await file.arrayBuffer();
+    if (!(supplied instanceof ArrayBuffer) || supplied.byteLength !== expectedBytes) return invalid();
+    const canonical = new File([supplied], 'video.mp4', { type: 'video/mp4' });
+    if (canonical.size !== expectedBytes) return invalid();
+    const checked = await validateMediaUpload(canonical);
+    if (checked.bytes.byteLength !== expectedBytes || checked.checksum !== expectedDigest) return invalid();
+    const data = new FormData();
+    data.append('video_file',canonical,'video.mp4');
+    return data;
+  } catch { return invalid(); }
 }
