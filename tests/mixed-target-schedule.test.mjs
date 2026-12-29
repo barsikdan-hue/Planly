@@ -1,8 +1,10 @@
 import test,{afterEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {cleanup,fixture,storage} from './helpers/library-editor-fixture.mjs';
+import {cleanup,fixture,storage,find,text,item} from './helpers/library-editor-fixture.mjs';
 import {fromServerPost,toSavePostInput,validatePost,movePost,calendarEntries} from '../lib/planner.ts';
 import {writeRecovery,readRecovery,restoreRecovery,editorFields} from '../lib/client/editor-recovery.ts';
+import {savePostInputSchema} from '../lib/contracts/planner.ts';
+import {assertPostScheduleCurrent,isOnlyPostCancellation,hasNewScheduledTime} from '../lib/server/post-editability.ts';
 
 afterEach(cleanup);
 const times=['2030-01-02T07:00:31.123Z','2030-01-03T15:00:54.456Z'];
@@ -92,4 +94,44 @@ test('retained failed past target does not block editing an upcoming sibling, bu
  assert.deepEqual(scheduled(toSavePostInput(post,'scheduled')),times);
  const uniform=fromServerPost({...raw,targets:[raw.targets[0]]});
  assert.ok(validatePost({...uniform,networks:['telegram','max']},'scheduled',now));
+});
+
+for (const state of ['SCHEDULED','BILLING_HOLD']) test(`actual calendar edit ${state} catalog cancellation retains the exact schedule precondition and releases its draft`,async()=>{
+ const source={...item('catalog','USED'),sourcePostId:raw.id};
+ const post={...raw,title:'Catalog',mediaIds:['A'],targets:raw.targets.map((target,i)=>({...target,
+  scheduledAt:times[0],textOverride:i===1?'Override':null,publication:{...target.publication,status:state}}))};
+ const expected={
+  expectedSchedule:post.targets.map(t=>({provider:t.provider,scheduledAt:t.scheduledAt})),
+  title:post.title,baseText:post.baseText,status:'DRAFT',mediaIds:post.mediaIds,
+  targets:post.targets.map(t=>({provider:t.provider,textOverride:t.textOverride,scheduledAt:null})),
+ };
+ const draft={...post,status:'DRAFT',targets:post.targets.map(t=>({...t,scheduledAt:null,publication:{...t.publication,status:'CANCELLED'}}))};
+ let releaseReads=0;
+ const f=fixture({items:[source],scheduled:true,mutation:request=>{
+  if(request.method==='PATCH'&&request.url==='/api/posts/'+raw.id)return Response.json(draft);
+  if(!request.method&&request.url==='/api/library-items'){releaseReads++;return Response.json([{...source,status:'READY'}]);}
+  throw Error('Unexpected request');
+ }});
+ f.snapshot.posts=[post];await f.settle();await f.navigate('calendar');
+ const calendar=f.app.find('Calendar');assert.ok(calendar);
+ calendar.props.openPost(calendar.props.posts[0]);await f.settle();
+ const label=state==='BILLING_HOLD'?'Пересмотреть и выбрать время':'Редактировать / перенести';
+ const edit=find(f.app.tree,node=>typeof node.props?.onClick==='function'&&text(node)===label);assert.ok(edit,label);
+ edit.props.onClick();await f.settle();
+ const editor=f.app.composer();assert.equal(editor.draft.id,raw.id);
+ await editor.save(editor.draft,'draft');await f.settle();
+ const writes=f.requests.filter(r=>r.method&&r.method!=='GET');
+ assert.equal(writes.length,1);assert.equal(writes[0].method,'PATCH');assert.deepEqual(writes[0].body,expected);
+ assert.equal(releaseReads,1);
+ assert.equal(f.app.find('ContentLibrary').props.items[0].status,'READY');
+ assert.equal(f.app.find('Content').props.posts.length,1);
+ assert.equal(f.app.find('Content').props.posts[0].status,'draft');
+ // The real route's parser and guards admit only this intentional draft
+ // cancellation; timing drift would return a conflict before updates.
+ const parsed=savePostInputSchema.parse(writes[0].body);
+ const current=savePostInputSchema.parse({title:post.title,baseText:post.baseText,status:'READY',mediaIds:post.mediaIds,targets:post.targets});
+ assert.doesNotThrow(()=>assertPostScheduleCurrent(current,parsed));
+ assert.equal(isOnlyPostCancellation(current,parsed),true);assert.equal(hasNewScheduledTime(parsed),false);
+ const stale={...current,targets:current.targets.map((t,i)=>i===1?{...t,scheduledAt:times[1]}:t)};
+ assert.throws(()=>assertPostScheduleCurrent(stale,parsed),error=>error.code==='POST_SCHEDULE_CHANGED');
 });

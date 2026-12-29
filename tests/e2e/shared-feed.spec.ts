@@ -120,6 +120,7 @@ const test=base.extend<{feed:Fixture}>({feed:[async({context,page},use)=>{
    expect(post?.status).toBe('READY');
    const body = request.postDataJSON();
    expect(body).toEqual({title:post!.title,baseText:post!.baseText,status:'DRAFT',mediaIds:post!.mediaIds,
+    expectedSchedule:post!.targets.map(target=>({provider:target.provider,scheduledAt:target.scheduledAt})),
     targets:post!.targets.map(target=>({provider:target.provider,textOverride:target.textOverride,scheduledAt:null}))});
    post!.status = 'DRAFT';
    for (const target of post!.targets) {
