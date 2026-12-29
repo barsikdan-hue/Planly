@@ -60,3 +60,33 @@ test('synthetic stage sequence reaches the exact read/post/read wire forms witho
  const checked=inspectVkVideoMethodReply(rplan.expectedReply,200,{response:{items:[{owner_id:-123,from_id:-123,id:77,attachments:[{type:'video',video:{owner_id:-123,id:444}}]}]}});
  assert.equal(checked.kind,'HOLD');assert.equal(checked.code,'VK_VIDEO_PLAYBACK_UNVERIFIED');
 });
+
+
+test('accessor kind cannot format wall.post from a READ_VIDEO in-flight stage or be invoked',async()=>{
+ const {state,proof}=allocated(),u=begin(state,t+3,'BEGIN_UPLOAD',{uploadProof:proof});
+ const processing=move(u.next,t+4,{kind:'UPLOAD_RESULT',leaseId:u.next.lease.id,evidence:{kind:'CONFIRMED',ownerId:-123,videoId:444,uploadAccepted:true}}).next;
+ const at=processing.nextReadAt,v=begin(processing,at,'BEGIN_VIDEO_READ');
+ assert.equal(v.next.readyObserved,false);
+ let reads=0;const tricky={...v.effectAfterCommit};
+ Object.defineProperty(tricky,'kind',{enumerable:true,get(){return ++reads===1?'READ_VIDEO':'WALL_POST';}});
+ const got=await formatVkVideoStageEffect(v.next,tricky,at,'Unverified caption');
+ assert.deepEqual(got,{kind:'HOLD',code:'VK_VIDEO_WIRE_FENCE'});assert.equal(reads,0);
+});
+test('nested effect fence metadata must also be plain own data, never invoke getters',async()=>{
+ const {a}=allocated(),effect=a.effectAfterCommit;
+ let reads=0;const trickyScope={...effect.fence.scope};
+ Object.defineProperty(trickyScope,'groupId',{enumerable:true,get(){reads++;return scope.groupId;}});
+ const got=await formatVkVideoStageEffect(a.next,{...effect,fence:{...effect.fence,scope:trickyScope}},t+2,'');
+ assert.deepEqual(got,{kind:'HOLD',code:'VK_VIDEO_WIRE_FENCE'});assert.equal(reads,0);
+});
+
+test('proxy get trap cannot change the already checked method or get invoked by formatter',async()=>{
+ const {state,proof}=allocated(),u=begin(state,t+3,'BEGIN_UPLOAD',{uploadProof:proof});
+ const processing=move(u.next,t+4,{kind:'UPLOAD_RESULT',leaseId:u.next.lease.id,evidence:{kind:'CONFIRMED',ownerId:-123,videoId:444,uploadAccepted:true}}).next;
+ const at=processing.nextReadAt,v=begin(processing,at,'BEGIN_VIDEO_READ');
+ let reads=0;
+ const unstable=new Proxy({...v.effectAfterCommit},{get(target,key){reads++;return key==='kind'?'WALL_POST':Reflect.get(target,key);}});
+ const got=await formatVkVideoStageEffect(v.next,unstable,at,'Unverified caption');
+ assert.equal(got.kind,'FORMAT_ONLY');assert.equal(got.request.method,'video.get');assert.equal(got.sendAllowed,false);
+ assert.equal(reads,0);
+});

@@ -410,19 +410,53 @@ function expire(state: VkVideoStage, now: number): VkVideoStageDecision {
     default:return stop(state,now,'REVIEW_REQUIRED','DEADLINE_EXPIRED');
   }
 }
+// Capture untrusted formatting metadata exactly once. Accessors (including
+// nested fence/scope accessors) cannot participate or be invoked. A later
+// getter/proxy read cannot change which operation was actually checked.
+function snapshotFormattingRecord(value:unknown,keys:readonly string[]):Readonly<Record<string,unknown>>|null {
+  const record=asRecord(value);
+  if(!record)return null;
+  const proto=Object.getPrototypeOf(record);
+  if(proto!==Object.prototype&&proto!==null)return null;
+  const descriptors=Object.getOwnPropertyDescriptors(record);
+  if(Reflect.ownKeys(descriptors).length!==keys.length)return null;
+  const result:Record<string,unknown>=Object.create(null);
+  for(const key of keys){
+    if(!Object.hasOwn(descriptors,key))return null;
+    const d=descriptors[key];
+    if(!d.enumerable||!Object.hasOwn(d,'value'))return null;
+    result[key]=d.value;
+  }
+  return Object.freeze(result);
+}
+
 // Formatting validation only. A matching in-flight stage/fence does NOT show
 // that this caller owns the known commit, an external grant, or any send right.
-export function vkVideoEffectMatchesForFormatting(state:VkVideoStage,effect:unknown,now:number):effect is VkVideoEffectAfterCommit {
-  if(!validState(state)||!safeInt(now)||now<state.updatedAtMs||now>=state.deadlineAtMs||!state.lease||now>=state.lease.untilMs)return false;
-  const e=asRecord(effect),common=['kind','fence','untilMs'];
-  if(!e||!matchesFence(state,e.fence)||e.kind!==state.lease.kind||e.untilMs!==state.lease.untilMs)return false;
-  switch(state.lease.kind){
-    case 'ALLOCATE':return exactKeys(e,[...common,'groupId','wallpost','autoPublish'])&&e.groupId===state.scope.groupId&&e.wallpost===0&&e.autoPublish===0;
-    case 'UPLOAD':return !!state.video&&exactKeys(e,[...common,'ownerId','videoId','allocationNonce'])&&sameVideo(state.video,e)&&e.allocationNonce===state.video.allocationNonce;
-    case 'READ_VIDEO':return !!state.video&&exactKeys(e,[...common,'ownerId','videoId'])&&sameVideo(state.video,e);
-    case 'WALL_POST':return !!state.video&&exactKeys(e,[...common,'ownerId','fromGroup','attachment'])&&e.ownerId===-state.scope.groupId&&e.fromGroup===1&&e.attachment==='video'+state.video.ownerId+'_'+state.video.videoId;
-    case 'READ_WALL':return !!state.wall&&exactKeys(e,[...common,'ownerId','postId'])&&e.ownerId===state.wall.ownerId&&e.postId===state.wall.postId;
+// Return only the checked kind, never the original, potentially mutable object.
+export function checkedVkVideoEffectKindForFormatting(state:VkVideoStage,effect:unknown,now:number):LeaseKind|null {
+  if(!validState(state)||!safeInt(now)||now<state.updatedAtMs||now>=state.deadlineAtMs||!state.lease||now>=state.lease.untilMs)return null;
+  const kind=state.lease.kind;
+  const fields:Readonly<Record<LeaseKind,readonly string[]>>={
+    ALLOCATE:['groupId','wallpost','autoPublish'],
+    UPLOAD:['ownerId','videoId','allocationNonce'],
+    READ_VIDEO:['ownerId','videoId'],
+    WALL_POST:['ownerId','fromGroup','attachment'],
+    READ_WALL:['ownerId','postId'],
+  };
+  const e=snapshotFormattingRecord(effect,['kind','fence','untilMs',...fields[kind]]);
+  if(!e||e.kind!==kind||e.untilMs!==state.lease.untilMs)return null;
+  const fence=snapshotFormattingRecord(e.fence,['scope','phase','revision','leaseId']);
+  const scope=fence?snapshotFormattingRecord(fence.scope,scopeKeys):null;
+  if(!fence||!scope||!matchesFence(state,{...fence,scope}))return null;
+  let matches=false;
+  switch(kind){
+    case 'ALLOCATE':matches=e.groupId===state.scope.groupId&&e.wallpost===0&&e.autoPublish===0;break;
+    case 'UPLOAD':matches=!!state.video&&sameVideo(state.video,e)&&e.allocationNonce===state.video.allocationNonce;break;
+    case 'READ_VIDEO':matches=!!state.video&&sameVideo(state.video,e);break;
+    case 'WALL_POST':matches=!!state.video&&e.ownerId===-state.scope.groupId&&e.fromGroup===1&&e.attachment==='video'+state.video.ownerId+'_'+state.video.videoId;break;
+    case 'READ_WALL':matches=!!state.wall&&e.ownerId===state.wall.ownerId&&e.postId===state.wall.postId;break;
   }
+  return matches?kind:null;
 }
 
 export function advanceVkVideoStage(state: VkVideoStage, expected: VkVideoStageFence, nowMs: number,
