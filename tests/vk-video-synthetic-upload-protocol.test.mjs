@@ -12,12 +12,12 @@ const token='access_fixture_secret_987654321',refresh='refresh_fixture_secret_98
 const host='new-vk-cdn.example.com',url=`https://${host}/a?signature=opaque_secret&access_key=object-key-123`;
 const allocation={response:{owner_id:-321,video_id:123,access_key:'object-key-123',upload_url:url}};
 const names=['00-admission.json','10-allocate-intent.json','20-allocation-settlement.json','30-origin-review.json','40-upload-intent.json','50-upload-settlement.json','99-terminal.json'];
-function memoryStore({failClaim=false,failFile,throwFile,onWrite}={}){
+function memoryStore({failClaim=false,failFile,throwFile,onWrite,pinLostAfter,pinCheck,rootPinSha256='c'.repeat(64)}={}){
  const records=new Map(),events=[];
  const store={claim(operationHash){
   events.push('claim');if(records.has(operationHash))return null;
   const files=new Map();records.set(operationHash,files);if(failClaim)return null;
-  return {writeExclusive(name,raw){
+  return {rootPinSha256,isCurrent:()=> (!pinLostAfter||!files.has(pinLostAfter))&&(!pinCheck||pinCheck(files,events)),close(){events.push('close');},writeExclusive(name,raw){
    if(files.has(name))return false;
    // Model a crash/partial write by retaining the marker/file but withholding
    // the durable ACK. No fake platform-fsync claims are made.
@@ -59,7 +59,7 @@ test('canonical durable phase ordering: allocation intent before wire, settled i
  assert.deepEqual([...f.durable.files().keys()],names);assert.deepEqual(f.requests.map(x=>x.api),[true,false]);
  for(const [a,b] of [['durable:10-allocate-intent.json','wire:allocate'],['durable:20-allocation-settlement.json','review'],['durable:30-origin-review.json','durable:40-upload-intent.json'],['durable:40-upload-intent.json','wire:upload'],['wire:upload','durable:50-upload-settlement.json']])assert.ok(f.events.indexOf(a)<f.events.indexOf(b),`${a} before ${b}`);
  const settled=resultRecord(f.durable,'20-allocation-settlement.json');assert.deepEqual(settled.video,{ownerId:-321,videoId:123});assert.equal(settled.hostSha256,sha(host));
- const up=resultRecord(f.durable,'40-upload-intent.json');assert.equal(up.hostSha256,sha(host));assert.equal(up.reviewEvidenceSha256,'b'.repeat(64));assert.equal(up.operationSha256,sha(policy.operationId));assert.equal(up.mediaReceiptSha256,policy.mediaReceiptSha256);
+ const up=resultRecord(f.durable,'40-upload-intent.json');assert.equal(up.hostSha256,sha(host));assert.equal(up.reviewEvidenceSha256,'b'.repeat(64));assert.equal(up.operationSha256,sha(policy.operationId));assert.equal(up.mediaReceiptSha256,policy.mediaReceiptSha256);assert.equal(up.rootPinSha256,'c'.repeat(64));
  const raw=[...f.durable.files().values()].join('\n');for(const secret of [token,refresh,url,host,'object-key-123','opaque_secret',policy.operationId,f.input.leaseId])assert.equal(raw.includes(secret),false);
  assert.equal(/upload_url|access_key|access_token|refresh_token|ticket|hostname/.test(raw),false);
  await assertNoReplay(f);const newLease=fixture({durable:f.durable,leaseId:'other-valid-lease'});assert.equal((await newLease.run()).code,'OPERATION_MARKER_HOLD');assert.equal(newLease.requests.length,0);
@@ -108,4 +108,14 @@ test('unproved or contradictory allocation identity is never persisted as known 
 test('cancellation while private origin review awaits never records approval or sends upload',async()=>{
  const controller=new AbortController(),f=fixture({controller,input:{async reviewOrigin(r){controller.abort();return {...r.decisionBinding,kind:'APPROVE_SYNTHETIC_ONLY',syntheticOnly:true,evidenceSha256:'b'.repeat(64)};}}});
  const r=await f.run();assert.equal(r.code,'UPLOAD_ORIGIN_UNVERIFIED');assert.equal(r.cancellationObserved,true);assert.equal(f.requests.length,1);assert.equal(f.durable.files().has('30-origin-review.json'),false);assert.equal(f.durable.files().has('40-upload-intent.json'),false);await assertNoReplay(f);
+});
+
+test('missing root proof or pin replacement after durable ACK stops before next wire, closes only descriptors',async()=>{
+ const invalid=fixture({durable:memoryStore({rootPinSha256:'unverified'})});assert.equal((await invalid.run()).code,'OPERATION_MARKER_HOLD');assert.equal(invalid.requests.length,0);assert.ok(invalid.events.includes('close'));await assertNoReplay(invalid);
+ for(const [file,wireCount] of [['00-admission.json',0],['10-allocate-intent.json',0],['20-allocation-settlement.json',1],['30-origin-review.json',1],['40-upload-intent.json',1]]){
+  const f=fixture({durable:memoryStore({pinLostAfter:file})});const r=await f.run();assert.equal(r.code,'JOURNAL_HOLD');assert.equal(f.requests.filter(x=>x.body).length,wireCount,file);assert.ok(f.events.includes('close'));await assertNoReplay(f);
+ }
+ let postLastAuthorization=0;
+ const f=fixture({durable:memoryStore({pinCheck:(_files,events)=>events.filter(e=>e==='authorize:ALLOCATE').length!==2||++postLastAuthorization===1})});
+ const r=await f.run();assert.equal(r.code,'JOURNAL_HOLD');assert.ok(f.durable.files().has('10-allocate-intent.json'));assert.ok(f.requests.every(x=>!x.body));assert.ok(postLastAuthorization>=2);await assertNoReplay(f);
 });

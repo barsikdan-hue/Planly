@@ -2,15 +2,16 @@
 // NO native execution, provider credentials, URLs, keys, tickets or hostnames
 // ever persisted here. The approved stable operation marker is never reused.
 import { createHash } from 'node:crypto';
-import { constants, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, normalize } from 'node:path';
+import { constants, closeSync, fsyncSync, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createVkSyntheticUploadSession, type SyntheticUploadOptions, type SyntheticUploadPolicy } from './upload-origin-session.ts';
+import { journalDirectoryIdentity, journalRootPinDigest, normalizeJournalRootPin, readLinuxJournalChain, sameJournalDirectory, verifyJournalRootPin, type JournalRootPin } from './journal-root-pin.ts';
 
 const LIVE_ENABLED=false;
 const MAX_MEDIA=512*1024;
 const files=['00-admission.json','10-allocate-intent.json','20-allocation-settlement.json','30-origin-review.json','40-upload-intent.json','50-upload-settlement.json','99-terminal.json'] as const;
 type JournalFile=typeof files[number];
-type Writer=Readonly<{writeExclusive:(name:JournalFile,raw:string)=>boolean}>;
+type Writer=Readonly<{rootPinSha256:string;isCurrent:()=>boolean;writeExclusive:(name:JournalFile,raw:string)=>boolean;close?:()=>void}>;
 type Store=Readonly<{claim:(operationSha256:string)=>Writer|null}>;
 type Factory=(options:SyntheticUploadOptions,policy:SyntheticUploadPolicy)=>ReturnType<typeof createVkSyntheticUploadSession>;
 type Intent=Parameters<SyntheticUploadOptions['reserveIntent']>[0];
@@ -42,35 +43,51 @@ function result(kind:Outcome['kind'],c:ProtocolCode|undefined,v:Video|null,settl
 }
 const disabled=()=>result('HOLD','PROTOCOL_DISABLED',null,false,false);
 
-// Native implementation is Linux/POSIX only; root must be a pre-existing,
-// canonical private directory owned by the operator. Never create that root,
-// delete a consumed marker, reopen an existing operation, or replace a file.
-function syncDir(path:string){const fd=openSync(path,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);try{fsyncSync(fd);}finally{closeSync(fd);}}
-function privateOwnedDir(path:string):boolean {
-  const s=lstatSync(path);return s.isDirectory()&&!s.isSymbolicLink()&&(s.mode&0o777)===0o700&&s.uid===process.geteuid?.();
-}
-function nativeStore(root:string):Store {
+// Native implementation is Linux/POSIX only. Require a PREVIOUS independently
+// reviewed complete root/ancestor pin; never recapture it on start/restart. The
+// root is private and its parent chain not writable by any other UID/group.
+// Trusted administrator/same-UID writer exclusion is a deployment prerequisite.
+function nativeStore(root:string,rawPin:JournalRootPin):Store {
+  const pin=normalizeJournalRootPin(rawPin),rootPinSha256=journalRootPinDigest(pin);
   return {claim(operationSha256){
+    let rootFd:number|undefined,opFd:number|undefined,closed=false;
+    const close=()=>{if(closed)return;closed=true;for(const fd of [opFd,rootFd])if(fd!==undefined){try{closeSync(fd);}catch{/* no replay */}}};
+    const fail=()=>{close();return null;};
     try {
-      if(process.platform!=='linux'||!hex(operationSha256)||!isAbsolute(root)||normalize(root)!==root||realpathSync(root)!==root||!privateOwnedDir(root))return null;
-      const op=join(root,operationSha256);
-      // Atomic across processes. Even an empty directory consumes operation.
-      mkdirSync(op,{mode:0o700});syncDir(root);
-      if(!privateOwnedDir(op)||realpathSync(op)!==op)return null;
-      return {writeExclusive(name,raw){
+      const uid=process.geteuid?.();
+      if(process.platform!=='linux'||!pin||!rootPinSha256||uid===undefined||!hex(operationSha256))return fail();
+      const chainVerified=()=>verifyJournalRootPin(pin,root,uid,readLinuxJournalChain(root));
+      if(!chainVerified())return fail();
+      const expected=pin.chain[pin.chain.length-1],canonicalOp=join(root,operationSha256);
+      rootFd=openSync(root,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+      // fd anchoring prevents any accidental write to a replacement pathname;
+      // repeated canonical pin checks also stop writing to renamed old roots.
+      const rootVerified=()=>!closed&&rootFd!==undefined&&chainVerified()&&sameJournalDirectory(journalDirectoryIdentity(root,fstatSync(rootFd,{bigint:true})),expected);
+      if(!rootVerified())return fail();
+      const anchoredOp=join(`/proc/self/fd/${rootFd}`,operationSha256);
+      mkdirSync(anchoredOp,{mode:0o700}); // exclusive across processes
+      fsyncSync(rootFd);
+      if(!rootVerified())return fail();
+      opFd=openSync(anchoredOp,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+      const opPin=journalDirectoryIdentity(canonicalOp,fstatSync(opFd,{bigint:true}));
+      if(!opPin||opPin.uid!==uid||opPin.mode!==0o700)return fail();
+      const opVerified=()=>opFd!==undefined&&rootVerified()&&realpathSync(canonicalOp)===canonicalOp&&
+        sameJournalDirectory(journalDirectoryIdentity(canonicalOp,lstatSync(canonicalOp,{bigint:true})),opPin)&&
+        sameJournalDirectory(journalDirectoryIdentity(canonicalOp,fstatSync(opFd,{bigint:true})),opPin);
+      if(!opVerified())return fail();
+      return {rootPinSha256,close,isCurrent:()=>{try{return opVerified();}catch{return false;}},writeExclusive(name,raw){
         try {
-          if(!(files as readonly string[]).includes(name)||Buffer.byteLength(raw)>8192||!privateOwnedDir(op))return false;
-          const fd=openSync(join(op,name),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
+          if(!(files as readonly string[]).includes(name)||Buffer.byteLength(raw)>8192||opFd===undefined||!opVerified())return false;
+          const fd=openSync(join(`/proc/self/fd/${opFd}`,name),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
           try{writeFileSync(fd,raw,{encoding:'utf8'});fsyncSync(fd);}finally{closeSync(fd);}
-          syncDir(op);return true;
+          fsyncSync(opFd);return opVerified();
         }catch{return false;}
       }};
-    }catch{return null;}
+    }catch{return fail();}
   }};
 }
-
 async function run(input:OwnerOptions,rawPolicy:SyntheticUploadPolicy,store:Store,factory:Factory):Promise<Outcome>{
-  let known:Video|null=null,cancelled=()=>false;
+  let known:Video|null=null,cancelled=()=>false,closeWriter:(()=>void)|undefined;
   try {
     const {groupId,leaseId,signal,authorize,reviewOrigin}=input;
     cancelled=()=>{try{return signal?.aborted===true;}catch{return true;}};
@@ -81,16 +98,25 @@ async function run(input:OwnerOptions,rawPolicy:SyntheticUploadPolicy,store:Stor
     const bytes=Uint8Array.from(input.bytes);
     if(sha(bytes)!==mediaSha256)return result('HOLD','INVALID_SYNTHETIC_SCOPE',null,false,cancelled());
     const policy=Object.freeze({groupId,operationId,mediaBytes,mediaSha256,mediaReceiptSha256,nonPrivateSyntheticApproved:true as const});
-    const scope=Object.freeze({format:1,operationSha256:sha(operationId),leaseSha256:sha(leaseId),groupId,mediaBytes,mediaSha256,mediaReceiptSha256,syntheticOnly:true});
+    const operationSha256=sha(operationId);
     // Only the stable op hash is the namespace, never raw lease/new process ID.
-    let writer:Writer|null;try{writer=store.claim(scope.operationSha256);}catch{writer=null;}
+    let writer:Writer|null;try{writer=store.claim(operationSha256);}catch{writer=null;}
     if(!writer)return result('HOLD','OPERATION_MARKER_HOLD',null,false,cancelled());
+    closeWriter=writer.close;
+    const rootPinSha256=writer.rootPinSha256;
+    if(!hex(rootPinSha256)||typeof writer.isCurrent!=='function')return result('HOLD','OPERATION_MARKER_HOLD',null,false,cancelled());
+    const scope=Object.freeze({format:1,operationSha256,leaseSha256:sha(leaseId),rootPinSha256,groupId,mediaBytes,mediaSha256,mediaReceiptSha256,syntheticOnly:true});
     let journalFailed=false,active=true,allocated=false,uploaded=false,allocationSettled=false,allocationWireAuthorized=false,uploadWireAuthorized=false;
     let binding:Binding|null=null,reviewEvidenceSha256:string|null=null;
     const authorized=new Set<Intent['stage']>();
-    const persist=(name:JournalFile,normalized:Record<string,unknown>):boolean=>{
+    const pinCurrent=():boolean=>{
       if(journalFailed)return false;
-      try{if(writer.writeExclusive(name,JSON.stringify({...scope,...normalized})+'\n')===true)return true;}
+      try{if(writer.isCurrent()===true)return true;}catch{/* pin unavailable */}
+      journalFailed=true;return false;
+    };
+    const persist=(name:JournalFile,normalized:Record<string,unknown>):boolean=>{
+      if(!pinCurrent())return false;
+      try{if(writer.writeExclusive(name,JSON.stringify({...scope,...normalized})+'\n')===true&&pinCurrent())return true;}
       catch{/* no raw error or data in outcome */}
       journalFailed=true;return false;
     };
@@ -119,10 +145,10 @@ async function run(input:OwnerOptions,rawPolicy:SyntheticUploadPolicy,store:Stor
       return Object.freeze({operationId,leaseId,mediaBytes,mediaSha256,mediaReceiptSha256,...allocatedVideo,hostSha256,reviewId});
     };
     const matchesBinding=(raw:unknown,b:Binding)=>(Object.keys(b) as (keyof Binding)[]).every(k=>field(raw,k)===b[k]);
-    const wrapped:SyntheticUploadOptions={groupId,leaseId,bytes,accessToken:input.accessToken,refreshToken:input.refreshToken,isCancelled:cancelled,
+    const wrapped:SyntheticUploadOptions={groupId,leaseId,bytes,accessToken:input.accessToken,refreshToken:input.refreshToken,isCancelled:()=>cancelled()||!pinCurrent(),
       async authorize(i){
-        const stage=field(i,'stage');if((stage!=='ALLOCATE'&&stage!=='UPLOAD')||!exactIntent(i,stage)||cancelled())return false;
-        if(await authorize(i)!==true||cancelled()||!exactIntent(i,stage))return false;
+        const stage=field(i,'stage');if((stage!=='ALLOCATE'&&stage!=='UPLOAD')||!exactIntent(i,stage)||cancelled()||!pinCurrent())return false;
+        if(await authorize(i)!==true||cancelled()||!pinCurrent()||!exactIntent(i,stage))return false;
         authorized.add(stage);
         if(stage==='ALLOCATE'&&allocated)allocationWireAuthorized=true;
         if(stage==='UPLOAD'&&uploaded)uploadWireAuthorized=true;
@@ -187,15 +213,20 @@ async function run(input:OwnerOptions,rawPolicy:SyntheticUploadPolicy,store:Stor
       if(uploaded&&!persist('50-upload-settlement.json',{event:'UPLOAD_SETTLEMENT',kind:'HOLD',code:uCode,video:known,canRetryMutation:false}))return journalHold();
       return finish('HOLD',uCode);
     }catch{return finish('HOLD','PROTOCOL_RESULT_INVALID');}
-  }catch{return result('HOLD','PROTOCOL_RESULT_INVALID',known,false,cancelled());}
+  }catch{return result('HOLD','PROTOCOL_RESULT_INVALID',known,false,cancelled());}finally{try{closeWriter?.();}catch{/* never remove a marker */}}
 }
 
 /** No native execution, even if imported. Fresh owner authority and exact
  * accept runtime plus independent review required before enabling this source. */
-export async function runVkSyntheticProtocol(input:OwnerOptions,policy:SyntheticUploadPolicy,privateRoot:string):Promise<Outcome>{
-  return LIVE_ENABLED?run(input,policy,nativeStore(privateRoot),createVkSyntheticUploadSession):disabled();
+export async function runVkSyntheticProtocol(input:OwnerOptions,policy:SyntheticUploadPolicy,privateRoot:string,rootPin:JournalRootPin):Promise<Outcome>{
+  return LIVE_ENABLED?run(input,policy,nativeStore(privateRoot,rootPin),createVkSyntheticUploadSession):disabled();
 }
 /** Test-only, injected fake storage and transport. No default real I/O. */
 export async function runOfflineVkSyntheticProtocol(input:OwnerOptions,policy:SyntheticUploadPolicy,store:Store,factory:Factory):Promise<Outcome>{
   return process.env.NODE_ENV==='test'?run(input,policy,store,factory):disabled();
+}
+
+/** Only test the real POSIX marker writer, never provider transport. */
+export function createOfflinePosixJournalStore(privateRoot:string,rootPin:JournalRootPin):Store {
+  return process.env.NODE_ENV==='test'&&process.platform==='linux'?nativeStore(privateRoot,rootPin):{claim:()=>null};
 }
