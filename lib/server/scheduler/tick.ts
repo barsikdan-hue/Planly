@@ -7,6 +7,7 @@ import type { ConnectorResolver } from '../connectors/types.ts';
 import { processPublication } from './processor.ts';
 import { PUBLICATION_MAX_ATTEMPTS } from './queue.ts';
 import { DEFAULT_RETRY_DELAYS_MS, prepareTemporaryPublicationRetry } from './retry.ts';
+import { legacyTargetWithoutVideoStage } from '../vk-video/legacy-stage-guard.ts';
 
 export type SchedulerTickResult = {
   blocked?: true;
@@ -50,6 +51,7 @@ export async function runDuePublications(options: RunDuePublicationsOptions = {}
   const retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
   const conditions = [
     inArray(publications.status, ['SCHEDULED', 'QUEUED']),
+    legacyTargetWithoutVideoStage(),
     isNotNull(publications.scheduledAt),
     lte(publications.scheduledAt, now),
     or(isNull(publications.nextRetryAt), lte(publications.nextRetryAt, now)),

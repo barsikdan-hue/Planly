@@ -136,6 +136,7 @@ export type SocialAccountDto = {
   connectionStatus: SocialConnectionStatus;
   connection?: SocialConnectionMetadata;
   vkConnectionUnavailable?: true;
+  vkVideoConsentPilot?: true; // offers consent only; not a claim that video can be sent
 };
 
 export function isSocialAccountConnected(account: SocialAccountDto): boolean {

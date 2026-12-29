@@ -1,6 +1,6 @@
 import { requireApiOwner } from '../../../../lib/server/auth/owner.ts';
 import { apiError, json } from '../../../../lib/server/http.ts';
-import { deleteMediaAsset, MediaAttachedError, MediaNotFoundError, privateMediaResponse } from '../../../../lib/server/media.ts';
+import { deleteMediaAsset, MediaAttachedError, MediaNotFoundError, MediaStageHeldError, privateMediaResponse } from '../../../../lib/server/media.ts';
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -22,6 +22,7 @@ export async function DELETE(request: Request, context: Context): Promise<Respon
     return new Response(null, { status: 204 });
   } catch (error) {
     if (error instanceof MediaNotFoundError) return json({ error: 'Not found' }, 404);
+    if (error instanceof MediaStageHeldError) return json({ error: error.message, code: 'MEDIA_STAGE_REVIEW_REQUIRED' }, 409);
     if (error instanceof MediaAttachedError) {
       return Response.json({ error: 'Media is attached to content' }, { status: 409 });
     }

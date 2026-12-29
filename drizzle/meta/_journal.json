@@ -218,6 +218,20 @@
       "when": 1798520324599,
       "tag": "0032_admin_subscription_controls",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798520324600,
+      "tag": "0033_vk_video_publication_stages",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798520324601,
+      "tag": "0034_vk_video_mutation_intents",
+      "breakpoints": true
     }
   ]
 }
