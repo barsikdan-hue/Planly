@@ -26,3 +26,11 @@ test('legacy and owner retain manual policy', () => {
   assert.deepEqual(accessSummary({role:'ADMIN'}, now, {mode:'OWNER_LEGACY', paidThrough:null, emailVerified:false}),
     { canPublish:true, expiresAt:null });
 });
+
+test('trial is not paid, respects earlier manual expiration and permits only current trial',()=>{
+ const now=new Date('2027-01-01T10:00:00Z'), trialThrough='2027-01-08T10:00:00.000Z';
+ const trial={mode:'TRIAL' as const,paidThrough:null,emailVerified:true,trialThrough};
+ assert.deepEqual(accessSummary({role:'USER',accessExpiresAt:null},now,trial),{canPublish:true,expiresAt:trialThrough});
+ assert.deepEqual(accessSummary({role:'USER',accessExpiresAt:new Date('2027-01-03T10:00:00Z')},now,trial),{canPublish:true,expiresAt:'2027-01-03T10:00:00.000Z'});
+ assert.equal(accessSummary({role:'USER',accessExpiresAt:new Date('2026-12-31T10:00:00Z')},now,trial).canPublish,false);
+});

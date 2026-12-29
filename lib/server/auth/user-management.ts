@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import { z, ZodError } from 'zod';
-import { users, accountDeletionTasks, accountEmailVerifications, billingEntitlements, billingInvoices } from '../../../db/schema.ts';
+import { users, accountDeletionTasks, accountEmailVerifications, billingEntitlements, billingInvoices, testTrialGrants } from '../../../db/schema.ts';
 import { readM2Features } from './account-config.ts';
 import { getOwnerEmail } from '../env.ts';
 import { ForbiddenError, rejectIdentityPayload, setUserAccessStateInTransaction } from './access.ts';
@@ -21,7 +21,7 @@ export const managedUserActionSchema = z.discriminatedUnion('action', [
 ]);
 const identityColumns = { id: users.id, email: users.email, displayName: users.displayName, accessState: users.accessState, accessExpiresAt: users.accessExpiresAt, createdAt: users.createdAt };
 type ManagedIdentity = Pick<typeof users.$inferSelect, keyof typeof identityColumns>;
-type ManagedBilling = { mode: 'TEST' | 'LIVE'; emailVerified: boolean; paidThrough: string | null; pending: number; confirmed: number };
+type ManagedBilling = { mode: 'TEST' | 'LIVE'; emailVerified: boolean; paidThrough: string | null; trialThrough?: string; pending: number; confirmed: number };
 type AccessReason = 'ACCOUNT_BLOCKED' | 'MANUAL_ACCESS_EXPIRED' | 'BILLING_UNAVAILABLE' | 'EMAIL_UNVERIFIED' | 'SUBSCRIPTION_REQUIRED' | 'ALLOWED';
 class UserNotFoundError extends Error {}
 
@@ -32,7 +32,7 @@ function effectiveAccess(user: ManagedIdentity, now: Date, features: ReturnType<
     : features.kind === 'LEGACY' ? 'ALLOWED'
     : !billing ? 'BILLING_UNAVAILABLE'
     : !billing.emailVerified ? 'EMAIL_UNVERIFIED'
-    : !billing.paidThrough || !(Date.parse(billing.paidThrough) > now.getTime()) ? 'SUBSCRIPTION_REQUIRED'
+    : !(billing.paidThrough && Date.parse(billing.paidThrough) > now.getTime()) && !(billing.trialThrough && Date.parse(billing.trialThrough) > now.getTime()) ? 'SUBSCRIPTION_REQUIRED'
     : 'ALLOWED';
   return { canPublish: reason === 'ALLOWED', reason };
 }
@@ -56,6 +56,11 @@ async function managedUserViews(tx: AuthTransaction, managed: ManagedIdentity[])
   const totals = await tx.select({ userId: billingInvoices.userId, status: billingInvoices.status, count: count() })
     .from(billingInvoices).where(and(eq(billingInvoices.mode, mode), inArray(billingInvoices.userId, ids)))
     .groupBy(billingInvoices.userId, billingInvoices.status);
+  // Trial rows are only considered on the isolated TEST accept origin.
+  const trials = mode==='TEST' && process.env.PLANLY_PUBLIC_ORIGIN==='https://accept.lentaro.ru'
+    ? await tx.select({userId:testTrialGrants.userId,startsAt:testTrialGrants.startsAt,endsAt:testTrialGrants.endsAt})
+      .from(testTrialGrants).where(inArray(testTrialGrants.userId,ids)) : [];
+  const trialByUser = new Map(trials.filter(row=>row.startsAt<=now&&now<row.endsAt).map(row=>[row.userId,row.endsAt.toISOString()]));
   const statuses = new Map(eligibility.map(row => [row.userId, row]));
   const counts = new Map(totals.map(row => [JSON.stringify([row.userId, row.status]), row.count]));
   return managed.map(user => {
@@ -66,6 +71,7 @@ async function managedUserViews(tx: AuthTransaction, managed: ManagedIdentity[])
       paidThrough: status.paidThrough?.toISOString() ?? null,
       pending: counts.get(JSON.stringify([user.id, 'PENDING'])) ?? 0,
       confirmed: counts.get(JSON.stringify([user.id, 'CONFIRMED'])) ?? 0 };
+    const trialThrough=trialByUser.get(user.id); if (trialThrough) billing.trialThrough=trialThrough;
     return { ...user, billing, effectiveAccess: effectiveAccess(user, now, features, billing) };
   });
 }

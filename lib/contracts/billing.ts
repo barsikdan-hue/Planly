@@ -6,7 +6,9 @@ export type InvoiceIntent = {
 };
 
 export type BillingAccess = {
-  mode: 'OWNER_LEGACY' | 'PAID' | 'READ_ONLY';
+  mode: 'OWNER_LEGACY' | 'PAID' | 'TRIAL' | 'READ_ONLY';
+  trialStartedAt?: string;
+  trialThrough?: string;
   paidThrough: string | null;
   emailVerified: boolean;
 };

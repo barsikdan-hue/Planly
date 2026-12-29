@@ -26,7 +26,7 @@ function requireOperationId(value: unknown): string {
   if(typeof value !== 'string' || !uuidPattern.test(value)) throw new AdminAuditInputError();
   return value;
 }
-type SubjectKind='USER'|'INVITATION'|'LIBRARY_ITEM'|'POST_TARGET';
+type SubjectKind='USER'|'INVITATION'|'LIBRARY_ITEM'|'POST_TARGET'|'SUBSCRIPTION_SETTINGS'|'PROMO_CODE';
 function internalRef(kind:SubjectKind, id:unknown):string {
   if(typeof id!=='string' || id.length<1 || id.length>256 || /[\u0000-\u001f\u007f]/.test(id)) throw new AdminAuditInputError();
   return createHash('sha256').update('lentaro-admin-audit-v1\0').update(kind).update('\0').update(id).digest('hex');
@@ -36,6 +36,8 @@ function subjectKind(action:AdminAuditAction):SubjectKind {
   if(action.startsWith('USER_')) return 'USER';
   if(action.startsWith('INVITATION_')) return 'INVITATION';
   if(action.startsWith('LIBRARY_')) return 'LIBRARY_ITEM';
+  if(action.startsWith('PROMO_')) return 'PROMO_CODE';
+  if(action==='SUBSCRIPTION_SETTINGS_UPDATE') return 'SUBSCRIPTION_SETTINGS';
   return 'POST_TARGET';
 }
 const mutationOutcomes:readonly AdminAuditOutcome[]=['DB_COMMITTED','NO_CHANGE','CLEANUP_PENDING','QUEUE_RECONCILE_PENDING'];

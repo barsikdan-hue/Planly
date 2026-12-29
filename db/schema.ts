@@ -584,6 +584,42 @@ export const billingEntitlements = pgTable('billing_entitlements', {
   primaryKey({ columns: [table.userId, table.mode] }),
 ]);
 
+// TEST subscription controls are deliberately separate from paid invoices,
+// payments, periods and entitlements. No row in these tables proves payment.
+export const testSubscriptionSettings = pgTable('test_subscription_settings', {
+  id: integer('id').primaryKey().default(1),
+  trialDays: integer('trial_days').notNull().default(7),
+  discountPercent: integer('discount_percent').notNull().default(10),
+  usesPerUser: integer('uses_per_user').notNull().default(1),
+  validDays: integer('valid_days').notNull().default(30),
+  updatedAt,
+}, table => [
+  check('test_subscription_settings_singleton', sql`${table.id}=1`),
+  check('test_subscription_settings_bounds', sql`${table.trialDays} BETWEEN 1 AND 30 AND ${table.discountPercent} BETWEEN 1 AND 90 AND ${table.usesPerUser} BETWEEN 1 AND 10 AND ${table.validDays} BETWEEN 1 AND 365`),
+]);
+export const testPromoCodes = pgTable('test_promo_codes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  code: text('code').notNull().unique('test_promo_codes_code_unique'),
+  discountPercent: integer('discount_percent').notNull(),
+  usesPerUser: integer('uses_per_user').notNull(),
+  validDays: integer('valid_days').notNull(),
+  active: boolean('active').notNull().default(true),
+  createdAt,
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+}, table => [
+  check('test_promo_code_format', sql`${table.code} ~ '^[A-Z0-9][A-Z0-9_-]{2,31}$'`),
+  check('test_promo_bounds', sql`${table.discountPercent} BETWEEN 1 AND 90 AND ${table.usesPerUser} BETWEEN 1 AND 10 AND ${table.validDays} BETWEEN 1 AND 365`),
+  check('test_promo_expiry', sql`extract(epoch from (${table.expiresAt}-${table.createdAt})) = ${table.validDays} * 86400`),
+]);
+export const testTrialGrants = pgTable('test_trial_grants', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  startsAt: timestamp('starts_at', { withTimezone: true, mode: 'date' }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true, mode: 'date' }).notNull(),
+  grantedDays: integer('granted_days').notNull(),
+}, table => [
+  check('test_trial_grant_duration', sql`${table.grantedDays} BETWEEN 1 AND 30 AND extract(epoch from (${table.endsAt}-${table.startsAt})) = ${table.grantedDays} * 86400`),
+]);
+
 // Pseudonymous immutable admin events survive deletion of business rows.
 // Time precision matches the JS Date cursor; operation UUID breaks ties.
 // No user/content/provider/credential FK or raw request payload is retained.
