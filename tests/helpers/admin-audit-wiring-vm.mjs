@@ -11,7 +11,7 @@ import { z } from 'zod';
 const never=()=>{throw new Error('Unexpected non-fixture operation');};
 const source=path=>readFile(new URL('../../'+path,import.meta.url),'utf8');
 const table=name=>new Proxy({name},{get:(_,key)=>key==='name'?name:key==='then'?undefined:{table:name,key}});
-const schema=Object.fromEntries(['users','sessions','passwordResetTokens','accountActionTokens','accountMailOutbox','accountEmailVerifications','billingEntitlements','billingInvoices','accountDeletionTasks','mediaUploadIntents','publications','mediaAssets','userInvitations','loginRateLimits','adminAuditEvents'].map(name=>[name,table(name)]));
+const schema=Object.fromEntries(['users','sessions','passwordResetTokens','accountActionTokens','accountMailOutbox','accountEmailVerifications','billingEntitlements','billingInvoices','testTrialGrants','accountDeletionTasks','mediaUploadIntents','publications','mediaAssets','userInvitations','loginRateLimits','adminAuditEvents'].map(name=>[name,table(name)]));
 const actor='synthetic-admin',target='synthetic-agent',targetEmail='agent@example.test',ownerEmail='owner@example.test';
 const marker='SYNTHETIC_PRIVATE_ERROR_MARKER';
 const eq=(a,b)=>row=>row[a.key]===b;
@@ -44,7 +44,9 @@ async function fixture(){
   );
   data.sessions.push({userId:target,id:'fixture-session'});
   let failAudit=false,transactions=0,external=0,legal=true;
-  const rows=t=>{assert.ok(Object.hasOwn(data,t.name));return data[t.name];};
+  // The new named export must link, but this explicitly LEGACY fixture must
+  // never access TEST trial storage; that behavior is covered in native tests.
+  const rows=t=>{assert.notEqual(t,schema.testTrialGrants,'LEGACY fixture must not access TEST trial grants');assert.ok(Object.hasOwn(data,t.name));return data[t.name];};
   const view=(r,shape)=>shape?Object.fromEntries(Object.entries(shape).map(([field,column])=>[field,Object.hasOwn(column,'answer')?column.answer:column.count?1:r[column.key]])):{...r};
   const tx={
     select(shape){let target,predicate=()=>true,limit;return {from(t){target=t;return this;},where(p){predicate=p;return this;},limit(n){limit=n;return this;},orderBy(){return this;},for(kind){assert.equal(kind,'update');return this;},then(ok,bad){return Promise.resolve().then(()=>rows(target).filter(predicate).slice(0,limit??Infinity).map(r=>view(r,shape))).then(ok,bad);}};},
