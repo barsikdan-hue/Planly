@@ -113,17 +113,7 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule, 
             <small>{publicationLabel(p)}</small>
         </button>;
     };
-    return <><header className="calendar-heading"><div><span className="calendar-kicker">РАСПИСАНИЕ ПУБЛИКАЦИЙ</span><h1>Календарь</h1></div>
-        <span className="calendar-today"><CalendarDays size={17}/>{new Date(`${day()}T12:00Z`).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}</span>
-        {pane === 'closed' && <Button variant="outline" className="calendar-resume" onClick={() => setPane?.('open')}>Открыть редактор</Button>}
-        <Button ref={newButton} className="action" onClick={() => startPost(anchor, '10:00')}><Plus size={17}/>Новый пост</Button></header>
-        <div className={`calendar-layout pane-${pane}`}><Tabs className="calendar-shell" value={mode} onValueChange={setMode}><div className="calendar-toolbar"><div>
-        <Button variant="outline" size="icon" aria-label="Предыдущий период" onClick={() => shift(-1)}><ChevronLeft size={17}/></Button>
-        <h2>{(mode === 'week' || mode === 'list') ? `${dateLabel(start)} — ${dateLabel(addDays(start, 6))}` : mode === 'day' ? dateLabel(anchor) : new Date(`${anchor}T12:00Z`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</h2>
-        <Button variant="outline" size="icon" aria-label="Следующий период" onClick={() => shift(1)}><ChevronRight size={17}/></Button>
-        <Button variant="ghost" onClick={() => setAnchor(day())}>Сегодня</Button></div><TabsList aria-label="Вид календаря"><TabsTrigger value="day">День</TabsTrigger><TabsTrigger value="week">Неделя</TabsTrigger><TabsTrigger value="month">Месяц</TabsTrigger><TabsTrigger value="list">Список</TabsTrigger></TabsList></div>
-        {['day','week','month','list'].map(view => <TabsContent key={view} value={view}>
-        {mode !== view ? null : mode === 'list' ? <div className="agenda">{dates.map(date => {
+    const agenda = (agendaDates: string[]) => <div className="agenda">{agendaDates.map(date => {
         const entries = visible.filter(post => post.date === date).sort((a,b) => a.time.localeCompare(b.time));
         return <section key={date}>
             <h3>{dateLabel(date)}</h3>
@@ -134,14 +124,44 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule, 
                     {!asset && <span className="agenda-text-icon"><FileText size={24}/></span>}
                     {asset?.type.startsWith('image/') && <img loading="lazy" src={asset.url} alt=""/>}
                     {asset?.type.startsWith('video/') && <video preload="metadata" playsInline muted src={asset.url}/>}
-                    <span><small>{post.time} МСК · {publicationLabel(post)}</small>
+                    <span><small className={post.status === 'draft' ? 'draft-label' : undefined}>{post.time} МСК · {publicationLabel(post)}</small>
                         <strong>{post.title?.trim() || post.text.split('\n')[0] || 'Без названия'}</strong>
                         {post.networks.map(n => networkNames[n]).join(' · ')}</span>
                     <ChevronRight size={18}/>
                 </button>;
             })}
         </section>;
-    })}</div> : mode === 'month' ? <div className="month-calendar"><div className="month-weekdays">{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(d => <span key={d}>{d}</span>)}</div><div className="month-grid">{monthDates.map(date => <div className={`month-day ${date.slice(0, 7) !== anchor.slice(0, 7) ? 'other-month' : ''} ${date === day() ? 'is-today' : ''}`} key={date} onDragOver={e => e.preventDefault()} onDrop={e => drop(e, date)}><button className="month-number" onClick={() => startPost(date, '10:00')}>{Number(date.slice(-2))}</button>{visible.filter(p => p.date === date).map(p => event(p))}</div>)}</div></div> : <div className={`time-calendar mode-${mode}`} style={{ '--columns': dates.length } as React.CSSProperties}>
+    })}</div>;
+    return <><header className="calendar-heading"><div><span className="calendar-kicker">РАСПИСАНИЕ ПУБЛИКАЦИЙ</span><h1>Календарь</h1></div>
+        <span className="calendar-today"><CalendarDays size={17}/>{new Date(`${day()}T12:00Z`).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}</span>
+        {pane === 'closed' && <Button variant="outline" className="calendar-resume" onClick={() => setPane?.('open')}>Открыть редактор</Button>}
+        <Button ref={newButton} className="action" onClick={() => startPost(anchor, '10:00')}><Plus size={17}/>Новый пост</Button></header>
+        <div className={`calendar-layout pane-${pane}`}><Tabs className="calendar-shell" value={mode} onValueChange={setMode}><div className="calendar-toolbar"><div>
+        <Button variant="outline" size="icon" aria-label="Предыдущий период" onClick={() => shift(-1)}><ChevronLeft size={17}/></Button>
+        <h2>{(mode === 'week' || mode === 'list') ? `${dateLabel(start)} — ${dateLabel(addDays(start, 6))}` : mode === 'day' ? dateLabel(anchor) : new Date(`${anchor}T12:00Z`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</h2>
+        <Button variant="outline" size="icon" aria-label="Следующий период" onClick={() => shift(1)}><ChevronRight size={17}/></Button>
+        <Button variant="ghost" onClick={() => setAnchor(day())}>Сегодня</Button></div><TabsList aria-label="Вид календаря"><TabsTrigger value="day">День</TabsTrigger><TabsTrigger value="week">Неделя</TabsTrigger><TabsTrigger value="month">Месяц</TabsTrigger><TabsTrigger value="list">Список</TabsTrigger></TabsList></div>
+        {['day','week','month','list'].map(view => <TabsContent key={view} value={view}>
+        {mode !== view ? null : mode === 'list' ? agenda(dates) : mode === 'month' ? <div className="month-calendar"><div className="month-weekdays">{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(d => <span key={d}>{d}</span>)}</div><div className="month-grid">{monthDates.map(date => {
+            const items = visible.filter(post => post.date === date);
+            const states = [...new Set(items.map(post => post.status))];
+            return <div className={`month-day ${date.slice(0, 7) !== anchor.slice(0, 7) ? 'other-month' : ''} ${date === day() ? 'is-today' : ''}`} key={date} onDragOver={e => e.preventDefault()} onDrop={e => drop(e, date)}><button className="month-number" onClick={() => startPost(date, '10:00')}>{Number(date.slice(-2))}</button>
+                <button type="button" className="month-pick" aria-pressed={anchor === date}
+                    aria-label={dateLabel(date) + ' · записей: ' + items.length}
+                    onClick={() => setAnchor(date)}>
+                    {Number(date.slice(-2))}
+                    <span aria-hidden="true">{states.map(status => <i key={status} className={status}/>)}</span>
+                </button>
+                {items.map(p => event(p))}
+            </div>;
+        })}</div>
+        <div className="month-details">
+            <div className="month-key"><span><i className="draft"/>Черновик без отправки</span>
+                <span><i className="scheduled"/>В очереди</span><span><i className="published"/>Опубликовано</span>
+                <span><i className="failed"/>Ошибка или пауза</span></div>
+            <button type="button" className="month-add" onClick={() => startPost(anchor, '10:00')}>+ Создать пост на {dateLabel(anchor)}</button>
+            {agenda([anchor])}
+        </div></div> : <div className={`time-calendar mode-${mode}`} style={{ '--columns': dates.length } as React.CSSProperties}>
         <div className="week-head"><span className="timezone">МСК</span>{dates.map(date =>
             <div key={date} className={date === selectedDate ? 'selected-day' : ''} aria-current={date === day() ? 'date' : undefined}>
                 <span>{new Date(`${date}T12:00Z`).toLocaleDateString('ru-RU', { weekday: 'short' })}</span><b>{dateLabel(date)}{pane !== 'closed' && selected?.date === date && <small className="calendar-selected-clock">{selected.time}</small>}</b>

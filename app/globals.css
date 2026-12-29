@@ -703,3 +703,39 @@
 .composer-content-warning { margin:8px 0; padding:9px 10px; min-width:0; border:1px solid #e8c780; border-radius:9px; background:#fff5e0; color:#684307; font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
 .composer-content-warning p,.composer-content-warning ul { margin:4px 0 0; }
 .composer-content-warning ul { list-style:disc; padding-inline-start:18px; }
+
+/* Dated drafts never represent a queued delivery. */
+.draft-notice { margin:12px 0; padding:12px; border-radius:10px; background:#fff6df; color:#754100; font-size:14px; }
+.agenda button small.draft-label { color:#854700; font-weight:600; }
+.calendar-layout .calendar-event.draft { background:#fff7e6; border:1px dashed #b27622; }
+.calendar-layout .calendar-event.scheduled { background:#edf4ff; border-left:3px solid #2859d5; }
+.calendar-layout .calendar-event.published { background:#ecfaf3; border-left:3px solid #138059; }
+.calendar-layout .calendar-event:is(.failed,.held) { border-left:3px solid #bd303d; }
+.month-calendar { container-type:inline-size; }
+.month-pick,.month-details { display:none; }
+.calendar-layout .month-day .calendar-event { height:auto; }
+.calendar-layout .month-day .calendar-event>div { flex-wrap:wrap; }
+.calendar-layout .month-day .calendar-event small { white-space:normal; overflow-wrap:anywhere; }
+@container (max-width: 850px) {
+  .month-weekdays,.month-grid { min-width:0; grid-template-columns:repeat(7,minmax(0,1fr)); }
+  .month-weekdays>span { padding:9px 0; color:#52617a; }
+  .month-day { padding:2px; min-height:48px; min-width:0; }
+  .month-day .month-number,.calendar-layout .month-day .calendar-event { display:none; }
+  .month-pick { display:grid; place-items:center; align-content:center; gap:4px; min-height:44px; border-radius:9px; font-size:14px; color:#172542; }
+  .other-month .month-pick { color:#667287; }
+  .is-today .month-pick { font-weight:700; color:#204bb0; }
+  .month-pick[aria-pressed=true] { background:#e9f0ff; box-shadow:inset 0 0 0 2px #3867f4; }
+  .month-details { display:block; }
+  .month-key { display:flex; flex-wrap:wrap; gap:6px 12px; padding:12px; font-size:12px; color:#43536c; }
+  .month-key span,.month-pick span { display:flex; gap:4px; align-items:center; }
+  .month-pick span { height:6px; gap:1px; }
+  :is(.month-key,.month-pick) i { width:6px; height:6px; border-radius:50%; background:#bd303d; }
+  :is(.month-key,.month-pick) i.draft { background:#b26800; border-radius:1px; }
+  :is(.month-key,.month-pick) i.scheduled { background:#2859d5; }
+  :is(.month-key,.month-pick) i.published { background:#138059; }
+  .month-add { padding:10px 12px; color:#204bb0; font-size:14px; font-weight:600; }
+}
+@media (max-width:767px) {
+  .topbar.dashboard-topbar { height:65px!important; background:white!important; padding:0 16px!important; }
+  .dashboard-topbar :is(.global-search,.notifications) { display:flex; }
+}

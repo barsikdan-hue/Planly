@@ -159,6 +159,21 @@ test('a VK-only connected owner can approve a shared material with exact communi
  expect(feed.posts.get('feed-a')![0].targets).toMatchObject([{provider:'vk',scheduledAt:feed.slot}]);
 });
 
+async function openOnlyMonthPost(page:Page) {
+ const event = page.locator('.month-day .calendar-event');
+ await expect(event).toHaveCount(1);
+ const pick = page.locator('.month-day').filter({has:page.locator('.calendar-event')}).locator('.month-pick');
+ // Assert the final layout of each configured viewport, even while the sidebar is transitioning.
+ if (page.viewportSize()!.width <= 850) {
+  await expect(pick).toBeVisible();
+  await pick.click();
+  await page.locator('.month-details .agenda button').click();
+ } else {
+  await expect(event).toBeVisible();
+  await event.click();
+ }
+}
+
 test('explicit plan-only capability saves a dated unsent draft and reports one accurate success',async({page,feed})=>{
  feed.planOnlyAvailable=true;await openFeed(page);await begin(page);
  await expect(page.getByText('Пост сохранится с датой, но автоматически не отправится.',{exact:true})).toBeVisible();
@@ -171,6 +186,13 @@ test('explicit plan-only capability saves a dated unsent draft and reports one a
  await page.evaluate(()=>{window.location.hash='calendar';});await expect(page.getByRole('heading',{name:'Календарь',exact:true})).toBeVisible();
  await page.getByRole('tab',{name:'Месяц',exact:true}).click();
  const entry=page.locator('.calendar-event').filter({hasText:'Черновик с датой · без отправки'});await expect(entry).toHaveCount(1);await expect(entry).toHaveAttribute('draggable','false');
+ await page.setViewportSize({width:320,height:844});
+ const month=page.locator('.month-calendar');
+ const pick=month.locator('.month-day').filter({has:entry}).locator('.month-pick');
+ await expect(pick).toBeVisible();
+ expect(await month.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ await pick.click();
+ await expect(month.locator('.month-details .agenda .draft-label')).toContainText('Черновик с датой · без отправки');
  expect(feed.requests).toHaveLength(1);await noOverflow(page);
 });
 
@@ -365,7 +387,7 @@ test('removal describes external copies and cancellation keeps the calendar entr
 
  await page.evaluate(()=>{window.location.hash='calendar';});
  await page.getByRole('tab',{name:'Месяц',exact:true}).click();
- await page.locator('.calendar-event').click();
+ await openOnlyMonthPost(page);
  await page.getByRole('button',{name:'Удалить пост',exact:true}).click();
  const dialog=page.getByRole('alertdialog');
  await expect(dialog).toContainText('не удалит уже опубликованные посты в Telegram, MAX и VK');
@@ -387,7 +409,7 @@ for (const state of ['scheduled','held'] as const) test(`${state} catalog post c
  }
  await page.evaluate(()=>{window.location.hash='calendar';});
  await page.getByRole('tab',{name:'Месяц',exact:true}).click();
- await page.locator('.calendar-event').click();
+ await openOnlyMonthPost(page);
  await page.getByRole('button',{name:state==='held'?'Пересмотреть и выбрать время':'Редактировать / перенести',exact:true}).click();
 
  const libraryReads = feed.libraryReads;
