@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Socials, dateLabel } from './common';
 import { orderedPostMedia } from '@/lib/post-media';
-import { type Media, networkNames, day, addDays, publicationLabel, type Post } from '@/lib/planner';
+import { type Media, networkNames, day, addDays, publicationLabel, calendarEntries, hasMixedSchedule, type Post } from '@/lib/planner';
+const calendarKey = (post: Post) => post.id + ':' + post.date + ':' + post.time;
 const minute = (post: Post) => Number(post.time.slice(0, 2)) * 60 + Number(post.time.slice(3));
 
 // One event occupies 52px on a 56px hour grid. Anchor each group to its
@@ -33,7 +34,7 @@ function CalendarGroup({ entries, openPost }: { entries: Post[]; openPost: (post
         </button>
         <dialog ref={dialog} className="calendar-cluster" aria-label={label}>
             <header><h2>{label}</h2><button type="button" aria-label="Закрыть список" onClick={() => dialog.current?.close()}>×</button></header>
-            {entries.map(post => <button key={post.id} type="button" className="cluster-post"
+            {entries.map(post => <button key={calendarKey(post)} type="button" className="cluster-post"
                 onClick={() => { dialog.current?.close(); openPost(post); }}>
                 <b>{post.time}</b>
                 <span>{post.title?.trim() || post.text.split('\n')[0] || 'Без названия'}
@@ -84,7 +85,8 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule, 
     const firstDay = new Date(`${monthStart}T12:00Z`).getUTCDay();
     const monthGridStart = addDays(monthStart, -((firstDay + 6) % 7));
     const monthDates = Array.from({ length: 42 }, (_, i) => addDays(monthGridStart, i));
-    const visible = posts.filter(p => p.status !== 'draft');
+    const visible = calendarEntries(posts);
+    const openOriginalPost = (entry: Post) => { const post = posts.find(value => value.id === entry.id); if (post) openPost(post); };
     useEffect(() => { if (scroll.current)
         scroll.current.scrollTop = 9 * 56; }, [mode]);
     const shift = (direction: number) => { if (mode === 'month') {
@@ -95,16 +97,16 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule, 
     }
     else
         setAnchor(addDays(anchor, direction * ((mode === 'week' || mode === 'list') ? 7 : 1))); };
-    const drop = (e: React.DragEvent, date: string, time?: string) => { e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); const p = posts.find(x => x.id === id); if (p && p.status === 'scheduled' && !p.editBlockedReason)
+    const drop = (e: React.DragEvent, date: string, time?: string) => { e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); const p = posts.find(x => x.id === id); if (p && p.status === 'scheduled' && !p.editBlockedReason && !hasMixedSchedule(p))
         reschedule(p, date, time ?? p.time); };
     const event = (p: Post, tall = false) => {
         const asset = tall ? orderedPostMedia(p.mediaIds ?? [], media)[0] : null;
         const title = p.title?.trim() || p.text.split('\n')[0] || 'Без названия';
-        return <button key={p.id} type="button" draggable={p.status === 'scheduled' && !p.editBlockedReason}
-            onDragStart={e => { if (p.editBlockedReason) { e.preventDefault(); return; } e.dataTransfer.setData('text/plain', p.id); }}
+        return <button key={calendarKey(p)} type="button" draggable={p.status === 'scheduled' && !p.editBlockedReason && !hasMixedSchedule(p)}
+            onDragStart={e => { if (p.editBlockedReason || hasMixedSchedule(p)) { e.preventDefault(); return; } e.dataTransfer.setData('text/plain', p.id); }}
             className={`calendar-event ${p.networks[0]} ${p.status}${asset ? ' has-cover' : ''}`}
             aria-label={`${p.time} МСК · ${title} · ${p.networks.map(n => networkNames[n]).join(', ')} · ${publicationLabel(p)}`}
-            onClick={e => { e.stopPropagation(); openPost(p); }}>
+            onClick={e => { e.stopPropagation(); openOriginalPost(p); }}>
             <div><Socials networks={p.networks}/><b>{p.time}</b></div><strong>{title}</strong>
             {asset?.type.startsWith('image/') && <img alt="" loading="lazy" src={asset.url}/>}
             {asset?.type.startsWith('video/') && <video aria-hidden="true" muted playsInline preload="metadata" src={asset.url}/>}
@@ -128,7 +130,7 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule, 
             {entries.length === 0 && <p>Нет публикаций</p>}
             {entries.map(post => {
                 const asset = orderedPostMedia(post.mediaIds, media)[0];
-                return <button key={post.id} type="button" onClick={() => openPost(post)}>
+                return <button key={calendarKey(post)} type="button" onClick={() => openOriginalPost(post)}>
                     {!asset && <span className="agenda-text-icon"><FileText size={24}/></span>}
                     {asset?.type.startsWith('image/') && <img loading="lazy" src={asset.url} alt=""/>}
                     {asset?.type.startsWith('video/') && <video preload="metadata" playsInline muted src={asset.url}/>}
@@ -157,8 +159,8 @@ export function Calendar({ media = [], posts, openPost, createPost, reschedule, 
                 })}
                 {timeGroups(visible.filter(p => p.date === date)).map((entries, i, groups) => {
                     const from = minute(entries[0]), until = groups[i + 1] ? minute(groups[i + 1][0]) : 24 * 60;
-                    return <div key={entries[0].id} className="positioned-event" style={{ top: from * 56 / 60, left: 3, right: 3 }}>
-                        {entries.length === 1 ? event(entries[0], until - from >= 112) : <CalendarGroup entries={entries} openPost={openPost}/>}
+                    return <div key={calendarKey(entries[0])} className="positioned-event" style={{ top: from * 56 / 60, left: 3, right: 3 }}>
+                        {entries.length === 1 ? event(entries[0], until - from >= 112) : <CalendarGroup entries={entries} openPost={openOriginalPost}/>}
                     </div>;
                 })}
             </div>)}</div></div></div>}</TabsContent>)}<div className="calendar-footer"><span><i className="legend-dot telegram"/>Telegram</span><span><i className="legend-dot max"/>MAX</span><span><i className="legend-dot vk" style={{backgroundColor:'#0077FF'}}/>VK</span><small>{mode === 'list' ? 'Открой пост и выбери «Редактировать / перенести», чтобы изменить время.' : 'Перетащи отдельный пост или открой его и измени время в редакторе.'}</small></div></Tabs>

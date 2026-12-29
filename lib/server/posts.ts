@@ -21,7 +21,7 @@ import { applyPublicationQueueChanges } from './scheduler/reconcile.ts';
 import { validatePostRelations } from './post-relations.ts';
 import { insertPostRelations } from './post-relations-insert.ts';
 import { CreationConflictError, creationInputHash, creationKeySchema } from './post-idempotency.ts';
-import { postEditBlockedReason, PostEditConflictError, samePostInput, isOnlyPostCancellation } from './post-editability.ts';
+import { postEditBlockedReason, PostEditConflictError, samePostInput, isOnlyPostCancellation, assertPostScheduleCurrent } from './post-editability.ts';
 import { requireManualWrite } from './auth/manual-access.ts';
 import { requireBillingWrite } from './billing/access.ts';
 import { LibrarySourceConflictError } from './library-conversion-error.ts';
@@ -378,6 +378,9 @@ export async function updatePost(
         ] as PublicationQueueChange[] };
       });
     }
+    // Compare the exact schedule under the same owner/post locks as admin reschedule.
+    // A stale editor cannot undo admin/another-tab changes between bootstrap and PATCH.
+    assertPostScheduleCurrent(current, input);
     if (!isOnlyPostCancellation(current, input)) await requireManualWrite(tx, userId);
     if (input.status === 'READY' && input.targets.some(target => target.scheduledAt !== null)) requirePublicationEnabled();
     const reviewedHolds: string[] = [];

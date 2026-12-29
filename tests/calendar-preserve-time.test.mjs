@@ -1,8 +1,8 @@
 import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'; import assert from 'node:assert/strict';
 import ts from 'typescript';
-import { blankPost, movePost, toSavePostInput, fromServerPost, publicationLabel } from '../lib/planner.ts';
+import { blankPost, movePost, toSavePostInput, fromServerPost, publicationLabel, calendarEntries, hasMixedSchedule } from '../lib/planner.ts';
 const jsx=(type,props)=>({type,props});
-const mocks={'react':{useState:()=>[],useRef:()=>({current:null}),useEffect:()=>{}},'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/planner':{day:()=> '2026-12-23',addDays:(date,n)=>new Date(Date.parse(date+'T12:00Z')+n*86400000).toISOString().slice(0,10),networkNames:{},publicationLabel},'./common':{dateLabel:d=>d},'@/lib/post-media':{orderedPostMedia:()=>[]}};
+const mocks={'react':{useState:()=>[],useRef:()=>({current:null}),useEffect:()=>{}},'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/planner':{day:()=> '2026-12-23',addDays:(date,n)=>new Date(Date.parse(date+'T12:00Z')+n*86400000).toISOString().slice(0,10),networkNames:{},publicationLabel,calendarEntries,hasMixedSchedule},'./common':{dateLabel:d=>d},'@/lib/post-media':{orderedPostMedia:()=>[]}};
 function run(file,modeKey,status='scheduled',blocked=false,id='a',time='23:47'){
  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  mocks.react.useState=v=>[v==='week'?modeKey:v,()=>{}];const out={};vm.runInNewContext(code,{exports:out,require:n=>mocks[n]??{}});

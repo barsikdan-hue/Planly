@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { FileText } from 'lucide-react';
-import { networkNames, targetLabel, publicationLabel, type Media, type Post } from '@/lib/planner';
+import { networkNames, targetLabel, publicationLabel, calendarEntries, hasMixedSchedule, type Media, type Post } from '@/lib/planner';
 import { isSocialAccountConnected, isSocialAccountUsable, type SocialAccountDto } from '@/lib/contracts/planner';
 import { orderedPostMedia } from '@/lib/post-media';
 
@@ -25,7 +25,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
         const timer = setInterval(() => setNow(Date.now()), 60000);
         return () => clearInterval(timer);
     }, []);
-    const planned = new Set(posts.filter(post => ['scheduled', 'published'].includes(post.status)).map(post => post.date));
+    const planned = new Set(calendarEntries(posts).filter(post => ['scheduled', 'published'].includes(post.status)).map(post => post.date));
     const days = Array.from({ length: 7 }, (_, index) => {
         const date = new Date(now + index * 86400000);
         const key = date.toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
@@ -73,7 +73,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                             {asset?.type.startsWith('image/') && <img src={asset.url} alt=""/>}
                             {asset?.type.startsWith('video/') && <video src={asset.url} muted playsInline preload="metadata"/>}
                         </span>
-                        <span className="dashboard-post-date">{formatDate(new Date(`${post.date}T12:00:00Z`))}<span>{post.time}</span></span>
+                        <span className="dashboard-post-date">{hasMixedSchedule(post) ? 'Разное расписание' : <>{formatDate(new Date(`${post.date}T12:00:00Z`))}<span>{post.time}</span></>}</span>
                         <strong>{title}</strong>
                         <span>{post.networks.map(network => networkNames[network]).join(' / ')}</span>
                         <span>{statuses.size > 1

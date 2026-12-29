@@ -1,4 +1,4 @@
-import type { PostDto, SavePostInput } from './contracts/planner.ts';
+import type { PostDto, SavePostInput, TargetScheduleSnapshot } from './contracts/planner.ts';
 
 export type ComposerPostInput = SavePostInput & { sourceLibraryItemId?: string; sourceLibraryUpdatedAt?: string; requireFreeSlot?: boolean; swipeReview?: import('./contracts/planner.ts').SwipeReview };
 
@@ -21,11 +21,15 @@ export type Post = {
   date: string;
   time: string;
   status: Status;
+  // Exact server schedule at editor entry, not the minute-level display.
+  scheduleBaseline?: TargetScheduleSnapshot;
+  scheduleOverride?: boolean;
   targets: {
     id?: string;
     approvalCancelledAt?: string | null;
     cancelApproval?: import('./contracts/planner.ts').CancelApprovalDto;
     network: Network;
+    scheduledAt?: string | null;
     status: Status;
     publicationState?: import('./contracts/planner.ts').PublicationDto['status'];
     remoteUrl?: string | null;
@@ -86,12 +90,23 @@ export function validatePost(p: {
   time: string;
   mediaIds?: string[];
   overrides?: Partial<Record<Network, string>>;
+  id?: string;
+  scheduleBaseline?: TargetScheduleSnapshot;
+  scheduleOverride?: boolean;
 }, status: string, now = Date.now()): string | null {
   const hasOverride = p.networks.some(network => (network === 'telegram' || network === 'max' || network === 'vk') && !!p.overrides?.[network]?.trim());
   if (!p.text.trim() && !p.mediaIds?.length && !hasOverride) return 'Добавь текст публикации или медиа.';
   if (status === 'draft') return null;
   if (!p.networks.length) return 'Выбери хотя бы одну соцсеть.';
   if (status === 'scheduled') {
+    const scheduleError = mixedScheduleEditError(p);
+    if (scheduleError) return scheduleError;
+    const retained = retainedTimes(p);
+    if (retained) {
+      const selected = p.networks.map(network => retained.get(network as Network) ?? null).filter((value): value is string => value !== null);
+      if (!selected.length || selected.some(value => Date.parse(value) <= now)) return 'Выбери новое время публикации в будущем (МСК).';
+      return null;
+    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time)) {
       return 'Укажи корректные дату и время.';
     }
@@ -133,7 +148,7 @@ export function blankPost(): Post {
   };
 }
 
-function moscowParts(iso: string | null | undefined): { date: string; time: string } | null {
+export function moscowParts(iso: string | null | undefined): { date: string; time: string } | null {
   if (!iso) return null;
   const value = new Date(iso);
   if (!Number.isFinite(value.getTime())) return null;
@@ -150,6 +165,49 @@ function moscowParts(iso: string | null | undefined): { date: string; time: stri
   return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };
 }
 
+type ScheduleEditor = {
+  id?: string; networks: readonly unknown[]; date: string; time: string;
+  scheduleBaseline?: TargetScheduleSnapshot; scheduleOverride?: boolean;
+};
+
+export function sameTargetSchedule(left: TargetScheduleSnapshot, right: TargetScheduleSnapshot): boolean {
+  const canonical = (value: TargetScheduleSnapshot) => JSON.stringify(value.map(target => ({
+    provider: target.provider, scheduledAt: target.scheduledAt ? new Date(target.scheduledAt).toISOString() : null,
+  })).sort((a,b) => a.provider.localeCompare(b.provider)));
+  return canonical(left) === canonical(right);
+}
+
+export function hasMixedSchedule(post: { scheduleBaseline?: TargetScheduleSnapshot }): boolean {
+  return new Set(post.scheduleBaseline?.map(target => target.scheduledAt ? new Date(target.scheduledAt).getTime() : null)).size > 1;
+}
+
+function baselineTiming(post: ScheduleEditor) {
+  return moscowParts(post.scheduleBaseline?.find(target => target.scheduledAt)?.scheduledAt);
+}
+
+export function mixedScheduleEditError(post: ScheduleEditor): string | null {
+  if (!post.id || !hasMixedSchedule(post) || post.scheduleOverride) return null;
+  const baseline = baselineTiming(post);
+  if (!baseline || post.date !== baseline.date || post.time !== baseline.time ||
+      post.networks.some(network => !post.scheduleBaseline?.some(target => target.provider === network))) {
+    return 'У площадок разное расписание. Чтобы изменить время или добавить площадку, сначала выбери «Назначить единое время».';
+  }
+  return null;
+}
+
+function retainedTimes(post: ScheduleEditor): Map<Network, string | null> | null {
+  const timing = baselineTiming(post);
+  const baseline = post.scheduleBaseline;
+  if (!post.id || !baseline || !timing || post.scheduleOverride || post.date !== timing.date || post.time !== timing.time) return null;
+  const retained = new Map(baseline.map(target => [target.provider, target.scheduledAt]));
+  // A new platform on an otherwise uniform appointment inherits its exact time.
+  if (!hasMixedSchedule(post)) {
+    const common = baseline.find(target => target.scheduledAt)?.scheduledAt ?? null;
+    for (const network of post.networks as Network[]) if (!retained.has(network)) retained.set(network, common);
+  }
+  return retained;
+}
+
 export function fromServerPost(input: PostDto): Post {
   const firstSchedule = input.targets.map(target => target.scheduledAt).find(Boolean) ?? null;
   const schedule = moscowParts(firstSchedule) ?? { date: day(1), time: '10:00' };
@@ -162,7 +220,7 @@ export function fromServerPost(input: PostDto): Post {
       : publication?.status === 'CANCELLED' ? 'draft'
       : input.status === 'READY' ? 'scheduled' : 'draft';
     return { id:target.id, approvalCancelledAt:target.approvalCancelledAt, cancelApproval:target.cancelApproval,
-      network: target.provider, status, publicationState: publication?.status, remoteUrl: publication?.remoteUrl, error: publication?.error };
+      network: target.provider, scheduledAt: target.scheduledAt, status, publicationState: publication?.status, remoteUrl: publication?.remoteUrl, error: publication?.error };
   });
   const status: Status = targets.some(target => target.status === 'held') ? 'held'
     : targets.some(target => target.status === 'failed') ? 'failed'
@@ -182,6 +240,7 @@ export function fromServerPost(input: PostDto): Post {
     date: schedule.date,
     time: schedule.time,
     status,
+    scheduleBaseline: input.targets.map(target => ({ provider: target.provider, scheduledAt: target.scheduledAt ?? null })),
     targets,
     mediaIds: [...input.mediaIds],
     overrides,
@@ -189,8 +248,12 @@ export function fromServerPost(input: PostDto): Post {
 }
 
 export function toSavePostInput(post: Post, status: 'draft' | 'scheduled'): ComposerPostInput {
-  const scheduledAt = status === 'scheduled' ? moscowDate(post.date, post.time).toISOString() : null;
+  const error = status === 'scheduled' ? mixedScheduleEditError(post) : null;
+  if (error) throw new Error(error);
+  const retained = status === 'scheduled' ? retainedTimes(post) : null;
+  const scheduledAt = status === 'scheduled' && !retained ? moscowDate(post.date, post.time).toISOString() : null;
   return {
+    ...(post.id && post.scheduleBaseline ? { expectedSchedule: post.scheduleBaseline.map(target => ({ ...target })) } : {}),
     ...(!post.id && post.sourceLibraryItemId ? { sourceLibraryItemId: post.sourceLibraryItemId } : {}),
     ...(post.title !== undefined ? { title: post.title } : {}),
     baseText: post.text,
@@ -198,10 +261,32 @@ export function toSavePostInput(post: Post, status: 'draft' | 'scheduled'): Comp
     targets: post.networks.map(provider => ({
       provider,
       textOverride: post.overrides[provider] ?? null,
-      scheduledAt,
+      scheduledAt: retained ? retained.get(provider) ?? null : scheduledAt,
     })),
     mediaIds: [...post.mediaIds],
   };
+}
+
+/** Calendar slots are grouped by their actual Moscow minute, never by the first target. */
+export function calendarEntries(posts: Post[]): Post[] {
+  return posts.filter(post => post.status !== 'draft').flatMap(post => {
+    if (!hasMixedSchedule(post)) return [post];
+    const groups = new Map<string, Post>();
+    for (const target of post.targets) {
+      const timing = moscowParts(target.scheduledAt);
+      if (!timing) continue;
+      const key = timing.date + 'T' + timing.time;
+      const existing = groups.get(key);
+      if (existing) { existing.targets.push(target); existing.networks.push(target.network); }
+      else groups.set(key, { ...post, ...timing, targets: [target], networks: [target.network] });
+    }
+    return [...groups.values()].map((entry): Post => ({
+      ...entry, status: entry.targets.some(target => target.status === 'held') ? 'held'
+        : entry.targets.some(target => target.status === 'failed') ? 'failed'
+        : entry.targets.every(target => target.status === 'published') ? 'published'
+        : entry.targets.some(target => target.status === 'scheduled') ? 'scheduled' : 'draft',
+    }));
+  });
 }
 
 export function seedPosts(): Post[] {
@@ -209,8 +294,8 @@ export function seedPosts(): Post[] {
 }
 
 
-export function toPublishNowInput(post: Pick<Post,'text' | 'networks' | 'mediaIds' | 'overrides'> & Partial<Pick<Post,'id' | 'sourceLibraryItemId'>>, now = Date.now()): ComposerPostInput {
-  return {...(!post.id && post.sourceLibraryItemId ? {sourceLibraryItemId:post.sourceLibraryItemId} : {}),baseText:post.text,status:'READY',targets:post.networks.map(provider=>({provider,textOverride:post.overrides[provider] ?? null,
+export function toPublishNowInput(post: Pick<Post,'text' | 'networks' | 'mediaIds' | 'overrides'> & Partial<Pick<Post,'id' | 'sourceLibraryItemId' | 'scheduleBaseline'>>, now = Date.now()): ComposerPostInput {
+  return {...(post.id && post.scheduleBaseline ? {expectedSchedule:post.scheduleBaseline.map(target=>({...target}))} : {}),...(!post.id && post.sourceLibraryItemId ? {sourceLibraryItemId:post.sourceLibraryItemId} : {}),baseText:post.text,status:'READY',targets:post.networks.map(provider=>({provider,textOverride:post.overrides[provider] ?? null,
     scheduledAt:new Date(now).toISOString()})),mediaIds:[...post.mediaIds]};
 }
 

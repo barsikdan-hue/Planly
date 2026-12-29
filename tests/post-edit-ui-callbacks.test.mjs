@@ -8,7 +8,7 @@ register('./helpers/post-edit-ui-loader.mjs', import.meta.url);
 const { Composer } = await import('../components/planner/composer.tsx');
 const { Content } = await import('../components/planner/library.tsx');
 const { Calendar } = await import('../components/planner/calendar.tsx');
-const { blankPost, day } = await import('../lib/planner.ts');
+const { blankPost, day, addDays, fromServerPost, toSavePostInput } = await import('../lib/planner.ts');
 const reason = 'Already published';
 
 function find(node, predicate) {
@@ -75,4 +75,38 @@ test('calendar blocks dragging and direct drop of a partially published schedule
     assert.equal(moved.length, blocked ? 0 : 1);
     harness.unmount();
   }
+});
+
+function splitPost() {
+ const date=day(), next=addDays(date,1);
+ return fromServerPost({id:'split',title:null,baseText:'Split calendar example',status:'READY',mediaIds:[],targets:[
+  {id:'tg',provider:'telegram',textOverride:null,scheduledAt:new Date(date+'T07:00:33Z').toISOString(),publication:{status:'SCHEDULED'}},
+  {id:'max',provider:'max',textOverride:null,scheduledAt:new Date(next+'T15:00:33Z').toISOString(),publication:{status:'SCHEDULED'}},
+ ]});
+}
+test('mixed composer discloses two times, disables common date until explicit normalization',()=>{
+ let draft=splitPost(),saved;
+ const h=createHarness(()=>Composer({draft,publishMode:'scheduled',setDraft:update=>{draft=typeof update==='function'?update(draft):update;},
+  media:[],upload:async()=>[],accounts:{telegram:true,max:true,vk:false},save:(post,status)=>{saved=toSavePostInput(post,status);},publishNow(){}}));
+ let tree=h.render(), date=find(tree,node=>node.type==='input'&&node.props.type==='date');
+ assert.equal(date.props.disabled,true);
+ const normalize=find(tree,node=>node.props?.onClick&&text(node)==='Назначить единое время');
+ assert.ok(normalize); normalize.props.onClick();
+ tree=h.render(); date=find(tree,node=>node.type==='input'&&node.props.type==='date');
+ assert.equal(date.props.disabled,false); date.props.onChange({target:{value:addDays(day(),4)}});
+ tree=h.render(); find(tree,node=>node.props?.onClick&&text(node)==='Запланировать').props.onClick();
+ assert.ok(saved);assert.equal(saved.targets[0].scheduledAt,saved.targets[1].scheduledAt);
+ assert.notEqual(saved.targets[0].scheduledAt,draft.scheduleBaseline[0].scheduledAt);
+ h.unmount();
+});
+
+test('split Calendar open shows the original post and forged direct drop cannot move all targets',()=>{
+ const post=splitPost(),opened=[],moved=[];
+ const h=createHarness(()=>Calendar({posts:[post],openPost:p=>opened.push(p),createPost(){},reschedule:(...args)=>moved.push(args)}));
+ const tree=h.render();
+ const event=find(tree,node=>node.props?.className?.startsWith('calendar-event'));
+ assert.ok(event);assert.equal(event.props.draggable,false);
+ event.props.onClick({stopPropagation(){}});assert.equal(opened[0],post);
+ const slot=find(tree,node=>!!node.props?.onDrop);slot.props.onDrop({preventDefault(){},dataTransfer:{getData:()=>post.id}});
+ assert.equal(moved.length,0);h.unmount();
 });

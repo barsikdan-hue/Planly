@@ -154,7 +154,7 @@ function fixture() {
     const request={postId,provider,scheduledAt,...(!omit&&token!==undefined?{rescheduleRevision:token}:{})};
     return route.PATCH(new Request(url,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(request)}),ctx);
   }
-  return {get,patch,writes,queue,locks,env,audit,db,denyAuditInsert(){auditInsertDenied=true;},denyAdmin(){authDenied=true;},get state(){return state;},beforeTx(fn){beforeTx=fn;},
+  return {get,patch,writes,queue,locks,env,audit,db,updatePost:input=>posts.updatePost(owner,postId,input),denyAuditInsert(){auditInsertDenied=true;},denyAdmin(){authDenied=true;},get state(){return state;},beforeTx(fn){beforeTx=fn;},
     denyBinding(){bindingDenied=true;},denyManual(){manualDenied=true;},denyBilling(){billingDenied=true;}};
 }
 test('admin route moves only the same selected open publication; exhausted neighbouring retry stays byte-equivalent',async()=>{
@@ -283,4 +283,31 @@ test('A06 opaque writer is authorised, target-bound, single-use, actual inner tx
   }));
   assert.equal(called,1);assert.equal(f.state.adminAuditEvents.length,1);
   f.denyAdmin();await assert.rejects(f.audit.withAdminRescheduleAudit(req,owner,async()=>assert.fail('unauthorised capability')),ForbiddenError);
+});
+
+test('ordinary stale editor cannot undo admin target movement under owner lock; zero writes/mirrors',async()=>{
+ const f=fixture(), beforeSchedule=[{provider:'max',scheduledAt:oldAt.toISOString()},{provider:'telegram',scheduledAt:oldAt.toISOString()}];
+ assert.equal((await f.patch()).status,200);
+ const snapshot=structuredClone(f.state), writes=f.writes.length, queued=f.queue.length;
+ const desired={baseText:'Corrected',status:'READY',mediaIds:[],targets:beforeSchedule.map(t=>({...t,textOverride:null})),expectedSchedule:beforeSchedule};
+ await assert.rejects(()=>f.updatePost(desired),{code:'POST_SCHEDULE_CHANGED'});
+ assert.deepEqual(f.state,snapshot); assert.equal(f.writes.length,writes); assert.equal(f.queue.length,queued);
+ // Old client omitted precondition: legacy silent mixed-schedule collapse must also be rejected.
+ delete desired.expectedSchedule;
+ await assert.rejects(()=>f.updatePost(desired),{code:'POST_SCHEDULE_CHANGED'});
+ assert.deepEqual(f.state,snapshot); assert.equal(f.writes.length,writes); assert.equal(f.queue.length,queued);
+});
+
+test('ordinary text edit with exact current split snapshot keeps both open publications and queue timing',async()=>{
+ const f=fixture();
+ Object.assign(f.state.publications[1],{status:'SCHEDULED',attemptCount:0,lastAttemptAt:null,nextRetryAt:null,normalizedErrorType:null,providerErrorCode:null,providerErrorMessage:null});
+ assert.equal((await f.patch()).status,200);
+ const schedule=[{provider:'telegram',scheduledAt:oldAt.toISOString()},{provider:'max',scheduledAt:newAt}];
+ const previous=structuredClone(f.state.publications), queued=f.queue.length;
+ const saved=await f.updatePost({baseText:'Corrected',status:'READY',mediaIds:[],targets:schedule.map(t=>({...t,textOverride:null})),expectedSchedule:[...schedule].reverse()});
+ assert.equal(saved.baseText,'Corrected');
+ assert.deepEqual(f.state.publications,previous);
+ assert.equal(f.queue.length,queued);
+ assert.equal(f.state.postTargets.find(t=>t.id===maxTarget).scheduledAt.toISOString(),newAt);
+ assert.equal(f.state.postTargets.find(t=>t.id===tgTarget).scheduledAt.toISOString(),oldAt.toISOString());
 });

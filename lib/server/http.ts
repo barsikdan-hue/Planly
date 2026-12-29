@@ -43,7 +43,7 @@ export function apiError(error: unknown): Response {
   if (error instanceof CreationConflictError) return json({ error: error.message, code: 'CREATION_KEY_CONFLICT' }, 409);
   if (error instanceof LibraryCreationConflictError) return json({ error: error.message, code: 'LIBRARY_CREATION_KEY_CONFLICT' }, 409);
   if (error instanceof LibraryCreationDeletedError) return json({ error: error.message, code: 'LIBRARY_CREATION_RESULT_DELETED' }, 410);
-  if (error instanceof PostEditConflictError) return json({ error: error.message, code: 'POST_EDIT_BLOCKED' }, 409);
+  if (error instanceof PostEditConflictError) return json({ error: error.message, code: error.code }, 409);
   if (error instanceof VkDestinationChangedError) return json({ error: error.message, code: 'VK_DESTINATION_CHANGED' }, 409);
   if (error instanceof LibrarySourceConflictError) return json({ error: error.message, code: 'LIBRARY_SOURCE_CONFLICT' }, 409);
   if (error instanceof LibrarySourceStaleError) return json({ error: error.message, code: 'LIBRARY_SOURCE_STALE' }, 409);

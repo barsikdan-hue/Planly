@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/compone
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { Card, SocialIcon, Action, Empty } from './common';
-import { networkNames, type Post, type Network, type Media, type Status, validatePost } from '@/lib/planner';
+import { networkNames, hasMixedSchedule, moscowParts, type Post, type Network, type Media, type Status, validatePost } from '@/lib/planner';
 import { orderedPostMedia } from '@/lib/post-media';
 import type { EditorUiIntent } from '@/lib/client/editor-recovery';
 import { isSocialAccountUsable, toDbProvider, type SocialAccountDto } from '@/lib/contracts/planner';
@@ -141,15 +141,27 @@ export function Composer({ draft, publishMode: controlledMode, onPublishModeChan
             <p>Выбранные площадки не изменены. Исправь текст или файлы либо сам измени выбор площадок. Черновик можно сохранить в редакторе.</p>
         </div>}
     </>;
+    const splitSchedule = !!draft.id && hasMixedSchedule(draft);
+    const keepSplitSchedule = splitSchedule && !draft.scheduleOverride;
     const changeTiming = (field: 'date' | 'time', value: string) => {
-        if (value === draft[field]) return;
+        if (keepSplitSchedule || value === draft[field]) return;
         // Calendar date/time are visible even when the shared editor is in Now mode.
         // An actual timing change explicitly selects scheduling; preserve this intent
         // in the existing owner-bound editor state before expanding the full editor.
         if (calendar) setPublishMode('scheduled');
         patch({ [field]: value });
     };
-    const timing = <div className="date-inputs"><label><span className="sr-only">Дата публикации</span><input aria-label="Дата публикации" type="date" value={draft.date} onChange={e => changeTiming('date', e.target.value)}/></label><label><span className="sr-only">Время публикации МСК</span><input aria-label="Время публикации МСК" type="time" value={draft.time} onChange={e => changeTiming('time', e.target.value)}/></label></div>;
+    const timing = <>{splitSchedule && <div className="mini-note" role="status">
+        <p>{draft.scheduleOverride ? 'Выбран режим единого времени.' : 'У площадок разное расписание. Сохранение текста и медиа не изменит время публикаций.'}</p>
+        <ul>{draft.scheduleBaseline?.filter(target => draft.networks.includes(target.provider)).map(target => <li key={target.provider}>{networkNames[target.provider]}: {target.scheduledAt ? new Date(target.scheduledAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) + ' МСК' : 'не запланирована'}</li>)}</ul>
+        <Button type="button" variant="outline" disabled={saving} onClick={() => {
+            if (draft.scheduleOverride) {
+                const original = moscowParts(draft.scheduleBaseline?.find(target => target.scheduledAt)?.scheduledAt);
+                patch({ ...(original ?? {}), scheduleOverride: undefined });
+            } else patch({ scheduleOverride: true });
+        }}>{draft.scheduleOverride ? 'Оставить исходное расписание' : 'Назначить единое время'}</Button>
+        {draft.scheduleOverride && <p>При сохранении выбранные площадки, включая незапланированные, получат указанное ниже время.</p>}
+    </div>}<div className="date-inputs"><label><span className="sr-only">Дата публикации</span><input aria-label="Дата публикации" type="date" disabled={keepSplitSchedule || saving} value={draft.date} onChange={e => changeTiming('date', e.target.value)}/></label><label><span className="sr-only">Время публикации МСК</span><input aria-label="Время публикации МСК" type="time" disabled={keepSplitSchedule || saving} value={draft.time} onChange={e => changeTiming('time', e.target.value)}/></label></div></>;
     const calendarEditor = calendar && <div className="calendar-compose">
         <label className="field-label" htmlFor="post-text">Текст публикации</label>
         <div className="calendar-text-box">{editor}</div>
