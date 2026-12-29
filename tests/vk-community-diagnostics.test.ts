@@ -41,4 +41,3 @@ test('diagnostic logger failure cannot alter original auth result',async()=>{
  try{await assert.rejects(validateVkCommunity({communityId:'123',token,oauthDiagnostic:true,fetchImpl:async()=>methodFailure(7)}),e=>e instanceof Error&&e.name==='VkCommunityValidationError');}
  finally{console.warn=prior;}
 });
-
