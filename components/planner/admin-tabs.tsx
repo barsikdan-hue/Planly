@@ -17,11 +17,11 @@ const sections = [
   { href: '/admin/help', label: 'Помощь агентам' },
 ];
 
-export function AdminTabs() {
+export function AdminTabs({showCatalogImport=false}:{showCatalogImport?:boolean}) {
   const path = usePathname();
   return <nav className="admin-tabs" aria-label="Разделы администратора">
     <Link href="/" className="admin-tabs-home">← В Lentaro</Link>
-    {sections.map(({ href, label }) => (
+    {[...sections,...(showCatalogImport?[{href:'/admin/catalog-import',label:'Импорт каталога'}]:[])].map(({ href, label }) => (
       <Link key={href} href={href} aria-current={path === href || (href !== '/admin' && path.startsWith(href + '/')) ? 'page' : undefined}>
         {label}
       </Link>

@@ -7,7 +7,8 @@ export async function POST(request: Request, context: {params:Promise<{id:string
   try {
     await requireApiOwner(request);
     const input=shareLibraryItemInputSchema.parse(await readJson(request));
-    await setLibraryShared(request,(await context.params).id,input.shared,input.expiresAt);
+    const catalogCreateOnly=request.headers.has('x-lentaro-catalog-owner');
+    await setLibraryShared(request,(await context.params).id,input.shared,input.expiresAt,catalogCreateOnly);
     return json({shared:input.shared});
   }catch(error){return sharedLibraryApiError(error);}
 }

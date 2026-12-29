@@ -150,10 +150,11 @@ export async function listAdminSharedLibrary(request: Request): Promise<{sourceI
     return {sourceIds:shares.map(s=>s.sourceId),...(Object.keys(expiryBySource).length?{expiryBySource}:{})};
   });
 }
-export async function setLibraryShared(request: Request, sourceId: string, shared: boolean, expiresAt?:string|null): Promise<void> {
+export async function setLibraryShared(request: Request, sourceId: string, shared: boolean, expiresAt?:string|null,catalogCreateOnly=false): Promise<void> {
   await withAuditedAdmin(request,randomUUID(),async(tx,userId)=>{
     const [source]=await tx.select().from(libraryItems).where(and(eq(libraryItems.id,sourceId),eq(libraryItems.userId,userId))).for('update');
     if(!source)unavailable();
+    if(catalogCreateOnly&&(!shared||expiresAt===undefined))throw new SharedLibraryError(409,'CATALOG_SHARE_CREATE_ONLY','Catalog import only creates explicit shares');
     let changed:{id:string}[];
     if(shared){
       if(source.status!=='READY')throw new SharedLibraryError(409,'SHARED_SOURCE_NOT_READY','Only READY materials can be shared');
@@ -162,7 +163,10 @@ export async function setLibraryShared(request: Request, sourceId: string, share
       changed=await tx.insert(sharedLibraryItems).values({id:randomUUID(),sourceId,...(deadline!==undefined?{expiresAt:deadline}:{})}).onConflictDoNothing({target:sharedLibraryItems.sourceId}).returning({id:sharedLibraryItems.id});
       if(!changed.length&&deadline!==undefined){
         const [existing]=await tx.select().from(sharedLibraryItems).where(eq(sharedLibraryItems.sourceId,sourceId));
-        if(existing&&(existing.expiresAt?.getTime()??null)!==(deadline?.getTime()??null))changed=await tx.update(sharedLibraryItems).set({expiresAt:deadline}).where(eq(sharedLibraryItems.sourceId,sourceId)).returning({id:sharedLibraryItems.id});
+        if(existing&&(existing.expiresAt?.getTime()??null)!==(deadline?.getTime()??null)){
+          if(catalogCreateOnly)throw new SharedLibraryError(409,'CATALOG_SHARE_EXPIRY_CONFLICT','Catalog import cannot replace an existing expiry');
+          changed=await tx.update(sharedLibraryItems).set({expiresAt:deadline}).where(eq(sharedLibraryItems.sourceId,sourceId)).returning({id:sharedLibraryItems.id});
+        }
       }
     }else{
       changed=await tx.delete(sharedLibraryItems).where(eq(sharedLibraryItems.sourceId,sourceId)).returning({id:sharedLibraryItems.id});

@@ -69,3 +69,11 @@ test('expiry mutation is audited, explicit null clears, omitted preserves, and p
   await assert.rejects(x.share({},'one',true,new Date(Date.now()-1000).toISOString()),e=>e.status===422);
   assert.deepEqual(x.events().map(e=>e.outcome),['DB_COMMITTED','NO_CHANGE','NO_CHANGE','DB_COMMITTED']);
 });
+
+test('catalog create-only share conflict preserves expiry and ordinary callers can still change it',async()=>{
+ const x=fixture();const date1=new Date(Date.now()+3600_000).toISOString(),date2=new Date(Date.now()+7200_000).toISOString();
+ await x.share({},'one',true,date1,true);await x.share({},'one',true,date1,true);
+ await assert.rejects(x.share({},'one',true,date2,true),e=>e.status===409);assert.equal(x.shared()[0].expiresAt.toISOString(),date1);
+ await assert.rejects(x.share({},'one',false,undefined,true),e=>e.status===409);assert.equal(x.shared().length,1);
+ await x.share({},'one',true,date2);assert.equal(x.shared()[0].expiresAt.toISOString(),date2);
+});
