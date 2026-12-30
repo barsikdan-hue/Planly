@@ -1,7 +1,7 @@
 import './helpers/require-disposable-fixture.ts';
 import test,{beforeEach,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {eq} from 'drizzle-orm';
+import {eq,inArray} from 'drizzle-orm';
 import {getDb,closeDb} from '../db/index.ts';
 import {posts,postTargets,publications,socialAccounts,publicationMetrics} from '../db/schema.ts';
 import {analyticsFixture,analyticsPublication} from './helpers/analytics-fixture.ts';
@@ -71,7 +71,10 @@ test('a definitive MAX channel classification replaces missing coverage but not 
   assert.deepEqual([retry.coverage,retry.collectionError],['UNSUPPORTED','UNAVAILABLE']);
 });
 
-test('MAX cohort rejects a corrupt foreign target override, non-MAX target account and mismatched metric source',async()=>{
+test('MAX cohort rejects a corrupt foreign target override, non-MAX target account and mismatched metric source',async t=>{
+  // The deliberately cross-owner post target prevents the next fixture's user
+  // cascade (NO ACTION FK). Remove only these synthetic posts before it runs.
+  t.after(async()=>{await getDb().delete(posts).where(inArray(posts.id,['own','foreign']));});
   await analyticsPublication('own');await analyticsPublication('foreign',{owner:'b'});
   await getDb().update(postTargets).set({socialAccountId:'a-MAX',textOverride:'foreign secret fixture'}).where(eq(postTargets.id,'t-foreign'));
   await getDb().update(publications).set({postTargetId:'t-foreign'}).where(eq(publications.id,'own'));

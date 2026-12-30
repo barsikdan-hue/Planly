@@ -31,14 +31,16 @@ test('registration and invite require current TEST evidence before writing', asy
     pdConsent:{version:docs.pdConsent.version,hash:docs.pdConsent.hash,accepted:false},
     marketingConsent:{version:docs.marketingConsent.version,hash:docs.marketingConsent.hash,accepted:false}};
   const {pdConsent,marketingConsent,...legacy}=legal;
-  for(const invalid of [{...legal,terms:{...legal.terms,version:'old'}},{...legal,policy:{...legal.policy,hash:docs.terms.hash}},
+  const invalidCases=[{...legal,terms:{...legal.terms,version:'old'}},{...legal,policy:{...legal.policy,hash:docs.terms.hash}},
     {...legal,terms:{...legal.terms,accepted:false}},{...legal,subject:randomUUID()},
     legacy,{...legacy,pdConsent},{...legacy,marketingConsent},{...legal,pdConsent:{...pdConsent,version:'old'}},
     {...legal,marketingConsent:{...marketingConsent,hash:pdConsent.hash}},{...legal,marketingConsent:{...marketingConsent,accepted:'true'}},
-    {...legal,pdConsent:{...pdConsent,at:'2030-01-01T00:00:00Z'}}]){
+    {...legal,pdConsent:{...pdConsent,at:'2030-01-01T00:00:00Z'}}];
+  for(const invalid of invalidCases){
     assert.equal((await register(post({email,password,legal:invalid}))).status,422);
-    assert.equal((await activate(post({token,password,legal:invalid}))).status,422);
   }
+  // A well-shaped request with a nonexistent bearer invitation is Gone.
+  assert.equal((await activate(post({token,password,legal}))).status,410);
   assert.equal((await db.query('select id from users where email=$1',[email])).rowCount,0);
   for(const extra of [{phone:'synthetic-not-a-phone'},{displayName:'  '},{displayName:'x'.repeat(41)},{displayName:42},{displayName:null},{displayName:{name:'Synthetic invalid'}}]){
     assert.equal((await register(post({email,password,legal,...extra}))).status,422);
@@ -80,6 +82,12 @@ test('registration and invite require current TEST evidence before writing', asy
   await db.query("insert into user_invitations(id,email,token_hash,created_by,expires_at) values ($1,$2,$3,$4,now()+interval '1 hour')",
     [randomUUID(),'i'+email,createHash('sha256').update(token).digest('hex'),rows[0].id]);
   assert.equal((await activate(post({token,password}))).status,422);
+  // Verify content/edition checks with a real unconsumed synthetic invitation.
+  for(const invalid of invalidCases){
+    assert.equal((await activate(post({token,password,legal:invalid}))).status,422);
+  }
+  assert.equal((await db.query('select id from users where email=$1',['i'+email])).rowCount,0);
+  assert.equal((await db.query('select status from user_invitations where token_hash=$1',[createHash('sha256').update(token).digest('hex')])).rows[0].status,'PENDING');
   assert.equal((await activate(post({token,password,legal:positive,displayName:'Synthetic invite name'}))).status,202);
   const invited=await read('i'+email);
   assert.equal(invited.length,1);
