@@ -327,6 +327,14 @@ export function calendarEntries(posts: Post[]): Post[] {
   });
 }
 
+/** Count distinct safe dated drafts in the displayed Moscow-day window, not queue entries. */
+export function datedUnsentDraftCount(posts: Post[], dates: string[]): number {
+  const safe = posts.filter(post => isDatedDraft(post) || (post.planOnly === true && post.status === 'draft' &&
+    post.targets.every(target => !target.publicationState) && post.targets.some(target => !!moscowParts(target.scheduledAt))));
+  const window = new Set(dates);
+  return new Set(calendarEntries(safe).filter(post => window.has(post.date)).map(post => post.id)).size;
+}
+
 export function seedPosts(): Post[] {
   return [];
 }

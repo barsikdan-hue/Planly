@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blankPost,toSavePostInput,validateDatedDraft,fromServerPost,calendarEntries,publicationLabel,isDatedDraft,hasPendingPublications} from '../lib/planner.ts';
+import {blankPost,toSavePostInput,validateDatedDraft,fromServerPost,calendarEntries,publicationLabel,isDatedDraft,hasPendingPublications,datedUnsentDraftCount} from '../lib/planner.ts';
 const date='2030-01-02T07:00:00.000Z';
 const draft=()=>({...blankPost(),date:'2030-01-02',time:'10:00',text:'Fixture',networks:['telegram','max']});
 const dto=(ids=[date,date],publication=null)=>({id:'draft',title:null,status:'DRAFT',baseText:'Fixture',mediaIds:[],createdAt:date,updatedAt:date,targets:ids.map((scheduledAt,index)=>({id:String(index),socialAccountId:'inc'+index,provider:index?'max':'telegram',textOverride:null,scheduledAt,publication}))});
@@ -19,4 +19,15 @@ test('date-only does not convert an existing READY or owner-only marked draft an
  for(const p of [{...draft(),id:'ready',status:'scheduled'},{...draft(),planOnly:true},{...draft(),networks:[]},{...draft(),date:'2030-02-31'}]){assert.ok(validateDatedDraft(p));assert.throws(()=>toSavePostInput({...p,draftCalendarDate:true},'draft'));}
  const raw=fromServerPost({...dto(),planOnly:true});assert.equal(raw.planOnly,true);assert.deepEqual(toSavePostInput(raw,'draft').targets.map(t=>t.scheduledAt),[date,date]);
  const ordinary=fromServerPost(dto());const moved=toSavePostInput({...ordinary,time:'11:00',draftCalendarDate:true},'draft');assert.equal(moved.status,'DRAFT');assert.deepEqual(moved.targets.map(t=>t.scheduledAt),['2030-01-02T08:00:00.000Z','2030-01-02T08:00:00.000Z']);assert.deepEqual(moved.expectedSchedule,ordinary.scheduleBaseline);
+});
+
+test('dashboard counts both safe dated draft types once, never queued or ambiguous drafts',()=>{
+ const normal=fromServerPost(dto());
+ const planOnly=fromServerPost({...dto(),id:'plan-only',planOnly:true});
+ const mixed=fromServerPost({...dto([date,'2030-01-02T10:00:00.000Z']),id:'mixed'});
+ const undated=fromServerPost({...dto([null,null]),id:'undated'});
+ const uncertain=fromServerPost({...dto([date,date],{status:'PUBLISHING',remoteId:null,remoteUrl:null,error:null}),id:'uncertain',planOnly:true});
+ const queued=fromServerPost({...dto(),id:'queued',status:'READY'});
+ assert.equal(datedUnsentDraftCount([normal,planOnly,mixed,undated,uncertain,queued],['2030-01-02']),3);
+ assert.equal(datedUnsentDraftCount([normal,planOnly,mixed],['2030-01-03']),0);
 });
