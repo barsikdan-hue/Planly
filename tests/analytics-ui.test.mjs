@@ -142,11 +142,19 @@ test('owner VK enabled flag without service configuration cannot offer collectio
  assert.equal(find(h.tree,'Обновить просмотры'),null);assert.ok(requests.every(x=>x==='GET'));assert.match(renderToStaticMarkup(h.tree),/Сбор просмотров ВКонтакте не настроен/);
 });
 test('missing capability is unknown and does not auto-refresh or falsely promise collection',async()=>{
- const {collectionStatus,...legacy}=empty();const requests=[];globalThis.fetch=async(_url,init)=>{requests.push(init?.method??'GET');return Response.json(legacy);};
+ const legacy={...empty()};delete legacy.collectionStatus;const requests=[];globalThis.fetch=async(_url,init)=>{requests.push(init?.method??'GET');return Response.json(legacy);};
  const {h}=mount();await h.settle();assert.deepEqual(requests,['GET']);assert.equal(find(h.tree,'Обновить просмотры'),null);assert.match(renderToStaticMarkup(h.tree),/Статус сбора не подтверждён/);
 });
 test('nonowner stored values remain readable while capability says owner-only, even for measured zero',async()=>{
  const requests=[];globalThis.fetch=async(_url,init)=>{requests.push(init?.method??'GET');return Response.json({...empty(),collectionStatus:'OWNER_ONLY',eligibleCount:1,observedCount:1,total:0});};
  const {h}=mount({id:'agent',generation:{}},null);await h.settle();
  const html=renderToStaticMarkup(h.tree);assert.deepEqual(requests,['GET']);assert.equal(find(h.tree,'Обновить просмотры'),null);assert.match(html,/<strong>0<.strong>/);assert.match(html,/доступно только владельцу Lentaro/);
+});
+
+test('agent MAX capability permits only explicit manual refresh, never auto or another provider',async()=>{
+ const calls=[];globalThis.fetch=async(url,init)=>{calls.push({url:String(url),method:init?.method??'GET',actor:new Headers(init?.headers).get('X-Lentaro-Analytics-Actor')});if(init?.method==='POST')return Response.json({checked:1,observed:1,unavailable:0,skipped:0,busy:false,nextPage:null});const provider=String(url).includes('telegram')?'telegram':String(url).includes('provider=vk')?'vk':'max';return Response.json({...empty(provider),collectionStatus:'AGENT_CAN_REQUEST',eligibleCount:1,observedCount:1,total:0,collectionEnabled:true});};
+ const {h}=mount({id:'agent-a',generation:{}},null);await h.settle();assert.equal(calls.filter(r=>r.method==='POST').length,0);const button=find(h.tree,'Обновить просмотры');assert.ok(button);button.props.onClick();h.render();await h.settle();assert.equal(calls.filter(r=>r.method==='POST').length,1);assert.equal(calls.find(r=>r.method==='POST').actor,'agent-a');assert.match(renderToStaticMarkup(h.tree),/<strong>0<.strong>/);find(h.tree,'ВКонтакте').props.onClick();h.render();await h.settle();assert.equal(find(h.tree,'Обновить просмотры'),null);assert.equal(calls.filter(r=>r.method==='POST').length,1);
+});
+test('agent MAX cannot refresh unverified binding, saved zero remains visible',async()=>{
+ const calls=[];globalThis.fetch=async(_url,init)=>{calls.push(init?.method??'GET');return Response.json({...empty(),collectionStatus:'AGENT_BINDING_REQUIRED',eligibleCount:1,observedCount:1,total:0});};const {h}=mount({id:'agent-a',generation:{}},null);await h.settle();assert.equal(find(h.tree,'Обновить просмотры'),null);assert.match(renderToStaticMarkup(h.tree),/Подтверди подключение MAX/);assert.match(renderToStaticMarkup(h.tree),/<strong>0<.strong>/);assert.deepEqual(calls,['GET']);
 });

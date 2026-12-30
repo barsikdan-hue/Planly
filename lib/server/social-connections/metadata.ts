@@ -6,6 +6,8 @@ import {getOwnerEmail} from '../env.ts';
 import {socialConnectionConfig} from './config.ts';
 import {socialConnectionAccountHint} from './account-hint.ts';
 import type {ConnectionTransaction} from './state.ts';
+import {currentCombinedVkContract} from '../vk-video/action-admission.ts';
+import {readCombinedVkAccountGrant} from '../vk-video/action-account.ts';
 
 export function socialAccountDto(row:typeof socialAccounts.$inferSelect):SocialAccountDto {
  return {id:row.id,provider:fromDbProvider(row.provider),providerAccountId:row.providerAccountId,displayName:row.displayName,enabled:row.enabled,connectionStatus:row.connectionStatus};
@@ -19,9 +21,13 @@ export async function readSocialAccountDtos(db:ReturnType<typeof getDb>|Connecti
   .leftJoin(socialBindings,eq(socialBindings.accountId,socialAccounts.id))
   .leftJoin(socialConnectionIntents,and(eq(socialConnectionIntents.accountId,socialAccounts.id),inArray(socialConnectionIntents.state,['PENDING','CANDIDATE','VERIFYING'])))
   .where(eq(socialAccounts.userId,userId)).orderBy(asc(socialAccounts.provider));
- return rows.map(({account,user,binding,intent})=>{
+ return Promise.all(rows.map(async ({account,user,binding,intent}):Promise<SocialAccountDto>=>{
   const dto=socialAccountDto(account);
-  if(account.provider==='VK' || !user.authInitialized || user.email===getOwnerEmail())return dto;
+  if(account.provider==='VK'){
+    if(currentCombinedVkContract()&&await readCombinedVkAccountGrant(db,user,account))return {...dto,vkVideoWallAvailable:true as const};
+    return dto;
+  }
+  if(!user.authInitialized || user.email===getOwnerEmail())return dto;
   let config:string|null=null;
   try{config=socialConnectionConfig(account.provider).revision;}catch{/* Setup unavailable; never expose config or credentials. */}
   const active=user.accessState==='ACTIVE';
@@ -40,5 +46,5 @@ export async function readSocialAccountDtos(db:ReturnType<typeof getDb>|Connecti
   if(active && (binding || account.providerAccountId))actions.push('release');
   return {...dto,connection:{mode:'verified-user',ready,reason:!active?'ACCESS_REQUIRED':!config?'SETUP_REQUIRED':state==='stale'?'REVERIFY_REQUIRED':null,
    state,accountHint:socialConnectionAccountHint(account.id),bindingRevision:account.bindingRevision,checkedAt:binding?.checkedAt.toISOString()??null,actions}};
- });
+ }));
 }

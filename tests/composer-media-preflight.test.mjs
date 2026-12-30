@@ -8,13 +8,15 @@ import * as planner from '../lib/planner.ts';
 import * as contracts from '../lib/contracts/planner.ts';
 import * as postMedia from '../lib/post-media.ts';
 import * as publicationContent from '../lib/publication-content.ts';
+import * as videoTitle from '../lib/vk-video-title.ts';
+import * as videoEditor from '../lib/client/vk-video-editor.ts';
 
 // Actual Composer callbacks/JSX; metadata-only fixture, no real video bytes,
 // server, browser, network or provider. The existing validator is not mocked.
 const jsx=(type,props,key)=>({type,props,key});
 const exported={}, errors=[];
 const code=ts.transpileModule(readFileSync(new URL('../components/planner/composer.tsx',import.meta.url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-const mocks={react:hooks,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/planner':planner,'@/lib/contracts/planner':contracts,'@/lib/post-media':postMedia,'@/lib/publication-content':publicationContent,
+const mocks={react:hooks,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/planner':planner,'@/lib/contracts/planner':contracts,'@/lib/post-media':postMedia,'@/lib/publication-content':publicationContent,'@/lib/vk-video-title':videoTitle,'@/lib/client/vk-video-editor':videoEditor,
   'lucide-react':{},'@/components/ui/tabs':{Tabs:'tabs',TabsList:'tabs-list',TabsTrigger:'tabs-trigger'},'@/components/ui/checkbox':{Checkbox:'checkbox'},
   '@/components/ui/dialog':{Dialog:'dialog',DialogContent:'dialog-content',DialogTitle:'dialog-title',DialogDescription:'dialog-description'},'@/components/ui/button':{Button:'button'},
   'sonner':{toast:{error:value=>errors.push(value)}},'./common':{Card:'card',SocialIcon:'icon',Action:'action',Empty:'empty'}};
@@ -29,12 +31,12 @@ const media=[{id:'video',name:'synthetic metadata.mp4',url:'/fixture.mp4',type:'
   {id:'webp',name:'synthetic photo.webp',url:'/fixture.webp',type:'image/webp',size:100_000},
   {id:'webm',name:'synthetic metadata.webm',url:'/fixture.webm',type:'video/webm',size:1_000}];
 const all=['telegram','max','vk'];
-function setup(mode='full',mediaIds=['video'],networks=all){
+function setup(mode='full',mediaIds=['video'],networks=all,videoAvailable=false){
   const sends=[],saves=[];
   const props={draft:{...planner.blankPost(),text:'Synthetic content',date:'2030-01-02',time:'10:00',networks:[...networks],mediaIds:[...mediaIds]},
-    media,accounts:{telegram:true,max:true,vk:true},previewAccounts:all.map(provider=>({provider,id:'account-'+provider,enabled:true,connectionStatus:'CONNECTED',providerAccountId:provider==='vk'?'-123':'42',displayName:'Fixture '+provider})),
+    media,accounts:{telegram:true,max:true,vk:true},previewAccounts:all.map(provider=>({provider,id:'account-'+provider,enabled:true,connectionStatus:'CONNECTED',providerAccountId:provider==='vk'?'-123':'42',displayName:'Fixture '+provider,...(provider==='vk'&&videoAvailable?{vkVideoWallAvailable:true}:{})})),
     publishMode:'now',quick:mode==='quick',calendar:mode==='calendar',setDraft(update){props.draft=typeof update==='function'?update(props.draft):update;},
-    upload:async()=>{throw Error('No actual upload');},save:(post,status)=>saves.push({post:structuredClone(post),status}),publishNow:post=>sends.push(structuredClone(post))};
+    upload:async()=>{throw Error('No actual upload');},save:(post,status,action)=>saves.push({post:structuredClone(post),status,...(action?{action}:{})}),publishNow:(post,action)=>sends.push({...structuredClone(post),...(action?{action}:{})})};
   app=hooks.createHarness(()=>exported.Composer(props));
   const render=()=>flat(app.render());
   const click=(nodes,label)=>{const node=nodes.find(n=>n.props.onClick&&text(n)===label);assert.ok(node,label);node.props.onClick();return node;};
@@ -85,4 +87,30 @@ test('Telegram media caption preflight matches server trim of base text but pres
   assert.equal(serverIssue()?.code,'TELEGRAM_CONTENT_LIMIT');
   nodes=render();assert.ok(warning(nodes));assert.match(text(warning(nodes)),/1024/);assert.equal(action(nodes,'Запланировать').props.disabled,true);click(nodes,'Запланировать');assert.deepEqual(saves,[]);
   props.publishMode='now';nodes=render();assert.equal(action(nodes,'Опубликовать сейчас').props.disabled,true);click(nodes,'Опубликовать сейчас');assert.deepEqual(sends,[]);assert.equal(props.draft.text,padded);assert.equal(props.draft.overrides.telegram,padded);
+});
+
+
+test('available single MP4 confirms both side effects and submits the explicit action once',()=>{
+  const {props,sends,saves,render,click}=setup('full',['video'],['vk'],true);
+  props.draft={...props.draft,title:'  Useful   title  ',text:'Caption'};
+  let nodes=render();assert.equal(warning(nodes),undefined);
+  assert.match(text(nodes.find(n=>n.props['data-vk-video-action']==='VIDEO_AND_WALL')),/Useful title/);
+  const send=action(nodes,'Опубликовать сейчас');assert.equal(send.props.disabled,false);click(nodes,'Опубликовать сейчас');
+  nodes=render();const dialog=nodes.find(n=>n.type==='dialog'&&n.props.open===true);assert.ok(dialog);assert.match(text(dialog),/видеозаписи/);assert.match(text(dialog),/стене VK/);assert.match(text(dialog),/Useful title/);
+  click(nodes,'Отправить сейчас');click(nodes,'Отправить сейчас');assert.equal(sends.length,1);assert.equal(sends[0].action,'VIDEO_AND_WALL');assert.deepEqual(sends[0].mediaIds,['video']);
+  props.publishMode='scheduled';nodes=render();click(nodes,'Запланировать');assert.equal(saves[0].action,'VIDEO_AND_WALL');
+  click(nodes,'Сохранить черновик');assert.equal(saves[1].action,undefined);
+});
+test('video permission loss invalidates open confirmation; mixed media and missing bytes metadata remain blocked',()=>{
+  const f=setup('full',['video'],['vk'],true);let nodes=f.render();f.click(nodes,'Опубликовать сейчас');
+  f.props.previewAccounts=f.props.previewAccounts.map(x=>x.provider==='vk'?{...x,vkVideoWallAvailable:undefined}:x);
+  nodes=f.render();assert.equal(action(nodes,'Отправить сейчас').props.disabled,true);f.click(nodes,'Отправить сейчас');assert.equal(f.sends.length,0);
+  f.props.previewAccounts=f.props.previewAccounts.map(x=>x.provider==='vk'?{...x,vkVideoWallAvailable:true}:x);
+  for(const ids of [['photo','video'],['missing','video'],['webm']]){f.props.draft={...f.props.draft,mediaIds:ids};nodes=f.render();assert.ok(warning(nodes));assert.equal(action(nodes,'Опубликовать сейчас').props.disabled,true);}
+});
+test('calendar-only ordinary draft action is explicit and never calls publish or schedule',()=>{
+ const {props,sends,saves,render,click}=setup('calendar',['photo'],['telegram']);const nodes=render();
+ const actionNode=action(nodes,'Сохранить черновик с датой');assert.ok(actionNode);assert.equal(actionNode.props.disabled,false);click(nodes,'Сохранить черновик с датой');
+ assert.equal(sends.length,0);assert.equal(saves.length,1);assert.equal(saves[0].status,'draft');assert.equal(saves[0].post.draftCalendarDate,true);assert.equal(props.draft.draftCalendarDate,undefined);
+ const body=planner.toSavePostInput(saves[0].post,saves[0].status);assert.equal(body.status,'DRAFT');assert.equal(body.targets[0].scheduledAt,'2030-01-02T07:00:00.000Z');assert.equal('draftCalendarDate' in body,false);
 });

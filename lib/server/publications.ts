@@ -8,6 +8,9 @@ import { capturePublicationBinding } from './social-connections/publication-auth
 import { lockOwnerSchedule } from './planner-slots.ts';
 import { legacyStagePresent } from './vk-video/legacy-stage-guard.ts';
 import { PostEditConflictError } from './post-editability.ts';
+import { combinedVkConsentChanged,consumeVkCombinedActionApproval,type VkCombinedActionApproval } from './vk-video/action-admission.ts';
+import { isVkVideoConsentKey } from './vk-video/action-consent.ts';
+import { freshVkCombinedPublicationKey } from './vk-video/action-receipt.ts';
 
 export type PublicationQueueChange = {
   publicationId: string;
@@ -29,6 +32,7 @@ export async function reconcilePostPublicationsInTx(
   userId: string,
   postId: string,
   retainFailuresFor: ReadonlySet<string> = new Set(),
+  combinedAction?:VkCombinedActionApproval,
 ): Promise<PublicationQueueChange[]> {
   // Existing Post mutations hold owner -> Post -> history locks; createPost
   // holds the owner lock and owns its newly inserted Post/history.
@@ -56,6 +60,8 @@ export async function reconcilePostPublicationsInTx(
   const publicationRows = await tx.select().from(publications)
     .where(and(eq(publications.postId, postId), eq(publications.userId, userId)));
 
+  const combined=consumeVkCombinedActionApproval(tx,userId,combinedAction);
+  let combinedCreated=false;
   const changes: PublicationQueueChange[] = [];
   const now = new Date();
 
@@ -64,6 +70,8 @@ export async function reconcilePostPublicationsInTx(
     const open = targetPublications.filter(row => openStatuses.has(row.status as 'SCHEDULED' | 'QUEUED'));
     const keep = open[0];
     const retainFailures = retainFailuresFor.has(target.id);
+    const approvingVk=combined!==undefined&&account.provider==='VK'&&target.active&&target.socialAccountId===combined.accountId;
+    if(approvingVk&&(combinedCreated||!target.scheduledAt||targetPublications.length!==0))combinedVkConsentChanged();
 
     // Reconciliation makes the edited/replacement lifecycle authoritative in
     // this transaction. Tombstone safe failures before creating/reusing work;
@@ -95,6 +103,7 @@ export async function reconcilePostPublicationsInTx(
 
     if (keep) {
       if (!sameTime(keep.scheduledAt, target.scheduledAt)) {
+        if(isVkVideoConsentKey(keep.idempotencyKey))combinedVkConsentChanged();
         await tx.update(publications)
           .set({
             status: 'SCHEDULED',
@@ -121,10 +130,11 @@ export async function reconcilePostPublicationsInTx(
       row.status === 'PUBLISHING' || row.status === 'PUBLISHED' || row.status === 'REQUIRES_RECONNECT' || row.status === 'BILLING_HOLD' ||
       (row.status === 'FAILED' && row.providerErrorCode === 'AMBIGUOUS_DELIVERY'),
     );
-    if (hasUnsafeTerminalHistory) continue;
+    if (hasUnsafeTerminalHistory || targetPublications.some(row=>isVkVideoConsentKey(row.idempotencyKey))) continue;
 
     const binding = await capturePublicationBinding(tx,userId,account.id,account.provider);
     const publicationId = randomUUID();
+    const idempotencyKey=approvingVk?await freshVkCombinedPublicationKey(tx,combined!,postId,target.id,publicationId,binding):`publication:${publicationId}`;
     await tx.insert(publications).values({
       ...binding,
       id: publicationId,
@@ -134,13 +144,15 @@ export async function reconcilePostPublicationsInTx(
       provider: account.provider,
       status: 'SCHEDULED',
       scheduledAt: target.scheduledAt,
-      idempotencyKey: `publication:${publicationId}`,
+      idempotencyKey,
       createdAt: now,
       updatedAt: now,
     });
     changes.push({ publicationId, action: 'enqueue', runAt: target.scheduledAt });
+    if(approvingVk)combinedCreated=true;
   }
 
+  if(combined&&!combinedCreated)combinedVkConsentChanged();
   return changes;
 }
 

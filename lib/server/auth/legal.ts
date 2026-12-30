@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { acceptSyntheticInviteAllowed, acceptSyntheticRegistrationAllowed, readAcceptSyntheticScope } from './accept-synthetic-enrollment.ts';
 
 function document(version: string, text: string) {
   return { version, text, hash: createHash('sha256').update(text, 'utf8').digest('hex') };
@@ -28,6 +29,22 @@ export function testLegalDocuments() {
 // document presentation is a separate module; never widen this alias.
 export const legalDocuments = testLegalDocuments;
 
+// Separate protected accept pilot editions. These are never operative terms
+// or a consent to real processing, payment or sending email.
+export function acceptSyntheticLegalDocuments() {
+  if (!readAcceptSyntheticScope()) return null;
+  return {
+    terms: document('test-accept-synthetic-terms-1', 'TEST · Закрытая учебная проверка Lentaro. Только один заранее разрешённый синтетический аккаунт. Реальные публикации, платежи и рассылки запрещены. Это не коммерческая оферта.'),
+    policy: document('test-accept-synthetic-policy-1', 'TEST · Сохраняются только синтетический адрес, хеш пароля и учебные отметки. Не вводите реальные персональные данные. Подтверждение почты проверяется локально, без отправки письма.'),
+    pdConsent: document('test-accept-synthetic-pd-1', 'TEST · Неоперативная учебная отметка. Она не является согласием на обработку реальных персональных данных и не требуется для создания учебного аккаунта.'),
+    marketingConsent: document('test-accept-synthetic-marketing-1', 'TEST · Неоперативная учебная отметка. Реальные рекламные сообщения не отправляются, рассылка не разрешается. Отказ не влияет на доступ.'),
+  };
+}
+export function displayedEnrollmentDocuments() {
+  return testLegalDocuments() ?? acceptSyntheticLegalDocuments();
+}
+
+
 // Existing rows may contain only the original TEST terms/policy receipt. No retroactive consent.
 type LegacyEnrollmentReceipt = Pick<ReturnType<typeof enrollmentReceipt>, 'terms' | 'policy' | 'source' | 'basis' | 'at'>;
 export type TestEnrollmentReceipt = ReturnType<typeof enrollmentReceipt> & { marketingWithdrawal?: { at: string; source: 'self-service'; scope: 'TEST_NON_OPERATIVE' } };
@@ -35,21 +52,41 @@ export type EnrollmentReceipt = LegacyEnrollmentReceipt | TestEnrollmentReceipt;
 export class LegalUnavailable extends Error {}
 
 const edition = z.object({ version: z.string().max(64), hash: z.string().regex(/^[a-f0-9]{64}$/) });
-export const evidence = z.strictObject({
+export const legalEvidenceInput = z.strictObject({
   terms: edition.extend({ accepted: z.literal(true) }).strict(),
   policy: edition.extend({ read: z.literal(true) }).strict(),
   // Require an explicit boolean for each independent optional TEST choice; false is valid.
   pdConsent: edition.extend({ accepted: z.boolean() }).strict(),
   marketingConsent: edition.extend({ accepted: z.boolean() }).strict(),
-}).refine(value => {
-  const current = testLegalDocuments();
-  return current && (['terms','policy','pdConsent','marketingConsent'] as const).every(k =>
-    value[k].version === current[k].version && value[k].hash === current[k].hash);
 });
+type Documents = NonNullable<ReturnType<typeof testLegalDocuments>>;
+function matchesDocuments(value: z.infer<typeof legalEvidenceInput>, current: Documents | null) {
+  return !!current && (['terms','policy','pdConsent','marketingConsent'] as const).every(k =>
+    value[k].version === current[k].version && value[k].hash === current[k].hash);
+}
+export const evidence = legalEvidenceInput.refine(value => matchesDocuments(value, testLegalDocuments()));
+
 
 export function enrollmentReceipt(input: unknown, source: 'registration' | 'invitation') {
   if (!testLegalDocuments()) throw new LegalUnavailable();
-  const proof = evidence.parse(input);
+  return makeReceipt(evidence.parse(input), source);
+}
+
+type SyntheticIntent = { source: 'registration'; email: string; ticket: unknown } |
+  { source: 'invitation'; email: string; ownerEmail: string };
+export function acceptSyntheticEnrollmentReceipt(input: unknown, intent: SyntheticIntent) {
+  const scope=readAcceptSyntheticScope();
+  const admitted=intent.source==='registration'
+    ? acceptSyntheticRegistrationAllowed(scope,intent.email,intent.ticket)
+    : acceptSyntheticInviteAllowed(scope,intent.email,intent.ownerEmail);
+  if (!admitted) throw new LegalUnavailable();
+  const current=acceptSyntheticLegalDocuments();
+  if (!current) throw new LegalUnavailable();
+  const proof=legalEvidenceInput.refine(value => matchesDocuments(value,current) && !value.pdConsent.accepted && !value.marketingConsent.accepted).parse(input);
+  return makeReceipt(proof,intent.source);
+}
+
+function makeReceipt(proof: z.infer<typeof legalEvidenceInput>, source: 'registration' | 'invitation') {
   const at = new Date().toISOString();
   return {
     terms: proof.terms, policy: proof.policy, source, basis: 'TEST_CONTRACT' as const, at,

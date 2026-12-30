@@ -8,7 +8,7 @@ import { VK_VIDEO_MAX_BYTES } from './admission-contract.ts';
 type Video = Readonly<{ ownerId: number; videoId: number }>;
 type Wall = Readonly<{ ownerId: number; postId: number }>;
 type Operation =
-  | { kind: 'allocate' }
+  | { kind: 'allocate'; name?: string; autoPublish?: 0|1 }
   | { kind: 'read-video'; video: Video }
   | { kind: 'post'; video: Video; text: string; publicationId: string }
   | { kind: 'read-wall'; wall: Wall };
@@ -18,13 +18,22 @@ const invalid = (): never => { throw new Error('VK_VIDEO_WIRE_INPUT'); };
 const encoded = (method: Method, fields: Record<string,string>) =>
   Object.freeze({ method, form: new URLSearchParams(fields).toString() });
 
+// Preserve the existing server API while keeping title logic browser-safe.
+import { isVkVideoTitle } from '../../vk-video-title.ts';
+export { isVkVideoTitle, deriveVkVideoTitle, VK_VIDEO_TITLE_MAX_CODEPOINTS } from '../../vk-video-title.ts';
+
 /** Logical method and form fields only. An explicit community ID is mandatory. */
 export function encodeVkVideoMethod(groupId: number, op: Operation) {
   if (!positive(groupId) || !op) return invalid();
   const ownerId = -groupId;
   switch (op.kind) {
-    case 'allocate':
-      return encoded('video.save',{group_id:String(groupId),wallpost:'0',auto_publish:'0'});
+    case 'allocate': {
+      const name=op.name,requested=op.autoPublish,autoPublish=requested===undefined?0:requested;
+      if((autoPublish!==0&&autoPublish!==1)||(name!==undefined&&!isVkVideoTitle(name))||(autoPublish===1&&!isVkVideoTitle(name)))return invalid();
+      // Encoding alone does not grant authority to make a video visible.
+      // wallpost stays 0, even for an explicitly authorized auto_publish=1.
+      return encoded('video.save',{group_id:String(groupId),wallpost:'0',auto_publish:String(autoPublish),...(name===undefined?{}:{name})});
+    }
     case 'read-wall':
       if (op.wall?.ownerId !== ownerId || !positive(op.wall.postId)) return invalid();
       return encoded('wall.getById',{posts:`${ownerId}_${op.wall.postId}`});

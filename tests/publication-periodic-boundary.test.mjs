@@ -17,6 +17,7 @@ for(const name of [
   'failed periodic tasks are caught and each can run again',
   'same-worker periodic tasks single-flight independently and drain on shutdown',
   'catalog expiration failure is independent, retries, single-flights and drains',
+  'VK stage maintenance failure remains independent, single-flights and drains',
 ])test(name,()=>{
   const child=spawnSync(process.execPath,['--experimental-vm-modules',runner,name],{env:process.platform==='win32'&&process.env.SystemRoot?{SystemRoot:process.env.SystemRoot}:{},encoding:'utf8',timeout:10000,maxBuffer:1024*1024});
   assert.ifError(child.error);assert.equal(child.status,0,child.stderr);assert.match(child.stdout,/^PASS /);

@@ -7,5 +7,5 @@ export function canonicalCreationInput(rawInput: SavePostInput): string {
       scheduledAt: target.scheduledAt ? new Date(target.scheduledAt).toISOString() : null }))
       .sort((left, right) => left.provider.localeCompare(right.provider)),
     mediaIds: input.mediaIds,
-    expectedVkDestinationId: input.expectedVkDestinationId });
+    expectedVkDestinationId: input.expectedVkDestinationId, vkVideoAction: input.vkVideoAction });
 }

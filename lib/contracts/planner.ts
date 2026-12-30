@@ -24,6 +24,9 @@ export const savePostInputSchema = z.object({
   status: postStatusSchema,
   expectedSchedule: targetScheduleSnapshotSchema.optional(),
   expectedVkDestinationId: z.string().regex(/^-[1-9]\d{0,31}$/).optional(),
+  // Explicit ordinary combined video + wall action; server still verifies
+  // exact destination, owned media, approved contract and runtime.
+  vkVideoAction: z.literal('VIDEO_AND_WALL').optional(),
   targets: z.array(z.object({
     provider: providerSchema,
     textOverride: z.string().max(20_000).nullable().default(null),
@@ -60,6 +63,7 @@ export type PublicationDto = {
   remoteId: string | null;
   remoteUrl: string | null;
   error: string | null;
+  vkVideoCombined?: true; // immutable combined approval; no playback claim
 };
 
 export type PostTargetDto = {
@@ -138,6 +142,7 @@ export type SocialAccountDto = {
   connection?: SocialConnectionMetadata;
   vkConnectionUnavailable?: true;
   vkVideoConsentPilot?: true; // offers consent only; not a claim that video can be sent
+  vkVideoWallAvailable?: true; // authoritative current server capability; absent = OFF
 };
 
 export function isSocialAccountConnected(account: SocialAccountDto): boolean {

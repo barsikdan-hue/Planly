@@ -12,7 +12,8 @@ import { sealAccountMail } from './mail-envelope.ts';
 import { hashOwnerPassword, verifyOwnerPassword } from './password.ts';
 import { invalidatePendingAccountMail, revokePasswordResetCapabilities } from './reset-capabilities.ts';
 
-import { enrollmentReceipt } from './legal.ts';
+import { acceptSyntheticEnrollmentReceipt, enrollmentReceipt } from './legal.ts';
+import { isReservedSyntheticEmail, readAcceptSyntheticScope } from './accept-synthetic-enrollment.ts';
 const emailInput = z.string().trim().email().max(320).transform(value => value.toLowerCase());
 const passwordInput = z.string().min(12).max(128);
 const tokenInput = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -28,6 +29,10 @@ function isManagedUser(user: typeof users.$inferSelect | undefined): user is typ
 // The caller holds the user's row lock, or is creating it in this transaction.
 export async function queueAccountAction(tx: AuthTransaction, user: { id: string; email: string }, purpose: AccountPurpose, config: MailConfig) {
   const origin = new URL(config.origin);
+  if (isReservedSyntheticEmail(user.email)) {
+    const scope=readAcceptSyntheticScope();
+    if (purpose!=='VERIFY_EMAIL' || scope?.email!==user.email.trim().toLowerCase() || config.origin!=='https://accept.lentaro.ru') throw new Error('ACCEPT_SYNTHETIC_MAIL_UNAVAILABLE');
+  }
   const testOrigin = process.env.NODE_ENV === 'test' && origin.protocol === 'http:' &&
     ['127.0.0.1', 'localhost'].includes(origin.hostname);
   if ((!testOrigin && origin.protocol !== 'https:') || origin.origin !== config.origin ||
@@ -53,9 +58,13 @@ export async function queueAccountAction(tx: AuthTransaction, user: { id: string
   });
 }
 
-export async function registerAccount(emailValue: string, passwordValue: string, config: MailConfig, legal: unknown, displayNameValue?: string) {
+export async function registerAccount(emailValue: string, passwordValue: string, config: MailConfig, legal: unknown, displayNameValue?: string, syntheticTicket?: unknown) {
   const email = emailInput.parse(emailValue);
   const displayName = enrollmentDisplayNameSchema.parse(displayNameValue);
+  // Before KDF and once more inside the transaction, bind exact legal edition
+  // and synthetic capability. Existing fixture calls remain unchanged.
+  const synthetic=isReservedSyntheticEmail(email);
+  if (synthetic) acceptSyntheticEnrollmentReceipt(legal,{source:'registration',email,ticket:syntheticTicket});
   const passwordHash = await hashOwnerPassword(passwordInput.parse(passwordValue));
   if (email === getOwnerEmail()) return accepted;
   return getDb().transaction(async tx => {
@@ -68,7 +77,7 @@ export async function registerAccount(emailValue: string, passwordValue: string,
       .where(and(eq(userInvitations.email, email), eq(userInvitations.status, 'PENDING'))).limit(1);
     if (pending) return accepted;
     const id = randomUUID();
-    await tx.insert(users).values({ id, email, legalReceipt: enrollmentReceipt(legal, 'registration'), displayName: displayName ?? email.split('@')[0].slice(0, 40), role: 'USER',
+    await tx.insert(users).values({ id, email, legalReceipt: synthetic ? acceptSyntheticEnrollmentReceipt(legal,{source:'registration',email,ticket:syntheticTicket}) : enrollmentReceipt(legal, 'registration'), displayName: displayName ?? email.split('@')[0].slice(0, 40), role: 'USER',
       accessState: 'ACTIVE', authInitialized: true, passwordHash });
     await queueAccountAction(tx, { id, email }, 'VERIFY_EMAIL', config);
     return accepted;
@@ -77,6 +86,7 @@ export async function registerAccount(emailValue: string, passwordValue: string,
 
 export async function requestAccountMail(emailValue: string, purpose: AccountPurpose, config: MailConfig, password?: string) {
   const email = emailInput.parse(emailValue);
+  if (isReservedSyntheticEmail(email)) return accepted;
   const [reference] = await getDb().select().from(users).where(sameEmail(email)).limit(1);
   if (purpose === 'VERIFY_EMAIL' && !await verifyOwnerPassword(passwordInput.parse(password),
     reference?.passwordHash ?? getOwnerAuthEnv().OWNER_PASSWORD_HASH)) return accepted;

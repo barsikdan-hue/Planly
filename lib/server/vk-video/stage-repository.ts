@@ -1,17 +1,19 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, lte, sql } from 'drizzle-orm';
 import { mediaAssets, postMedia, posts, postTargets, publications, socialAccounts, users, vkVideoPublicationStages, vkVideoMutationIntents } from '../../../db/schema.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
-import { advanceVkVideoStage, vkVideoStageFence, type VkVideoScope, type VkVideoStage, type VkVideoStageCommand } from './stage-machine.ts';
+import { advanceVkVideoStage, bindVkVideoVisibilityScope, checkedVkVideoEffectKindForFormatting, createFreshVkVideoStage, vkVideoStageFence, type VkVideoScope, type VkVideoStage, type VkVideoStageCommand, type VkVideoEffectAfterCommit, type VkVideoVisibilityBinding, type VkVideoVisibilityConsent } from './stage-machine.ts';
+import { vkVideoTerminalPublication } from './runtime-shell.ts';
 import { formatVkVideoStageEffect, type VkVideoStageWirePlan } from './stage-wire.ts';
+import { deriveVkVideoTitle } from './wire-format.ts';
 
-// Isolated storage plane only. No product callers or authorization/transport
+// Storage plane only. No own authorization/transport
 // imports. A locked metadata snapshot does NOT grant permission to start any
 // network effect, read provider data, or produce a VkVideoAuthorization.
 // Fresh atomic initial claim is a disconnected storage primitive; actual
 // A4b3 adds original-receipt storage-only reconciliation for disposable
 // fixtures; real authentication, provenance, final promotion and transport
-// all remain HOLD. No real admission issuer or caller is installed.
+// remain HOLD. The source-only product adapter is not registered.
 // A successful statement result below is not a transaction commit receipt.
 
 type Row = typeof vkVideoPublicationStages.$inferSelect;
@@ -25,7 +27,10 @@ export type StoreStageResult=Hold|Readonly<{ kind:'STAGED'; phase:VkVideoStage['
 // a "locked" graph or reusing a snapshot in a different SQL transaction.
 // No callback/effect/authorization is accepted or stored.
 type FreshOpen=Readonly<{status:'SCHEDULED'|'QUEUED'; scheduledEpoch:string}>;
-const lockedSnapshots=new WeakMap<LockedVkVideoStage,{ tx:AuthTransaction; row:Row|null; fresh:FreshOpen|null; used:boolean; effectiveText:string }>();
+// Internal verified consent selector only, never HTTP/DTO input. Real product
+// selector stays null until durable current consent exists.
+export type VkVideoVisibilitySelection=(lockedBaseScope:VkVideoScope,videoTitleSha256:string,action:Readonly<{idempotencyKey:string;captionSha256:string;scheduledEpoch:string}>)=>VkVideoVisibilityConsent|null;
+const lockedSnapshots=new WeakMap<LockedVkVideoStage,{ tx:AuthTransaction; row:Row|null; fresh:FreshOpen|null; used:boolean; effectiveText:string;videoTitle:string;storageKey:string;scheduledEpoch:string;visibilityBinding:VkVideoVisibilityBinding|null;visibilitySelection?:VkVideoVisibilitySelection }>();
 export class VkVideoStageStorageUnavailable extends Error {
   constructor(){super('VK_VIDEO_STAGE_STORAGE_UNAVAILABLE');}
 }
@@ -129,15 +134,15 @@ function virginPublication(){
     AND ${publications.providerUrl} IS NULL AND ${publications.analyticsDestinationId} IS NULL
     AND ${publications.publishedAt} IS NULL)`;
 }
-export async function lockVkVideoStageGraph(tx:AuthTransaction,ref:GraphRef):Promise<LockStageResult> {
-  return lockStageGraph(tx,ref,false);
+export async function lockVkVideoStageGraph(tx:AuthTransaction,ref:GraphRef,visibilitySelection?:VkVideoVisibilitySelection):Promise<LockStageResult> {
+  return lockStageGraph(tx,ref,false,false,visibilitySelection);
 }
 // Storage-only candidate, not an admission/dispatch issuer. The fixture
 // supplies the proposed PRECHECK from its test-only A2 authority separately.
-export async function lockFreshVkVideoStageGraph(tx:AuthTransaction,ref:GraphRef):Promise<LockStageResult> {
-  return lockStageGraph(tx,ref,true);
+export async function lockFreshVkVideoStageGraph(tx:AuthTransaction,ref:GraphRef,visibilitySelection?:VkVideoVisibilitySelection):Promise<LockStageResult> {
+  return lockStageGraph(tx,ref,true,false,visibilitySelection);
 }
-async function lockStageGraph(tx:AuthTransaction,ref:GraphRef,fresh:boolean,verifyOnly=false):Promise<LockStageResult> {
+async function lockStageGraph(tx:AuthTransaction,ref:GraphRef,fresh:boolean,verifyOnly=false,visibilitySelection?:VkVideoVisibilitySelection):Promise<LockStageResult> {
   if(!validRef(ref)||(fresh&&ref.attempt!==1))return hold('GRAPH_CHANGED');
   ref=Object.freeze({...ref});
   try {
@@ -152,7 +157,7 @@ async function lockStageGraph(tx:AuthTransaction,ref:GraphRef,fresh:boolean,veri
       .from(users).where(eq(users.id,ref.userId));
     const [owner]=await (verifyOnly?ownerQuery:ownerQuery.for('update'));
     if(!owner?.initialized||owner.state!=='ACTIVE')return hold('GRAPH_CHANGED');
-    const postQuery=tx.select({id:posts.id,userId:posts.userId,status:posts.status,baseText:posts.baseText,
+    const postQuery=tx.select({id:posts.id,userId:posts.userId,status:posts.status,baseText:posts.baseText,title:posts.title,
       version:sql<string>`extract(epoch from ${posts.updatedAt})::text`})
       .from(posts).where(and(eq(posts.id,ref.postId),eq(posts.userId,ref.userId)));
     const [post]=await (verifyOnly?postQuery:postQuery.for('update'));
@@ -160,7 +165,7 @@ async function lockStageGraph(tx:AuthTransaction,ref:GraphRef,fresh:boolean,veri
     const historyQuery=tx.select({id:publications.id,userId:publications.userId,postId:publications.postId,
       targetId:publications.postTargetId,provider:publications.provider,status:publications.status,
       attempt:publications.attemptCount,bindingRevision:publications.socialBindingRevision,
-      destination:publications.socialBindingDestinationId,
+      destination:publications.socialBindingDestinationId,idempotencyKey:publications.idempotencyKey,
       scheduledEpoch:sql<string|null>`extract(epoch from ${publications.scheduledAt})::text`,
       unconfirmed:sql<boolean>`${publications.providerRemoteId} IS NULL AND ${publications.providerUrl} IS NULL
         AND ${publications.analyticsDestinationId} IS NULL AND ${publications.publishedAt} IS NULL`,
@@ -203,24 +208,32 @@ async function lockStageGraph(tx:AuthTransaction,ref:GraphRef,fresh:boolean,veri
     const attachments=await (verifyOnly?attachmentQuery:attachmentQuery.for('update'));
     if(attachments.length!==1||attachments[0].position!==0)return hold('GRAPH_CHANGED');
     const mediaQuery=tx.select({id:mediaAssets.id,userId:mediaAssets.userId,mime:mediaAssets.mimeType,
-      bytes:mediaAssets.byteSize,checksum:mediaAssets.checksum})
+      bytes:mediaAssets.byteSize,checksum:mediaAssets.checksum,storageKey:mediaAssets.storageKey})
       .from(mediaAssets).where(and(eq(mediaAssets.id,attachments[0].mediaId),eq(mediaAssets.userId,ref.userId)));
     const [media]=await (verifyOnly?mediaQuery:mediaQuery.for('update'));
     if(!media||media.mime!=='video/mp4'||!opaqueId.test(media.id)||!hex64.test(media.checksum)||
        !safeInt(media.bytes,1)||media.bytes>20*1024*1024)return hold('GRAPH_CHANGED');
     const effectiveText=target.textOverride??post.baseText;
+    const videoTitle=deriveVkVideoTitle(post.title,effectiveText);
     if(fresh&&effectiveText.length>4000)return hold('GRAPH_CHANGED');
     // Unambiguous versioned ordered tuple; only digest is stored/returned.
     // PostgreSQL native epoch text avoids loss of sub-ms schedule identity.
     const contentFingerprint=createHash('sha256').update(JSON.stringify([
-      'lentaro-vk-video-scope-v1',ref.publicationId,ref.userId,ref.postId,ref.targetId,ref.accountId,
-      post.status,post.version,target.active,target.version,effectiveText,target.scheduledEpoch,pub.scheduledEpoch,
+      'lentaro-vk-video-scope-v2-title',ref.publicationId,ref.userId,ref.postId,ref.targetId,ref.accountId,
+      post.status,post.version,target.active,target.version,effectiveText,videoTitle,target.scheduledEpoch,pub.scheduledEpoch,
       ref.attempt,media.id,media.checksum,media.bytes,media.mime,attachments[0].position,
       account.destination,account.bindingRevision,account.connectionGeneration,
     ])).digest('hex');
-    const scope:VkVideoScope=Object.freeze({...ref,groupId,bindingRevision:account.bindingRevision,
+    const baseScope:VkVideoScope=Object.freeze({...ref,groupId,bindingRevision:account.bindingRevision,
       connectionGeneration:account.connectionGeneration,mediaId:media.id,mediaSha256:media.checksum,
       mediaBytes:media.bytes,contentFingerprint});
+    const titleDigest=createHash('sha256').update(videoTitle).digest('hex');
+    const selection=visibilitySelection===undefined?null:visibilitySelection(baseScope,titleDigest,{idempotencyKey:pub.idempotencyKey,captionSha256:createHash('sha256').update(effectiveText).digest('hex'),scheduledEpoch:pub.scheduledEpoch});
+    const visibilityBinding=selection===null?null:bindVkVideoVisibilityScope(baseScope,titleDigest,selection);
+    if(selection!==null&&!visibilityBinding)return hold('GRAPH_CHANGED');
+    // Existing immutable scopeDigest in J33 includes contentFingerprint.
+    // Changing consent/title/visibility cannot reopen or adopt a visible row.
+    const scope=visibilityBinding?.scope??baseScope;
     // One staged row per original publication lifetime; no query on other
     // owners' stage rows. An existing row cannot become a fresh claim.
     const stageQuery=tx.select().from(vkVideoPublicationStages)
@@ -242,7 +255,7 @@ async function lockStageGraph(tx:AuthTransaction,ref:GraphRef,fresh:boolean,veri
     }
     const snapshot:LockedVkVideoStage=Object.freeze({scope,nowMs,current});
     if(!verifyOnly)lockedSnapshots.set(snapshot,{tx,row:row?Object.freeze({...row}):null,
-      fresh:fresh&&freshStatus?Object.freeze({status:freshStatus,scheduledEpoch:pub.scheduledEpoch}):null,used:false,effectiveText});
+      fresh:fresh&&freshStatus?Object.freeze({status:freshStatus,scheduledEpoch:pub.scheduledEpoch}):null,used:false,effectiveText,videoTitle,storageKey:media.storageKey,scheduledEpoch:pub.scheduledEpoch,visibilityBinding,visibilitySelection});
     return {kind:'LOCKED',snapshot};
   } catch {
     // Throw, not success or a caught-aborted-transaction continuation. The
@@ -258,11 +271,11 @@ async function lockStageGraph(tx:AuthTransaction,ref:GraphRef,fresh:boolean,veri
  */
 export async function formatLockedVkVideoEffectForReview(tx:AuthTransaction,snapshot:LockedVkVideoStage,effect:unknown,file?:File):Promise<VkVideoStageWirePlan>{
   const ctx=lockedSnapshots.get(snapshot);
-  if(!ctx||ctx.tx!==tx||ctx.used||!ctx.row||!snapshot.current)return {kind:'HOLD',code:'VK_VIDEO_WIRE_FENCE'};
+  if(!ctx||ctx.tx!==tx||ctx.used||!ctx.row||!snapshot.current||ctx.visibilityBinding)return {kind:'HOLD',code:'VK_VIDEO_WIRE_FENCE'};
   ctx.used=true;
   const before=ctx.row,s=before;
   const checked=await lockStageGraph(tx,{publicationId:s.publicationId,userId:s.userId,postId:s.postId,
-    targetId:s.targetId,accountId:s.accountId,attempt:s.claimedAttempt},false,true);
+    targetId:s.targetId,accountId:s.accountId,attempt:s.claimedAttempt},false,true,ctx.visibilitySelection);
   const current=checked.kind==='LOCKED'?checked.snapshot.current:null;
   const encoded=current?encodeVkVideoStage(current):null;
   if(checked.kind!=='LOCKED'||!current||!encoded||!sameRow(encoded,before)||!sameScope(current.scope,snapshot.scope))
@@ -270,6 +283,16 @@ export async function formatLockedVkVideoEffectForReview(tx:AuthTransaction,snap
   return formatVkVideoStageEffect(current,effect,checked.snapshot.nowMs,ctx.effectiveText,file);
 }
 
+// Locked source material stays server-private. The title is derived from the
+// actual post and bound into v2 scope, including across restart. Old v1 rows
+// cannot be adopted by a v2 dispatcher; original-only quarantine retains them.
+export function readLockedVkVideoRuntimeMaterial(tx:AuthTransaction,snapshot:LockedVkVideoStage) {
+  const ctx=lockedSnapshots.get(snapshot);
+  if(!ctx||ctx.tx!==tx||ctx.used)return null;
+  const dueAt=new Date(Number(ctx.scheduledEpoch)*1000);
+  if(!Number.isFinite(dueAt.getTime()))return null;
+  return Object.freeze({videoTitle:ctx.videoTitle,effectiveText:ctx.effectiveText,storageKey:ctx.storageKey,dueAt,visibilityBinding:ctx.visibilityBinding});
+}
 const adjacent:Readonly<Partial<Record<VkVideoStage['phase'],readonly VkVideoStage['phase'][]>>>=Object.freeze({
   PRECHECK:['ALLOCATING','CANCELLED','REVIEW_REQUIRED'],
   ALLOCATING:['ALLOCATED','REVIEW_REQUIRED','AMBIGUOUS_DELIVERY'],
@@ -449,6 +472,22 @@ function normalizeOriginal(input:VkVideoOriginalMutation):VkVideoOriginalMutatio
      !mutationKinds.includes(input.identity.kind)||!uuidV4.test(input.identity.nonce))return null;
   return Object.freeze({scope:Object.freeze({...input.scope}),identity:Object.freeze({...input.identity})});
 }
+// Capture the original journal identity from a model-derived successor, never
+// from a provider response. This is not a commit receipt or a dispatch permit.
+export function originalVkVideoMutationForStage(state:VkVideoStage):VkVideoOriginalMutation|null {
+  const i=mutationIntent(state);if(!i||!modelValid(state))return null;
+  return normalizeOriginal({scope:state.scope,identity:Object.fromEntries(immutableIntentKeys.map(k=>[k,i[k]])) as IntentIdentity});
+}
+// After a KNOWN commit, verify the in-memory effect against the current locked
+// stage and durable journal. A reloaded row alone has no authority to dispatch.
+export async function verifyLockedVkVideoCommittedEffect(tx:AuthTransaction,snapshot:LockedVkVideoStage,effect:VkVideoEffectAfterCommit):Promise<boolean>{
+  const ctx=lockedSnapshots.get(snapshot),stage=snapshot.current;
+  if(!ctx||ctx.tx!==tx||ctx.used||!stage||!ctx.row||!checkedVkVideoEffectKindForFormatting(stage,effect,snapshot.nowMs,ctx.visibilityBinding??undefined))return false;
+  const rows=await lockIntents(tx,stage.scope.publicationId),intent=mutationIntent(stage);
+  if(intent){const last=rows.at(-1);return !!last&&sameImmutableIntent(last,intent)&&validIntentForStage(last,stage)&&
+    observationState(last)==='NONE'&&validIntentPrefix(rows.slice(0,-1),intent.kind,stage);}
+  return validReadHistory(rows,stage);
+}
 function normalizedObservation(value:unknown,row:IntentRow):VkVideoMutationObservation|null {
   if(!value||typeof value!=='object')return null;
   const o=value as Partial<VkVideoMutationObservation>;
@@ -536,6 +575,97 @@ async function writeStageAdvance(tx:AuthTransaction,before:Row,encoded:Row):Prom
   return true;
 }
 
+// Actual fresh row context, only for the existing locked transaction. It is
+// NOT authority: a separate trusted runtime grant verifier remains required.
+export function readVkVideoFreshClaimContext(tx:AuthTransaction,snapshot:LockedVkVideoStage) {
+  const ctx=lockedSnapshots.get(snapshot);
+  if(!ctx||ctx.tx!==tx||ctx.used||!ctx.fresh||ctx.row||snapshot.current)return null;
+  return Object.freeze({scope:snapshot.scope,checkedAtMs:snapshot.nowMs,publicationStatus:ctx.fresh.status,priorAttempt:0 as const});
+}
+export async function persistFreshVkVideoStageClaim(tx:AuthTransaction,snapshot:LockedVkVideoStage,authorization:unknown):Promise<StoreStageResult>{
+  const context=readVkVideoFreshClaimContext(tx,snapshot);
+  if(!context)return hold('STORAGE_CONTEXT');
+  const ctx=lockedSnapshots.get(snapshot)!;
+  const a=authorization as Record<string,unknown>|null;
+  if(!a||!exactKeys(a,[...activeAuthorityKeys,'priorAttempt'])||a.publicationStatus!==context.publicationStatus||a.priorAttempt!==context.priorAttempt){
+    ctx.used=true;return hold('AUTHORIZATION_REQUIRED');
+  }
+  const next=createFreshVkVideoStage(snapshot.scope,authorization,snapshot.nowMs);
+  if(!next){ctx.used=true;return hold('AUTHORIZATION_REQUIRED');}
+  // Existing atomic fresh open-row CAS + PRECHECK insert; no effect or
+  // dispatch permit before/after this statement result.
+  return persistStageProjection(tx,snapshot,{previous:null,next},false);
+}
+
+// The runtime must project a model-derived terminal stage onto the same
+// original publication in the very same transaction. No arbitrary provider
+// status/receipt or attempt from a caller. Any companion CAS loss throws so
+// the preceding stage/journal write rolls back rather than stranding it.
+async function writeRuntimeTerminalPublication(tx:AuthTransaction,stage:VkVideoStage):Promise<void>{
+  const patch=vkVideoTerminalPublication(stage),s=stage.scope;
+  if(!patch)throw new VkVideoStageStorageUnavailable();
+  const updated=await tx.update(publications).set(patch).where(and(
+    eq(publications.id,s.publicationId),eq(publications.userId,s.userId),eq(publications.postId,s.postId),
+    eq(publications.postTargetId,s.targetId),eq(publications.provider,'VK'),eq(publications.status,'PUBLISHING'),
+    eq(publications.attemptCount,s.attempt),eq(publications.socialBindingRevision,s.bindingRevision),
+    eq(publications.socialBindingDestinationId,String(-s.groupId)),isNull(publications.providerRemoteId),
+    isNull(publications.providerUrl),isNull(publications.publishedAt),isNull(publications.analyticsDestinationId),
+  )).returning({id:publications.id});
+  if(updated.length!==1||updated[0].id!==s.publicationId)throw new VkVideoStageStorageUnavailable();
+}
+export async function projectVkVideoRuntimeTerminal(tx:AuthTransaction,snapshot:LockedVkVideoStage,stored:StoreStageResult):Promise<StoreStageResult>{
+  if(stored.kind!=='STAGED'||!['PUBLISHED','CANCELLED','REVIEW_REQUIRED','AMBIGUOUS_DELIVERY'].includes(stored.phase))return stored;
+  const ctx=lockedSnapshots.get(snapshot),previous=snapshot.current;
+  if(!ctx||ctx.tx!==tx||!ctx.used||!ctx.row||!previous||stored.revision!==previous.revision+1)throw new VkVideoStageStorageUnavailable();
+  const [row]=await tx.select().from(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,snapshot.scope.publicationId)).for('update');
+  const next=row?hydrateVkVideoStage(row):null;
+  if(!next||next.phase!==stored.phase||next.revision!==stored.revision||!coherentAdvance(previous,next))throw new VkVideoStageStorageUnavailable();
+  await writeRuntimeTerminalPublication(tx,next);return stored;
+}
+
+// No active grant needed to STOP an original attempt after the current graph
+// was revoked or feature disabled. Lock the authoritative original history
+// (not copied stage owner fields); never examine credentials, fetch or revive.
+// This also permits safe terminal projection when lockStageGraph cannot load
+// a blocked owner/disconnected account. A foreign/malformed graph fails HOLD.
+export async function quarantineOriginalVkVideoStage(tx:AuthTransaction,publicationId:string,
+  reason:'FEATURE_DISABLED'|'AUTHORIZATION_CHANGED'|'UPLOAD_PROOF_LOST'):Promise<StoreStageResult>{
+  if(!opaqueId.test(publicationId)||!['FEATURE_DISABLED','AUTHORIZATION_CHANGED','UPLOAD_PROOF_LOST'].includes(reason))return hold('GRAPH_CHANGED');
+  try{
+    const [initial]=await tx.select({userId:publications.userId,postId:publications.postId,targetId:publications.postTargetId,provider:publications.provider})
+      .from(publications).where(eq(publications.id,publicationId)).limit(1);
+    if(!initial||initial.provider!=='VK')return hold('GRAPH_CHANGED');
+    const [owner]=await tx.select({id:users.id}).from(users).where(eq(users.id,initial.userId)).for('update');
+    if(!owner)return hold('GRAPH_CHANGED');
+    const [post]=await tx.select({id:posts.id}).from(posts).where(and(eq(posts.id,initial.postId),eq(posts.userId,initial.userId))).for('update');
+    if(!post)return hold('GRAPH_CHANGED');
+    const history=await tx.select().from(publications).where(and(eq(publications.userId,initial.userId),eq(publications.postId,initial.postId)))
+      .orderBy(asc(publications.id)).for('update');
+    const pub=history.find(p=>p.id===publicationId);
+    if(!pub||pub.postTargetId!==initial.targetId||pub.provider!=='VK'||pub.status!=='PUBLISHING')return hold('GRAPH_CHANGED');
+    const [row]=await tx.select().from(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,publicationId)).for('update');
+    const current=row?hydrateVkVideoStage(row):null;
+    if(!row||!current||current.scope.userId!==initial.userId||current.scope.postId!==initial.postId||current.scope.targetId!==initial.targetId||
+       current.scope.attempt!==pub.attemptCount||current.scope.bindingRevision!==pub.socialBindingRevision||
+       String(-current.scope.groupId)!==pub.socialBindingDestinationId)return hold('GRAPH_CHANGED');
+    const [clock]=await tx.select({ms:sql<string>`floor(extract(epoch from clock_timestamp()) * 1000)::bigint::text`})
+      .from(users).where(eq(users.id,initial.userId)).limit(1);
+    const now=clockMs(clock?.ms);if(now===null||now<current.updatedAtMs)return hold('STALE_FENCE');
+    const decision=advanceVkVideoStage(current,vkVideoStageFence(current),now,{kind:'STOP',reason});
+    if(decision.kind!=='APPLY'||decision.effectAfterCommit!==null||!coherentAdvance(current,decision.next))return hold('INVALID_PROJECTION');
+    const encoded=encodeVkVideoStage(decision.next);
+    if(!encoded||!safeLocalEnd(current,encoded,now)||!vkVideoTerminalPublication(decision.next))return hold('INVALID_PROJECTION');
+    const outstanding=mutationIntent(current);
+    if(outstanding){
+      const rows=await lockIntents(tx,publicationId),last=rows.at(-1);
+      if(!last||!sameImmutableIntent(last,outstanding)||!validIntentForStage(last,current)||
+         !validIntentPrefix(rows.slice(0,-1),outstanding.kind,current,true))return hold('INTENT_MISMATCH');
+    }
+    if(!await writeStageAdvance(tx,row,encoded))return hold('STALE_FENCE');
+    await writeRuntimeTerminalPublication(tx,decision.next);
+    return {kind:'STAGED',phase:encoded.phase,revision:encoded.revision};
+  }catch{throw new VkVideoStageStorageUnavailable();}
+}
 export type VkVideoStageProjection=Readonly<{previous:VkVideoStage|null;next:VkVideoStage}>;
 export async function persistVkVideoStageProjection(tx:AuthTransaction,snapshot:LockedVkVideoStage,
   projection:VkVideoStageProjection):Promise<StoreStageResult> {
@@ -565,7 +695,7 @@ async function persistStageProjection(tx:AuthTransaction,snapshot:LockedVkVideoS
       const rechecked=await lockStageGraph(tx,{
         publicationId:next.scope.publicationId,userId:next.scope.userId,postId:next.scope.postId,
         targetId:next.scope.targetId,accountId:next.scope.accountId,attempt:next.scope.attempt,
-      },true,true);
+      },true,true,ctx.visibilitySelection);
       if(rechecked.kind!=='LOCKED'||!sameScope(rechecked.snapshot.scope,snapshot.scope)||
          rechecked.snapshot.nowMs<snapshot.nowMs||rechecked.snapshot.nowMs>=next.deadlineAtMs)return hold('STALE_FENCE');
       // Both writes in the supplied, already locked transaction. No arbitrary
@@ -623,7 +753,7 @@ async function persistStageProjection(tx:AuthTransaction,snapshot:LockedVkVideoS
         const rechecked=await lockStageGraph(tx,{
           publicationId:before.publicationId,userId:before.userId,postId:before.postId,
           targetId:before.targetId,accountId:before.accountId,attempt:before.claimedAttempt,
-        },false,true);
+        },false,true,ctx.visibilitySelection);
         const row=rechecked.kind==='LOCKED'&&rechecked.snapshot.current?
           encodeVkVideoStage(rechecked.snapshot.current):null;
         const leaseUntil=newIntent?.leaseUntilMs??(newRead?next.lease?.untilMs:current.lease?.untilMs);
@@ -690,7 +820,7 @@ export async function persistVkVideoMutationObservationStorage(tx:AuthTransactio
     const rechecked=await lockStageGraph(tx,{
       publicationId:before.publicationId,userId:before.userId,postId:before.postId,
       targetId:before.targetId,accountId:before.accountId,attempt:before.claimedAttempt,
-    },false,true);
+    },false,true,ctx.visibilitySelection);
     const row=rechecked.kind==='LOCKED'&&rechecked.snapshot.current?encodeVkVideoStage(rechecked.snapshot.current):null;
     if(!row||!sameRow(row,before)||rechecked.kind!=='LOCKED'||!sameScope(rechecked.snapshot.scope,snapshot.scope)||
        rechecked.snapshot.nowMs<snapshot.nowMs||rechecked.snapshot.nowMs>=journal.leaseUntilMs||

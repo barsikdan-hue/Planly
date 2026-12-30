@@ -4,6 +4,8 @@ import type {AnalyticsCollectionStatus,AnalyticsDto,AnalyticsProvider} from '../
 import type {AnalyticsOwnerContext} from '../../lib/client/analytics-state';
 import {loadAnalytics} from '../../lib/client/planly-api';
 function collectionNotice(provider:AnalyticsProvider,status:AnalyticsCollectionStatus|undefined):string|null {
+  if(provider==='max'&&status==='AGENT_CAN_REQUEST')return 'Можно обновить просмотры своих публикаций после проверки текущих прав в MAX.';
+  if(provider==='max'&&status==='AGENT_BINDING_REQUIRED')return 'Подтверди подключение MAX и право администратора канала. Сохранённые измерения остаются доступны.';
   if(status==='OWNER_ONLY')return 'Обновление статистики доступно только владельцу Lentaro.';
   if(status==='NOT_CONFIGURED')return provider==='telegram'?'Сбор реакций Telegram не настроен.':provider==='vk'?'Сбор просмотров ВКонтакте не настроен.':'Сбор просмотров MAX не настроен.';
   if(provider==='vk'&&status==='DISABLED')return 'Сбор просмотров ВКонтакте пока выключен. Без подтверждённых наблюдений показываем прочерк, а не ноль.';

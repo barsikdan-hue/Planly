@@ -11,6 +11,8 @@
 // intent. This module is not a capability issuer, actual lease/CAS implementation
 // or proven provider parser.
 
+import { createHash } from 'node:crypto';
+
 export const VK_VIDEO_STAGE_POLICY = Object.freeze({
   maxMediaBytes: 20 * 1024 * 1024,
   maxStageMs: 10 * 60_000,
@@ -31,6 +33,11 @@ const scopeKeys = [
   'connectionGeneration','attempt','mediaId','mediaSha256','mediaBytes','contentFingerprint',
 ] as const satisfies readonly (keyof VkVideoScope)[];
 
+// A trusted consent source selects the exact locked base graph/title. Preserve
+// ordinary private scope bytes; visible scope instead commits the distinct
+// consent digest into the existing immutable contentFingerprint/J33 journal.
+export type VkVideoVisibilityConsent=Readonly<{kind:'OWNER_AUTHORIZED_VIDEO_VISIBLE';scope:VkVideoScope;videoTitleSha256:string;evidenceSha256:string;wallContractEvidenceSha256?:string}>;
+export type VkVideoVisibilityBinding=VkVideoVisibilityConsent&Readonly<{baseContentFingerprint:string}>;
 export type VkVideoAuthorization = Readonly<{
   scope: VkVideoScope; checkedAtMs: number; publicationStatus: 'PUBLISHING';
   publicationMode: 'live'; featureEnabled: true; appVideoApproved: true;
@@ -76,13 +83,13 @@ export type VkVideoStageFence = Readonly<{
 type BeginKind = 'BEGIN_ALLOCATION' | 'BEGIN_UPLOAD' | 'BEGIN_VIDEO_READ' | 'BEGIN_WALL' | 'BEGIN_WALL_READ';
 type ResultKind = 'ALLOCATION_RESULT' | 'UPLOAD_RESULT' | 'VIDEO_READ_RESULT' | 'WALL_RESULT' | 'WALL_READ_RESULT';
 export type VkVideoStageCommand =
-  | { kind: BeginKind; leaseId: unknown; authorization: unknown; uploadProof?: unknown }
-  | { kind: ResultKind; leaseId: unknown; evidence: unknown; authorization?: unknown }
+  | { kind: BeginKind; leaseId: unknown; authorization: unknown; uploadProof?: unknown; visibilityAuthorization?:unknown }
+  | { kind: ResultKind; leaseId: unknown; evidence: unknown; authorization?: unknown; visibilityAuthorization?:unknown }
   | { kind: 'STOP'; reason: StopReason }
   | { kind: 'EXPIRE' };
 
 type EffectFields =
-  | { kind: 'ALLOCATE'; groupId: number; wallpost: 0; autoPublish: 0 }
+  | { kind: 'ALLOCATE'; groupId: number; wallpost: 0; autoPublish: 0|1 }
   | { kind: 'UPLOAD'; ownerId: number; videoId: number; allocationNonce: string }
   | { kind: 'READ_VIDEO'; ownerId: number; videoId: number }
   | { kind: 'WALL_POST'; ownerId: number; fromGroup: 1; attachment: string }
@@ -131,6 +138,42 @@ function validScope(value: unknown): value is VkVideoScope {
 }
 function sameScope(a: VkVideoScope, b: unknown): boolean {
   return validScope(b) && scopeKeys.every(k => a[k] === b[k]);
+}
+function visibilityFingerprint(base:string,title:string,evidence:string,wallContract?:string):string {
+  return createHash('sha256').update(JSON.stringify(wallContract===undefined?['lentaro-vk-visible-scope-v1',base,title,evidence]:
+    ['lentaro-vk-visible-wall-scope-v1',base,title,evidence,wallContract])).digest('hex');
+}
+function visibilityRecord(raw:unknown,keys:readonly string[]) {
+  return snapshotFormattingRecord(raw,keys)??snapshotFormattingRecord(raw,[...keys,'wallContractEvidenceSha256']);
+}
+export function bindVkVideoVisibilityScope(base:VkVideoScope,videoTitleSha256:string,consent:unknown):VkVideoVisibilityBinding|null {
+  try{
+    const c=visibilityRecord(consent,['kind','scope','videoTitleSha256','evidenceSha256']);
+    const selected=c?snapshotFormattingRecord(c.scope,scopeKeys):null;
+    if(!validScope(base)||!matching(videoTitleSha256,hex64)||!c||!selected||
+       c.kind!=='OWNER_AUTHORIZED_VIDEO_VISIBLE'||!sameScope(base,selected)||c.videoTitleSha256!==videoTitleSha256||!matching(c.evidenceSha256,hex64)||
+       (Object.hasOwn(c,'wallContractEvidenceSha256')&&!matching(c.wallContractEvidenceSha256,hex64)))return null;
+    const wall=matching(c.wallContractEvidenceSha256,hex64)?c.wallContractEvidenceSha256:undefined;
+    const scope=Object.freeze({...base,contentFingerprint:visibilityFingerprint(base.contentFingerprint,videoTitleSha256,c.evidenceSha256,wall)});
+    return Object.freeze({kind:'OWNER_AUTHORIZED_VIDEO_VISIBLE',scope,baseContentFingerprint:base.contentFingerprint,videoTitleSha256,evidenceSha256:c.evidenceSha256,...(wall?{wallContractEvidenceSha256:wall}:{})});
+  }catch{return null;}
+}
+function validVisibilityBinding(scope:VkVideoScope,proof:unknown):proof is VkVideoVisibilityBinding {
+  try{
+    const p=visibilityRecord(proof,['kind','scope','baseContentFingerprint','videoTitleSha256','evidenceSha256']);
+    const selected=p?snapshotFormattingRecord(p.scope,scopeKeys):null;
+    return !!p&&!!selected&&p.kind==='OWNER_AUTHORIZED_VIDEO_VISIBLE'&&
+      sameScope(scope,selected)&&matching(p.baseContentFingerprint,hex64)&&matching(p.videoTitleSha256,hex64)&&matching(p.evidenceSha256,hex64)&&
+      (!Object.hasOwn(p,'wallContractEvidenceSha256')||matching(p.wallContractEvidenceSha256,hex64))&&
+      scope.contentFingerprint===visibilityFingerprint(p.baseContentFingerprint,p.videoTitleSha256,p.evidenceSha256,matching(p.wallContractEvidenceSha256,hex64)?p.wallContractEvidenceSha256:undefined);
+  }catch{return false;}
+}
+// A positive attachment observation is narrower than public playback. The
+// exact reviewed provider contract is committed to this visible scope, and
+// must remain current. A metadata shape without this proof cannot progress.
+function attachmentContract(scope:VkVideoScope,proof:unknown,e:Record<string,unknown>):boolean {
+  return validVisibilityBinding(scope,proof)&&matching(proof.wallContractEvidenceSha256,hex64)&&
+    e.contractEvidenceSha256===proof.wallContractEvidenceSha256&&matching(e.readinessEvidenceSha256,hex64)&&e.playbackVerified===false;
 }
 function authorized(scope: VkVideoScope, snapshot: unknown, now: number): boolean {
   const a = asRecord(snapshot);
@@ -240,13 +283,32 @@ function freezeStage(state: VkVideoStage): VkVideoStage {
     wall:state.wall===null?null:Object.freeze({...state.wall}),
   });
 }
-export function createVkVideoStage(scope: VkVideoScope, authorization: unknown, nowMs: number): VkVideoStage | null {
-  if(!validScope(scope)||!safeInt(nowMs)||!safeInt(nowMs+VK_VIDEO_STAGE_POLICY.maxStageMs)||!authorized(scope,authorization,nowMs))return null;
+function initialStage(scope:VkVideoScope,nowMs:number):VkVideoStage {
   return freezeStage({
     scope,phase:'PRECHECK',revision:0,createdAtMs:nowMs,updatedAtMs:nowMs,
     deadlineAtMs:nowMs+VK_VIDEO_STAGE_POLICY.maxStageMs,lease:null,nextReadAt:null,readAttempts:0,
     video:null,wall:null,uploadConfirmed:false,readyObserved:false,confirmedAtMs:null,reason:null,
   });
+}
+// Compatibility for the existing disposable model fixtures. Not the fresh
+// product claim path: those fixtures model a PUBLISHING snapshot explicitly.
+export function createVkVideoStage(scope: VkVideoScope, authorization: unknown, nowMs: number): VkVideoStage | null {
+  if(!validScope(scope)||!safeInt(nowMs)||!safeInt(nowMs+VK_VIDEO_STAGE_POLICY.maxStageMs)||!authorized(scope,authorization,nowMs))return null;
+  return initialStage(scope,nowMs);
+}
+// Real initial claim models the actual locked SCHEDULED/QUEUED attempt zero,
+// and proposes PRECHECK at next attempt=1. It grants NO send permission.
+// Storage must atomically CAS that same observed row and insert the stage.
+export type VkVideoFreshAuthorization = Readonly<Omit<VkVideoAuthorization,'publicationStatus'> & {
+  publicationStatus:'SCHEDULED'|'QUEUED'; priorAttempt:0;
+}>;
+export function createFreshVkVideoStage(scope:VkVideoScope,authorization:unknown,nowMs:number):VkVideoStage|null {
+  if(!validScope(scope)||scope.attempt!==1||!safeInt(nowMs)||!safeInt(nowMs+VK_VIDEO_STAGE_POLICY.maxStageMs))return null;
+  const a=asRecord(authorization);
+  if(!a||a.checkedAtMs!==nowMs||!sameScope(scope,a.scope)||a.priorAttempt!==0||
+    (a.publicationStatus!=='SCHEDULED'&&a.publicationStatus!=='QUEUED')||a.publicationMode!=='live'||
+    !positiveAuthority.every(k=>a[k]===true))return null;
+  return initialStage(scope,nowMs);
 }
 export function vkVideoStageFence(state: VkVideoStage): VkVideoStageFence {
   return Object.freeze({scope:frozenScope(state.scope),phase:state.phase,revision:state.revision,leaseId:state.lease?.id??null});
@@ -298,11 +360,13 @@ function begin(state: VkVideoStage, now: number, command: Extract<VkVideoStageCo
   if(now>=state.deadlineAtMs)return deny('EXPIRED');
   if(state.lease || !matching(command.leaseId,uuidV4))return deny('INVALID_LEASE');
   const id=command.leaseId;
+  const visibility=command.visibilityAuthorization;
+  if(visibility!==undefined&&(command.kind!=='BEGIN_ALLOCATION'||!validVisibilityBinding(state.scope,visibility)))return deny('AUTHORIZATION_REQUIRED');
   let phase:VkVideoPhase, effect:EffectFields, proofUntil=state.deadlineAtMs;
   switch(command.kind){
     case 'BEGIN_ALLOCATION':
       if(state.phase!=='PRECHECK')return deny('INVALID_TRANSITION');
-      phase='ALLOCATING';effect={kind:'ALLOCATE',groupId:state.scope.groupId,wallpost:0,autoPublish:0};break;
+      phase='ALLOCATING';effect={kind:'ALLOCATE',groupId:state.scope.groupId,wallpost:0,autoPublish:visibility===undefined?0:1};break;
     case 'BEGIN_UPLOAD':
       if(state.phase!=='ALLOCATED'||!state.video)return deny('INVALID_TRANSITION');
       if(!validUploadProof(state.video,command.uploadProof,now))return deny('UPLOAD_PROOF_REQUIRED');
@@ -358,9 +422,10 @@ function finish(state: VkVideoStage, now: number, command: Extract<VkVideoStageC
       const uncertain=state.phase==='UPLOAD_UNCERTAIN_READ_IN_FLIGHT';
       if(!e||!sameVideo(video,e))return stop(state,now,'REVIEW_REQUIRED','VIDEO_READ_UNVERIFIED');
       if(e.kind==='PROCESSING')return scheduleRead(state,now,uncertain?'UPLOAD_UNCERTAIN':'PROCESSING',VK_VIDEO_STAGE_POLICY.pollDelayMs);
-      // A positive exact-ID playback observation is supplied ONLY by a
-      // separately approved response parser; absence of processing is not proof.
-      if(e.kind!=='READY'||e.playbackVerified!==true)return stop(state,now,'REVIEW_REQUIRED','VIDEO_READ_UNVERIFIED');
+      // A positive exact-ID playback or scoped attachment observation is supplied ONLY by a
+      // separately approved response parser; absence of processing alone is not proof.
+      const attachmentReady=e.kind==='ATTACHMENT_READY'&&e.providerAttachmentReady===true&&e.visibilityConfirmed===true&&attachmentContract(state.scope,command.visibilityAuthorization,e);
+      if(!attachmentReady&&(e.kind!=='READY'||e.playbackVerified!==true))return stop(state,now,'REVIEW_REQUIRED','VIDEO_READ_UNVERIFIED');
       // Unknown upload may be inspected but cannot automatically become wall
       // work: positive playback alone does not establish exact upload outcome.
       if(uncertain)return stop(state,now,'REVIEW_REQUIRED','UPLOAD_UNCERTAIN',{readyObserved:true});
@@ -378,9 +443,10 @@ function finish(state: VkVideoStage, now: number, command: Extract<VkVideoStageC
     case 'WALL_READ_RESULT':
       if(state.phase!=='WALL_READBACK_IN_FLIGHT'||!video||!wall)return deny('INVALID_TRANSITION');
       if(!authorized(state.scope,command.authorization,now))return deny('AUTHORIZATION_REQUIRED');
-      if(!e||e.kind!=='VERIFIED'||e.ownerId!==wall.ownerId||e.postId!==wall.postId||e.fromId!==wall.ownerId||
+      const attachmentConfirmed=!!e&&e.kind==='WALL_ATTACHMENT_CONFIRMED'&&e.captionMatches===true&&attachmentContract(state.scope,command.visibilityAuthorization,e);
+      if(!e||(!attachmentConfirmed&&(e.kind!=='VERIFIED'||e.playbackVerified!==true))||e.ownerId!==wall.ownerId||e.postId!==wall.postId||e.fromId!==wall.ownerId||
         e.attachmentOwnerId!==video.ownerId||e.attachmentVideoId!==video.videoId||
-        e.exactlyOneExpectedVideo!==true||e.playbackVerified!==true)
+        e.exactlyOneExpectedVideo!==true)
         return stop(state,now,'REVIEW_REQUIRED','WALL_READ_UNVERIFIED');
       return apply(state,now,{phase:'PUBLISHED',lease:null,confirmedAtMs:now});
     default:return deny('INVALID_TRANSITION');
@@ -433,8 +499,9 @@ function snapshotFormattingRecord(value:unknown,keys:readonly string[]):Readonly
 // Formatting validation only. A matching in-flight stage/fence does NOT show
 // that this caller owns the known commit, an external grant, or any send right.
 // Return only the checked kind, never the original, potentially mutable object.
-export function checkedVkVideoEffectKindForFormatting(state:VkVideoStage,effect:unknown,now:number):LeaseKind|null {
+export function checkedVkVideoEffectKindForFormatting(state:VkVideoStage,effect:unknown,now:number,visibilityAuthorization?:unknown):LeaseKind|null {
   if(!validState(state)||!safeInt(now)||now<state.updatedAtMs||now>=state.deadlineAtMs||!state.lease||now>=state.lease.untilMs)return null;
+  if(visibilityAuthorization!==undefined&&!validVisibilityBinding(state.scope,visibilityAuthorization))return null;
   const kind=state.lease.kind;
   const fields:Readonly<Record<LeaseKind,readonly string[]>>={
     ALLOCATE:['groupId','wallpost','autoPublish'],
@@ -450,7 +517,7 @@ export function checkedVkVideoEffectKindForFormatting(state:VkVideoStage,effect:
   if(!fence||!scope||!matchesFence(state,{...fence,scope}))return null;
   let matches=false;
   switch(kind){
-    case 'ALLOCATE':matches=e.groupId===state.scope.groupId&&e.wallpost===0&&e.autoPublish===0;break;
+    case 'ALLOCATE':matches=e.groupId===state.scope.groupId&&e.wallpost===0&&e.autoPublish===(visibilityAuthorization===undefined?0:1);break;
     case 'UPLOAD':matches=!!state.video&&sameVideo(state.video,e)&&e.allocationNonce===state.video.allocationNonce;break;
     case 'READ_VIDEO':matches=!!state.video&&sameVideo(state.video,e);break;
     case 'WALL_POST':matches=!!state.video&&e.ownerId===-state.scope.groupId&&e.fromGroup===1&&e.attachment==='video'+state.video.ownerId+'_'+state.video.videoId;break;

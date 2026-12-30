@@ -32,10 +32,12 @@ import { libraryRecoveryStorage, libraryEditorFields, readLibraryEditorRecovery,
     clearSavedLibraryEditorRecovery, discardLibraryEditorRecovery, restoreLibraryEditorRecovery,
     type LibraryEditorFields, type LibraryEditorSnapshot } from '@/lib/client/library-editor-recovery';
 import { completePendingCreation, readPendingCreation, submitPendingCreation, type CreationIntent } from '@/lib/client/pending-creation';
+import { composerVkVideo, type VkVideoAction } from '@/lib/client/vk-video-editor';
+import { orderedPostMedia } from '@/lib/post-media';
 import { readLibraryCreationAttempt, writeLibraryCreationAttempt, clearLibraryCreationAttempt, type LibraryCreationAttempt } from '@/lib/client/library-creation-attempt';
 import { canonicalLibraryCreateInput } from '@/lib/contracts/library';
 import { SocialIcon, StatusBadge, Action, dateLabel } from './common';
-import { blankPost, validatePost, movePost, hasMixedSchedule, networkNames, publicationLabel, targetLabel, notificationPosts, fromServerPost, toSavePostInput, toPublishNowInput, hasPendingPublications, type ComposerPostInput, type Post, type Media, type Network, type Status } from '@/lib/planner';
+import { blankPost, validatePost, movePost, hasMixedSchedule, networkNames, publicationLabel, isDatedDraft, targetLabel, notificationPosts, fromServerPost, toSavePostInput, toPublishNowInput, hasPendingPublications, type ComposerPostInput, type Post, type Media, type Network, type Status } from '@/lib/planner';
 import {isSocialAccountUsable, type SocialAccountDto, type SocialConnectionAction} from '@/lib/contracts/planner';
 import {beginSocialConnection, changeSocialConnection, validatedSocialConnectionLaunch} from '@/lib/client/planly-api';
 import type { CreateLibraryItemInput, LibraryItemDto } from '@/lib/contracts/library';
@@ -685,14 +687,20 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
         if (draftRef.current.id === id) setDraft(current => ({ ...current, editBlockedReason: error.message }));
     };
 
-    const withDisplayedVkDestination = (input: ComposerPostInput): ComposerPostInput => {
+    const withDisplayedVkDestination = (input: ComposerPostInput, post: Post, vkVideoAction?: VkVideoAction): ComposerPostInput => {
         if (input.status !== 'READY' || !input.targets.some(target => target.provider === 'vk')) return input;
+        const vkAccounts = data.socialAccounts.filter(account => account.provider === 'vk' && isSocialAccountUsable(account));
+        const selected = vkAccounts.length === 1 ? vkAccounts[0] : undefined;
         const destination = data.socialAccounts.find(account => account.provider === 'vk')?.providerAccountId;
         if (!destination) throw new Error('Подключи сообщество VK в разделе «Соцсети».');
-        return { ...input, expectedVkDestinationId: destination };
+        if (vkVideoAction) {
+            const current = composerVkVideo(post, orderedPostMedia(post.mediaIds, data.media), selected);
+            if (current.action !== vkVideoAction || selected?.providerAccountId !== destination) throw new Error('Возможность публикации видео VK изменилась. Проверь медиа и подключение, затем подтверди отправку заново.');
+        }
+        return { ...input, expectedVkDestinationId: destination, ...(vkVideoAction ? { vkVideoAction, ...(post.title!==undefined?{title:post.title}:{}) } : {}) };
     };
 
-    const save = async (post: Post, status: Status) => {
+    const save = async (post: Post, status: Status, vkVideoAction?: VkVideoAction) => {
         const context=ownerContext;
         if (!isOwnerCurrent(ownerContext)) return;
         if (saveLock.current || hasPendingComposerUpload()) return;
@@ -706,7 +714,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
         const revision = editorRevision.current;
         const token = editorToken.current;
         try {
-            const result = await submitEditor(post, () => withDisplayedVkDestination(toSavePostInput(post, status)), status, token);
+            const result = await submitEditor(post, () => withDisplayedVkDestination(toSavePostInput(post, status), post, status === 'scheduled' ? vkVideoAction : undefined), status==='draft'&&post.draftCalendarDate===true?'dated-draft':status, token);
             if(!isOwnerCurrent(context))return;
             const saved = fromServerPost(result.saved);
             setData(current => ({ ...current, posts: current.posts.some(item => item.id === saved.id) ? current.posts.map(item => item.id === saved.id ? saved : item) : [saved, ...current.posts] }));
@@ -714,11 +722,12 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
             await refreshSourceLibrary(post, result);
             if(!isOwnerCurrent(context))return;
             if (result.updateError) throw result.updateError;
+            const savedDatedDraft = isDatedDraft(saved);
             if (cleared && view !== 'dashboard') {
                 setQuery('');
-                navigate('content/publications');
+                if(!savedDatedDraft||view!=='calendar')navigate(savedDatedDraft?'calendar':'content/publications');
             }
-            toast.success(result.belongsToEditor ? (status === 'draft' ? 'Черновик сохранён' : 'Расписание сохранено') : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
+            toast.success(result.belongsToEditor ? (status === 'draft' ? savedDatedDraft ? 'Черновик с датой сохранён в календаре. Автоматической отправки не будет.' : 'Черновик сохранён' : 'Расписание сохранено') : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
         } catch (error) {
             if(!isOwnerCurrent(context))return;
             noteEditConflict(post, error);
@@ -900,6 +909,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
     };
 
     const reschedule = async (post: Post, date: string, time: string) => {
+        if(post.status==='draft'||post.planOnly){toast.error('Измени дату черновика в редакторе и сохрани его без отправки.');return;}
         if (creationPending) { toast.error('Сначала повтори предыдущее сохранение, чтобы восстановить его результат.'); return; }
         const blockedReason = editBlockedReasonFor(post);
         if (blockedReason) { toast.error(blockedReason); return; }
@@ -1089,7 +1099,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
 
     const failedPosts = notificationPosts(data.posts);
     const details = data.posts.find(p => p.id === detailId);
-    const publishNow = async(post:Post)=>{
+    const publishNow = async(post:Post,vkVideoAction?:VkVideoAction)=>{
         const context=ownerContext;
         if (!isOwnerCurrent(ownerContext)) return;
         if (saveLock.current || hasPendingComposerUpload()) return;
@@ -1103,7 +1113,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
         const revision = editorRevision.current;
         const token = editorToken.current;
         try {
-            const result=await submitEditor(post,()=>withDisplayedVkDestination(toPublishNowInput(post)),'now',token);
+            const result=await submitEditor(post,()=>withDisplayedVkDestination(toPublishNowInput(post),post,vkVideoAction),'now',token);
             if(!isOwnerCurrent(context))return;
             const saved=fromServerPost(result.saved);
             setData(current=>({...current,posts:current.posts.some(item=>item.id===saved.id) ? current.posts.map(item=>item.id===saved.id ? saved : item) : [saved,...current.posts]}));
@@ -1112,7 +1122,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
             if(!isOwnerCurrent(context))return;
             if (result.updateError) throw result.updateError;
             if (cleared) navigate('content/publications');
-            toast.success(result.belongsToEditor ? 'Пост передан в очередь. Ждём подтверждения площадки.' : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
+            toast.success(result.belongsToEditor ? (vkVideoAction || result.pending?.input.vkVideoAction ? 'Запрос сохранён. Статус видео и записи на стене смотри в карточке публикации.' : 'Пост передан в очередь. Ждём подтверждения площадки.') : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
         } catch(error) {if(isOwnerCurrent(context)){noteEditConflict(post, error); toast.error(errorMessage(error,'Не удалось отправить пост в очередь.'));}}
         finally {if(isOwnerCurrent(context)){saveLock.current=false;setSaveBusy(false);}}
     };
@@ -1136,6 +1146,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
                 return;
             }
             if (pending.intent === 'now') await publishNow(draftRef.current);
+            else if(pending.intent==='dated-draft')await save({...draftRef.current,draftCalendarDate:true},'draft');
             else await save(draftRef.current, pending.intent);
         } catch (error) { if (isOwnerCurrent(context)) toast.error(errorMessage(error, 'Не удалось восстановить сохранение.')); }
     };
@@ -1156,8 +1167,8 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
                 batch.context.generation === composerContext.generation && batch.context.token === composerContext.token),
             addFiles: (files: FileList | File[]) => uploadComposerEditor(files, composerContext),
         },
-        save: (post: Post, status: Status) => { if (isCurrentComposerEditor(composerContext)) return save(post, status); },
-        publishNow: (post: Post) => { if (isCurrentComposerEditor(composerContext)) return publishNow(post); },
+        save: (post: Post, status: Status, vkVideoAction?: VkVideoAction) => { if (isCurrentComposerEditor(composerContext)) return save(post, status, vkVideoAction); },
+        publishNow: (post: Post, vkVideoAction?: VkVideoAction) => { if (isCurrentComposerEditor(composerContext)) return publishNow(post, vkVideoAction); },
         saving: saveBusy, accounts, previewAccounts: data.socialAccounts, vkAccount: data.socialAccounts.find(account => account.provider === 'vk'),
         editBlockedReason: editorBlockedReason, duplicatePost: () => duplicatePost(draftRef.current, true) };
 

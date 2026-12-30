@@ -5,6 +5,7 @@ import { accountActionTokens, accountMailOutbox, users } from '../../../db/schem
 import type { MailTransport } from '../../contracts/account.ts';
 import { readAccountMailKey } from './account-config.ts';
 import { openAccountMail } from './mail-envelope.ts';
+import { isReservedSyntheticEmail } from './accept-synthetic-enrollment.ts';
 
 type Summary = { sent: number; failed: number; unknown: number };
 type Options = {
@@ -55,6 +56,12 @@ async function startClaim(row: MailRow, options: Options) {
     if (!user || !token || !mail.envelope || token.consumedAt || token.expiresAt <= now ||
         mail.expiresAt <= now || !mail.leaseUntil || mail.leaseUntil <= now ||
         createHash('sha256').update(user.email.trim().toLowerCase()).digest('hex') !== mail.recipientHash) {
+      await tx.update(accountMailOutbox).set(terminal('INVALIDATED', now)).where(activeClaim(row));
+      return undefined;
+    }
+    // Reserved accept synthetic mail must never leave the process, even if a
+    // worker is mistakenly started or the temporary gate has since expired.
+    if (isReservedSyntheticEmail(user.email)) {
       await tx.update(accountMailOutbox).set(terminal('INVALIDATED', now)).where(activeClaim(row));
       return undefined;
     }

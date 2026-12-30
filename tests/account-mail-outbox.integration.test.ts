@@ -1,13 +1,14 @@
 import './helpers/require-disposable-fixture.ts';
 import { testEvidence } from './helpers/legal-fixture.ts';
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { eq, inArray } from 'drizzle-orm';
 import { closeDb, getDb } from '../db/index.ts';
-import { accountMailOutbox, users } from '../db/schema.ts';
+import { accountActionTokens, accountMailOutbox, users } from '../db/schema.ts';
 import { registerAccount } from '../lib/server/auth/account-actions.ts';
 import { dispatchAccountMailBatch } from '../lib/server/auth/mail-outbox.ts';
+import { sealAccountMail } from '../lib/server/auth/mail-envelope.ts';
 
 test('outbox claims once, clears terminal payloads and does not replay uncertain sends', async () => {
   const url = new URL(process.env.DATABASE_URL ?? '');
@@ -68,4 +69,29 @@ test('outbox claims once, clears terminal payloads and does not replay uncertain
     await db.delete(users).where(inArray(users.email, emails));
     await closeDb();
   }
+});
+
+test('a reserved accept synthetic recipient never reaches worker transport even if its envelope is otherwise valid and pilot OFF', async () => {
+  const url=new URL(process.env.DATABASE_URL??'');
+  assert.ok(['127.0.0.1','localhost'].includes(url.hostname)&&url.pathname==='/planly_test');
+  const db=getDb(), key=randomBytes(32), id=randomUUID(), tokenId=randomUUID(), mailId=randomUUID();
+  const email='lentaro-qa-'+randomBytes(16).toString('hex')+'@example.test', token=randomBytes(32).toString('base64url');
+  const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
+  const expiresAt=new Date(Date.now()+60_000), createdAt=new Date('2000-01-01T00:00:00Z');
+  try {
+    await db.insert(users).values({id,email,displayName:'Synthetic fixture',role:'USER',accessState:'ACTIVE',authInitialized:true});
+    await db.insert(accountActionTokens).values({id:tokenId,userId:id,purpose:'VERIFY_EMAIL',tokenHash:hash(token),expiresAt,createdAt});
+    const envelope=sealAccountMail({id:mailId,to:email,subject:'Synthetic',text:'Synthetic\nhttps://accept.lentaro.ru/verify-email#token='+token},
+      {userId:id,tokenId,purpose:'VERIFY_EMAIL',recipientHash:hash(email),expiresAt:expiresAt.toISOString()},key);
+    await db.insert(accountMailOutbox).values({id:mailId,userId:id,tokenId,purpose:'VERIFY_EMAIL',recipientHash:hash(email),
+      expiresAt,envelope,keyVersion:'1',createdAt,updatedAt:createdAt});
+    let externalCalls=0, keysOpened=0;
+    const r=await dispatchAccountMailBatch({limit:1,now:()=>new Date(),resolveKey:()=>{keysOpened++;return key;},transport:{
+      async send(){externalCalls++;return 'ACCEPTED';},
+    }});
+    assert.equal(externalCalls,0);assert.equal(keysOpened,0);assert.deepEqual(r,{sent:0,failed:0,unknown:0});
+    const [row]=await db.select({status:accountMailOutbox.status,envelope:accountMailOutbox.envelope,attempts:accountMailOutbox.attempts})
+      .from(accountMailOutbox).where(eq(accountMailOutbox.id,mailId));
+    assert.deepEqual(row,{status:'INVALIDATED',envelope:null,attempts:1});
+  } finally { await db.delete(users).where(eq(users.id,id));await closeDb(); }
 });

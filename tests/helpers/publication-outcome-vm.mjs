@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { stripTypeScriptTypes } from 'node:module';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 const source = path => readFile(new URL(`../../${path}`, import.meta.url), 'utf8');
@@ -65,12 +66,15 @@ async function fixture({initial='SCHEDULED',pauseObserver=false,registered=false
   function stub(spec,values){if(modules.has(spec))return modules.get(spec);const m=new vm.SyntheticModule(Object.keys(values),function(){for(const [k,v] of Object.entries(values))this.setExport(k,v);},{context:ctx,identifier:spec});modules.set(spec,m);return m;}
   async function load(path,deps){const m=new vm.SourceTextModule(stripTypeScriptTypes(await source(path),{mode:'strip'}),{context:ctx,identifier:path,importModuleDynamically:never});await m.link(spec=>{assert.ok(Object.hasOwn(deps,spec),'Unexpected import: '+spec);return deps[spec] instanceof vm.Module?deps[spec]:stub(spec,deps[spec]);});await m.evaluate();return m;}
   const interlock=await load('lib/server/publication-interlock.ts',{});
+  // Use the real pure route/model, not a fixture that forces legacy dispatch.
+  const stageMachine=await load('lib/server/vk-video/stage-machine.ts',{'node:crypto':{createHash}});
+  const vkVideoRuntimeShell=await load('lib/server/vk-video/runtime-shell.ts',{'./stage-machine.ts':stageMachine});
   function resolver(){if(blockBeforeStart)ctx.process.env.LENTARO_PUBLICATION_MODE='blocked';return {provider:'TELEGRAM',publish(){senderCalls++;started.resolve();return sender.promise;}};}
   const registry=registered?resolver:never;
   const handoff=async (start,check)=>{if(check&&!await check(memory.db))return null;return {outcome:start().then(value=>({ok:true,value}),error=>({ok:false,error}))};};
   // This existing B13A fixture is Telegram-only with no staged rows.
   const legacyGuard={legacyStagePresent:async()=>false,lockLegacyVkStageFree:never};
-  const deps={'../vk-video/legacy-stage-guard.ts':legacyGuard,'../publication-interlock.ts':interlock,'drizzle-orm':drizzle,'../../../db/index.ts':{getDb:()=>memory.db},'../../../db/schema.ts':schema,
+  const deps={'../vk-video/runtime-shell.ts':vkVideoRuntimeShell,'../vk-video/legacy-stage-guard.ts':legacyGuard,'../publication-interlock.ts':interlock,'drizzle-orm':drizzle,'../../../db/index.ts':{getDb:()=>memory.db},'../../../db/schema.ts':schema,
     '../connectors/registry.ts':{resolveConnector:registry},'../storage.ts':{readMediaObjectBytes:never},'../auth/access.ts':{beginOwnerProviderHandoff:(_id,start,check)=>handoff(start,check),hasOwnerProviderAccess:async()=>owner},
     '../social-connections/publication-authorization.ts':{observePublicationAuthorization:async()=>{authorizationReads++;return personalAccess?{fixture:true}:null;},beginVerifiedProviderHandoff:(_observed,_input,start,_now,check)=>handoff(start,check),markObservedConnectionError:async()=>{authWrites++;}},
     '../auth/manual-access.ts':{hasCurrentManualAccess:async()=>{accessReads++;return manualAccess;}},'../vk/agent-access.ts':{beginVkAgentHandoff:never,vkAgentConnectionsEnabled:()=>false},'../auth/account-config.ts':{readM2Features:()=>({kind:'M2'})},'../billing/access.ts':{BillingWriteDenied:class extends Error{},requireBillingWrite:async()=>{billingChecks++;}}};

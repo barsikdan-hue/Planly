@@ -15,7 +15,7 @@ export async function analyticsCohort(userId:string,query:AnalyticsQuery,now:Dat
   return getDb().select({publication:publications,account:socialAccounts,metric:publicationMetrics,text:sql<string>`left(coalesce(${postTargets.textOverride},${posts.baseText}),200)`}).from(publications)
     .innerJoin(posts,eq(posts.id,publications.postId)).innerJoin(postTargets,eq(postTargets.id,publications.postTargetId))
     .innerJoin(socialAccounts,eq(socialAccounts.id,postTargets.socialAccountId)).leftJoin(publicationMetrics,eq(publicationMetrics.publicationId,publications.id))
-    .where(and(eq(publications.userId,userId),eq(posts.userId,userId),eq(socialAccounts.userId,userId),eq(publications.provider,providerFor(query.provider)),query.provider==='vk'?eq(socialAccounts.provider,'VK'):undefined,query.provider==='vk'?eq(postTargets.postId,publications.postId):undefined,eq(publications.status,'PUBLISHED'),gte(publications.publishedAt,window.from),lte(publications.publishedAt,window.through)));
+    .where(and(eq(publications.userId,userId),eq(posts.userId,userId),eq(socialAccounts.userId,userId),eq(publications.provider,providerFor(query.provider)),query.provider==='vk'?eq(socialAccounts.provider,'VK'):query.provider==='max'?eq(socialAccounts.provider,'MAX'):undefined,query.provider==='vk'||query.provider==='max'?eq(postTargets.postId,publications.postId):undefined,eq(publications.status,'PUBLISHED'),gte(publications.publishedAt,window.from),lte(publications.publishedAt,window.through)));
 }
 export function publicationIdentity(publication:typeof publications.$inferSelect): {remoteId:string;destinationId:string|null} | null {
   const raw=publication.providerRemoteId;
@@ -37,7 +37,7 @@ export async function listAnalytics(userId:string,query:AnalyticsQuery,now:Date)
   const cohort=await analyticsCohort(userId,query,now);
   const rows=cohort.map(({publication,metric,text})=>{
     const identity=publicationIdentity(publication);
-    const metricMatches=!!identity&&!!metric&&metric.remoteMessageId===identity.remoteId&&(!identity.destinationId||metric.destinationId===identity.destinationId)&&metric.metric===metricFor(providerFor(query.provider))&&(query.provider!=='vk'||metric.source==='VK_WALL_POST');
+    const metricMatches=!!identity&&!!metric&&metric.remoteMessageId===identity.remoteId&&(!identity.destinationId||metric.destinationId===identity.destinationId)&&metric.metric===metricFor(providerFor(query.provider))&&(query.provider!=='vk'||metric.source==='VK_WALL_POST')&&(query.provider!=='max'||metric.source==='MAX_MESSAGE');
     const value=metricMatches&&isCount(metric?.value)?metric.value:null;
     const observedAt=value!==null&&metric?.observedAt?metric.observedAt.toISOString():null;
     const coverage:MetricObservation['coverage']=value!==null?'AVAILABLE':!identity||(query.provider!=='max'&&!identity.destinationId)?'IDENTITY_UNPROVEN':metricMatches?metric!.coverage:'NO_DATA';
@@ -67,7 +67,10 @@ export async function saveObservation(tx:AnalyticsTx,input:OwnedObservation):Pro
 }
 export type CollectionResult = Omit<OwnedObservation,'value'|'observedAt'|'providerEventAt'|'updateId'> & {coverage:MetricObservation['coverage'];value:number|null;error:AnalyticsError|null};
 export async function saveCollectionResult(input:CollectionResult,now:Date):Promise<boolean> {
-  return getDb().transaction(async tx=>{
+  return getDb().transaction(tx=>saveCollectionResultInTransaction(tx,input,now));
+}
+// Caller must have admitted the exact owned observation in this transaction.
+export async function saveCollectionResultInTransaction(tx:AnalyticsTx,input:CollectionResult,now:Date):Promise<boolean> {
     if(input.value!==null&&!input.error)return saveObservation(tx,{...input,value:input.value,observedAt:now,providerEventAt:null,updateId:null});
     const row=await lockOwned(tx,input);if(!row)return false;
     const values={publicationId:input.publicationId,remoteMessageId:input.remoteMessageId,destinationId:input.destinationId,metric:input.metric,source:sourceFor(row.publication.provider),coverage:input.coverage,collectionError:input.error,attemptedAt:now,nextAttemptAt:new Date(now.getTime()+900000)};
@@ -77,5 +80,4 @@ export async function saveCollectionResult(input:CollectionResult,now:Date):Prom
       ...(input.error?{}:{coverage:sql`case when ${publicationMetrics.value} is null then ${input.coverage} else ${publicationMetrics.coverage} end`}),
       collectionError:input.error,attemptedAt:now,nextAttemptAt:values.nextAttemptAt,
     }});return true;
-  });
 }

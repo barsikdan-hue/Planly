@@ -151,3 +151,18 @@ test('updatePost ignores source options and preserves the immutable original sou
   assert.equal((await getDb().select().from(posts).where(eq(posts.id, created.id)))[0].sourceLibraryItemId, 'posts-original-source');
   assert.equal((await getDb().select().from(libraryItems)).find(item => item.id === 'posts-other-source')?.status, 'READY');
 });
+
+
+test('ordinary owned date-only DRAFT persists and edits a date without any queue or publication even when dispatch is blocked',async()=>{
+  const previous=process.env.LENTARO_PUBLICATION_MODE;process.env.LENTARO_PUBLICATION_MODE='blocked';
+  const db=getDb();const at='2030-01-02T07:00:00.000Z',later='2030-01-02T08:00:00.000Z';let mirrored=0;
+  const options={mirrorQueue:async(changes:import('../lib/server/publications.ts').PublicationQueueChange[])=>{mirrored+=changes.length;}};
+  const input={status:'DRAFT' as const,baseText:'Date-only fixture',mediaIds:[],targets:[{provider:'telegram' as const,textOverride:null,scheduledAt:at}]};
+  try{
+    const created=await createPost(ownerA,input,options);assert.equal(created.status,'DRAFT');assert.equal(created.planOnly,undefined);assert.equal(created.targets[0].scheduledAt,at);assert.equal(created.targets[0].publication,null);
+    assert.deepEqual(await listPlannerPosts(ownerB),[]);await assert.rejects(updatePost(ownerB,created.id,input,options));
+    const changed=await updatePost(ownerA,created.id,{...input,expectedSchedule:[{provider:'telegram',scheduledAt:at}],targets:[{...input.targets[0],scheduledAt:later}]},options);
+    assert.equal(changed.status,'DRAFT');assert.equal(changed.targets[0].scheduledAt,later);assert.equal(changed.targets[0].publication,null);
+    assert.deepEqual(await db.select().from(publications).where(eq(publications.postId,created.id)),[]);assert.equal(mirrored,0);
+  }finally{if(previous===undefined)delete process.env.LENTARO_PUBLICATION_MODE;else process.env.LENTARO_PUBLICATION_MODE=previous;}
+});

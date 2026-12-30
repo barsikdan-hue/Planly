@@ -70,3 +70,17 @@ test('a definitive MAX channel classification replaces missing coverage but not 
   const [retry]=await getDb().select().from(publicationMetrics).where(eq(publicationMetrics.publicationId,'group'));
   assert.deepEqual([retry.coverage,retry.collectionError],['UNSUPPORTED','UNAVAILABLE']);
 });
+
+test('MAX cohort rejects a corrupt foreign target override, non-MAX target account and mismatched metric source',async()=>{
+  await analyticsPublication('own');await analyticsPublication('foreign',{owner:'b'});
+  await getDb().update(postTargets).set({socialAccountId:'a-MAX',textOverride:'foreign secret fixture'}).where(eq(postTargets.id,'t-foreign'));
+  await getDb().update(publications).set({postTargetId:'t-foreign'}).where(eq(publications.id,'own'));
+  const corrupt=await listAnalytics('a',query,now);assert.equal(corrupt.eligibleCount,0);assert.doesNotMatch(JSON.stringify(corrupt),/foreign secret fixture/);
+  await getDb().update(publications).set({postTargetId:'t-own'}).where(eq(publications.id,'own'));
+  await getDb().update(socialAccounts).set({provider:'VK'}).where(eq(socialAccounts.id,'a-MAX'));assert.equal((await listAnalytics('a',query,now)).eligibleCount,0);
+  await getDb().update(socialAccounts).set({provider:'MAX'}).where(eq(socialAccounts.id,'a-MAX'));
+  await getDb().insert(publicationMetrics).values({publicationId:'own',remoteMessageId:'mid_42',destinationId:'123',metric:'views',source:'VK_WALL_POST',value:0,coverage:'AVAILABLE',observedAt:now});
+  const wrong=await listAnalytics('a',query,now);assert.equal(wrong.total,null);assert.equal(wrong.observedCount,0);
+  await getDb().update(publicationMetrics).set({source:'MAX_MESSAGE'}).where(eq(publicationMetrics.publicationId,'own'));
+  const measured=await listAnalytics('a',query,now);assert.equal(measured.total,0);assert.equal(measured.observedCount,1);
+});

@@ -18,7 +18,7 @@ export function findAll(node, predicate, output = []) {
   for (const child of Array.isArray(children) ? children : [children]) findAll(child, predicate, output);
   return output;
 }
-export function mountEditor({ cache = memoryStorage(), posts = [], media = [], libraryItems = [], view = 'create', mutation } = {}) {
+export function mountEditor({ cache = memoryStorage(), posts = [], media = [], libraryItems = [], view = 'create', mutation, socialAccounts = [{ id: 'tg', provider: 'telegram', enabled: true, connectionStatus: 'CONNECTED' }] } = {}) {
   const requests = [], handlers = new Map();
   globalThis.window = { sessionStorage: cache, location: { hash: `#${view}`, assign() {} }, history: { replaceState() {} },
     scrollTo() {}, confirm() { return true; }, addEventListener(name, callback) { handlers.set(name, callback); },
@@ -26,7 +26,7 @@ export function mountEditor({ cache = memoryStorage(), posts = [], media = [], l
   globalThis.document = { hidden: false };
   globalThis.fetch = async (url, init) => {
     if (url === '/api/bootstrap') return Response.json({ profile: { id: 'owner', displayName: 'Owner' }, posts, media, libraryItems,
-      socialAccounts: [{ id: 'tg', provider: 'telegram', enabled: true, connectionStatus: 'CONNECTED' }] });
+      socialAccounts });
     const request = { url, method: init?.method, key: new Headers(init?.headers).get('idempotency-key'), body: init?.body && JSON.parse(init.body) };
     requests.push(request);
     if (!mutation) throw Error('Mode toggle/reload must not mutate server data');

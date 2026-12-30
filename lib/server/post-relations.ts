@@ -3,6 +3,7 @@ import { getDb } from '../../db/index.ts';
 import { mediaAssets, socialAccounts } from '../../db/schema.ts';
 import { toDbProvider, type SavePostInput } from '../contracts/planner.ts';
 import { PublicationContentError, validatePublicationContent, type PublicationMediaMetadata } from '../publication-content.ts';
+import { combinedVkConsentRequired, currentCombinedVkContract, isVkCombinedDatedDraft, validateExplicitVkCombinedInput } from './vk-video/action-admission.ts';
 
 export class VkDestinationChangedError extends Error {
   constructor() {
@@ -24,8 +25,13 @@ export async function validatePostRelations(
     media = rows;
   }
 
+  validateExplicitVkCombinedInput(input,media);
   for (const target of input.targets) {
     if (!target.scheduledAt) continue;
+    if(target.provider==='vk'&&input.vkVideoAction==='VIDEO_AND_WALL')continue; // separately exact validated above
+    // Date-only owned DRAFT: same bounded MP4, no approval or publication work.
+    if(isVkCombinedDatedDraft(input,target,media)&&currentCombinedVkContract())continue;
+    if(target.provider==='vk'&&input.status==='READY'&&media.some(asset=>asset.mimeType==='video/mp4')&&currentCombinedVkContract())combinedVkConsentRequired();
     const issue = validatePublicationContent(toDbProvider(target.provider), target.textOverride ?? input.baseText, media);
     if (issue) throw new PublicationContentError(issue);
   }

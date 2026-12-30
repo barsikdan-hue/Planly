@@ -1148,3 +1148,153 @@ test('native exact response review persists original reservation identity withou
     }
   }finally{await cleanOwnedFixtures();}
 });
+
+// Product-shell storage tests. Same admitted disposable DB; the proof object
+// is fixture-only. No runtime grant issuer, transport or real publication.
+test('native fresh runtime claim requires actual SCHEDULED/QUEUED state and atomically claims attempt one',async()=>{
+  const runtime=await import('../lib/server/vk-video/stage-repository.ts');
+  try{
+    const g=await seed();
+    const first=await bounded(async tx=>{
+      const lock=await lockFreshVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const fresh=runtime.readVkVideoFreshClaimContext(tx,lock.snapshot);assert.equal(fresh?.publicationStatus,'SCHEDULED');assert.equal(fresh?.priorAttempt,0);
+      const a={...fresh,publicationStatus:'PUBLISHING',publicationMode:'live',featureEnabled:true,appVideoApproved:true,videoGrantVerified:true,communityControlVerified:true,connectionVerified:true,manualAccessAllowed:true,billingAccessAllowed:true,mediaVerified:true};
+      return runtime.persistFreshVkVideoStageClaim(tx,lock.snapshot,a);
+    });
+    assert.deepEqual(first,{kind:'HOLD',code:'AUTHORIZATION_REQUIRED'});assert.equal(await rawStage(g),undefined);assert.equal((await rowsFor(g)).pub[0].attemptCount,0);
+    const claimed=await bounded(async tx=>{
+      const lock=await lockFreshVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const fresh=runtime.readVkVideoFreshClaimContext(tx,lock.snapshot);assert.ok(fresh);
+      const a={...fresh,publicationMode:'live',featureEnabled:true,appVideoApproved:true,videoGrantVerified:true,communityControlVerified:true,connectionVerified:true,manualAccessAllowed:true,billingAccessAllowed:true,mediaVerified:true};
+      return runtime.persistFreshVkVideoStageClaim(tx,lock.snapshot,a);
+    });
+    assert.deepEqual(claimed,{kind:'STAGED',phase:'PRECHECK',revision:0});assert.equal((await rowsFor(g)).pub[0].status,'PUBLISHING');assert.equal((await rowsFor(g)).pub[0].attemptCount,1);assert.equal((await intents(g)).length,0);
+    assert.equal((await bounded(tx=>lockFreshVkVideoStageGraph(tx,ref(g)))).kind,'HOLD');
+  }finally{await cleanOwnedFixtures();}
+});
+test('native original-only quarantine survives owner block, settles terminal and retains late allocation journal without retry',async()=>{
+  const runtime=await import('../lib/server/vk-video/stage-repository.ts');
+  try{
+    const g=await seed(),pre=await start(g),a=await move(g,pre,beginAllocation()),original=fixtureOriginal(a);assert.equal(a.phase,'ALLOCATING');
+    await bounded(tx=>tx.update(users).set({accessState:'BLOCKED'}).where(eq(users.id,g.userId)));
+    assert.equal((await bounded(tx=>lockVkVideoStageGraph(tx,ref(g)))).kind,'HOLD');
+    assert.equal((await bounded(tx=>runtime.quarantineOriginalVkVideoStage(tx,g.publicationId,'AUTHORIZATION_CHANGED'))).kind,'STAGED');
+    const ended=await stage(g);assert.equal(ended.phase,'AMBIGUOUS_DELIVERY');const pub=(await rowsFor(g)).pub[0];assert.equal(pub.status,'FAILED');assert.equal(pub.providerErrorCode,'AMBIGUOUS_DELIVERY');assert.equal(pub.nextRetryAt,null);assert.equal(pub.providerRemoteId,null);
+    assert.equal((await bounded(tx=>recordVkVideoOriginalObservationStorage(tx,original,{kind:'KNOWN',ownerId:-g.groupId,objectId:789}))).kind,'RECORDED');
+    assert.deepEqual(await stage(g),ended);assert.equal((await rowsFor(g)).pub[0].status,'FAILED');assert.equal((await intents(g)).length,1);
+    assert.equal((await bounded(tx=>runtime.quarantineOriginalVkVideoStage(tx,g.publicationId,'AUTHORIZATION_CHANGED'))).kind,'HOLD');
+  }finally{await cleanOwnedFixtures();}
+});
+test('native product terminal projection failure rolls back stage and publication together',async()=>{
+  const runtime=await import('../lib/server/vk-video/stage-repository.ts');
+  try{
+    const g=await seed(),pre=await start(g);const before=(await rowsFor(g)).pub[0];
+    await assert.rejects(bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const p=fixtureTransitionProjection(lock.snapshot,pre,{kind:'STOP',reason:'FEATURE_DISABLED'});assert.ok(p);
+      const stored=await persistVkVideoStageProjection(tx,lock.snapshot,p);assert.equal(stored.kind,'STAGED');
+      // Deliberately conflict with the original publication CAS after the stage write.
+      await tx.update(publications).set({providerErrorCode:'SYNTHETIC_CONFLICT',providerRemoteId:'SYNTHETIC_RECEIPT'}).where(eq(publications.id,g.publicationId));
+      await runtime.projectVkVideoRuntimeTerminal(tx,lock.snapshot,stored);
+    }),VkVideoStageStorageUnavailable);
+    assert.deepEqual(await stage(g),pre);assert.deepEqual((await rowsFor(g)).pub[0],before);
+  }finally{await cleanOwnedFixtures();}
+});
+
+test('native final exact synthetic wall read projects PUBLISHED and canonical wall receipt atomically',{timeout:35_000},async()=>{
+  const runtime=await import('../lib/server/vk-video/stage-repository.ts');
+  try{
+    const g=await seed(),wall=await prepareMutation(g,'WALL_POST'),waiting=await move(g,wall,commandFor(wall));
+    const reading=await move(g,waiting,{kind:'BEGIN_WALL_READ',leaseId:randomUUID(),authorization:null});
+    await bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const snap=lock.snapshot,authority={scope:snap.scope,checkedAtMs:snap.nowMs,publicationStatus:'PUBLISHING',publicationMode:'live',featureEnabled:true,appVideoApproved:true,videoGrantVerified:true,communityControlVerified:true,connectionVerified:true,manualAccessAllowed:true,billingAccessAllowed:true,mediaVerified:true};
+      const stored=await runtime.persistVkVideoReadObservationStorage(tx,snap,reading,{kind:'WALL_READ_RESULT',leaseId:reading.lease!.id,evidence:{kind:'VERIFIED',ownerId:-g.groupId,postId:456,fromId:-g.groupId,attachmentOwnerId:-g.groupId,attachmentVideoId:789,exactlyOneExpectedVideo:true,playbackVerified:true}},authority);
+      assert.equal(stored.kind,'STAGED');assert.equal((await runtime.projectVkVideoRuntimeTerminal(tx,snap,stored)).kind,'STAGED');
+    });
+    const final=await stage(g),pub=(await rowsFor(g)).pub[0];assert.equal(final.phase,'PUBLISHED');assert.equal(pub.status,'PUBLISHED');assert.equal(pub.providerRemoteId,`-${g.groupId}_456`);assert.equal(pub.providerUrl,`https://vk.com/wall-${g.groupId}_456`);assert.equal(pub.analyticsDestinationId,String(-g.groupId));assert.equal(pub.publishedAt?.getTime(),final.confirmedAtMs);assert.equal(pub.nextRetryAt,null);
+    assert.equal((await intents(g)).length,3);assert.equal((await bounded(tx=>runtime.quarantineOriginalVkVideoStage(tx,g.publicationId,'FEATURE_DISABLED'))).kind,'HOLD');
+  }finally{await cleanOwnedFixtures();}
+});
+
+test('native committed effect verification binds durable journal and derived title even without a timestamp change',async()=>{
+  const runtime=await import('../lib/server/vk-video/stage-repository.ts');
+  try{
+    const g=await seed();await bounded(tx=>tx.update(posts).set({title:'Synthetic initial title'}).where(eq(posts.id,g.postId)));
+    const pre=await start(g);
+    const effect=await bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      const snap=lock.snapshot,material=runtime.readLockedVkVideoRuntimeMaterial(tx,snap);assert.equal(material?.videoTitle,'Synthetic initial title');
+      const a={scope:snap.scope,checkedAtMs:snap.nowMs,publicationStatus:'PUBLISHING',publicationMode:'live',featureEnabled:true,appVideoApproved:true,videoGrantVerified:true,communityControlVerified:true,connectionVerified:true,manualAccessAllowed:true,billingAccessAllowed:true,mediaVerified:true};
+      const decision=advanceVkVideoStage(pre,vkVideoStageFence(pre),snap.nowMs,{kind:'BEGIN_ALLOCATION',leaseId:randomUUID(),authorization:a});
+      assert.equal(decision.kind,'APPLY');if(decision.kind!=='APPLY'||!decision.effectAfterCommit)throw Error('fixture effect');
+      assert.equal((await persistVkVideoStageProjection(tx,snap,{previous:pre,next:decision.next})).kind,'STAGED');
+      assert.ok(runtime.originalVkVideoMutationForStage(decision.next));return decision.effectAfterCommit;
+    });
+    await bounded(async tx=>{const lock=await lockVkVideoStageGraph(tx,ref(g));assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture lock');
+      assert.equal(await runtime.verifyLockedVkVideoCommittedEffect(tx,lock.snapshot,effect),true);
+      assert.equal(await runtime.verifyLockedVkVideoCommittedEffect(tx,lock.snapshot,{...effect,fence:{...effect.fence,leaseId:randomUUID()}}),false);});
+    const prior=(await rowsFor(g)).post[0];
+    // Deliberately keep updated_at exactly unchanged; title must still be
+    // independently and durably bound, not inferred from a timestamp alone.
+    await bounded(tx=>tx.execute(sql`UPDATE ${posts} SET title='Synthetic changed title' WHERE id=${g.postId}`));
+    assert.equal((await rowsFor(g)).post[0].updatedAt.getTime(),prior.updatedAt.getTime());
+    assert.deepEqual(await bounded(tx=>lockVkVideoStageGraph(tx,ref(g))),{kind:'HOLD',code:'GRAPH_CHANGED'});
+    assert.equal((await bounded(tx=>runtime.quarantineOriginalVkVideoStage(tx,g.publicationId,'AUTHORIZATION_CHANGED'))).kind,'STAGED');
+    assert.equal((await stage(g)).phase,'AMBIGUOUS_DELIVERY');assert.equal((await intents(g)).length,1);assert.equal((await rowsFor(g)).pub[0].providerRemoteId,null);
+  }finally{await cleanOwnedFixtures();}
+});
+
+test('native J33 visible scope is durable, exact-mode only and cannot be adopted after consent changes',async()=>{
+  const runtime=await import('../lib/server/vk-video/stage-repository.ts');
+  try{
+    const g=await seed();let consentDigest='b'.repeat(64),contractDigest='d'.repeat(64);
+    const select:import('../lib/server/vk-video/stage-repository.ts').VkVideoVisibilitySelection=(base,title)=>({kind:'OWNER_AUTHORIZED_VIDEO_VISIBLE',scope:base,videoTitleSha256:title,evidenceSha256:consentDigest,wallContractEvidenceSha256:contractDigest});
+    const privateScope=await bounded(async tx=>{const r=await lockFreshVkVideoStageGraph(tx,ref(g));assert.equal(r.kind,'LOCKED');if(r.kind!=='LOCKED')throw Error('fixture lock');return r.snapshot.scope;});
+    const visiblePre=await bounded(async tx=>{
+      const lock=await lockFreshVkVideoStageGraph(tx,ref(g),select);assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture visible lock');
+      const snap=lock.snapshot,material=runtime.readLockedVkVideoRuntimeMaterial(tx,snap),fresh=runtime.readVkVideoFreshClaimContext(tx,snap);assert.ok(material?.visibilityBinding);assert.ok(fresh);
+      assert.notEqual(snap.scope.contentFingerprint,privateScope.contentFingerprint);assert.equal(material.visibilityBinding.evidenceSha256,consentDigest);assert.equal(material.visibilityBinding.wallContractEvidenceSha256,contractDigest);
+      const a={scope:snap.scope,checkedAtMs:snap.nowMs,publicationStatus:fresh.publicationStatus,priorAttempt:0,publicationMode:'live',featureEnabled:true,appVideoApproved:true,videoGrantVerified:true,communityControlVerified:true,connectionVerified:true,manualAccessAllowed:true,billingAccessAllowed:true,mediaVerified:true};
+      assert.equal((await runtime.persistFreshVkVideoStageClaim(tx,snap,a)).kind,'STAGED');return snap.scope;
+    });
+    assert.deepEqual((await stage(g)).scope,visiblePre);assert.equal((await bounded(tx=>lockVkVideoStageGraph(tx,ref(g)))).kind,'HOLD');
+    const effect=await bounded(async tx=>{
+      const lock=await lockVkVideoStageGraph(tx,ref(g),select);assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture visible lock');
+      const snap=lock.snapshot,material=runtime.readLockedVkVideoRuntimeMaterial(tx,snap),pre=snap.current;assert.ok(pre);assert.ok(material?.visibilityBinding);
+      const a={scope:snap.scope,checkedAtMs:snap.nowMs,publicationStatus:'PUBLISHING',publicationMode:'live',featureEnabled:true,appVideoApproved:true,videoGrantVerified:true,communityControlVerified:true,connectionVerified:true,manualAccessAllowed:true,billingAccessAllowed:true,mediaVerified:true};
+      const decision=advanceVkVideoStage(pre,vkVideoStageFence(pre),snap.nowMs,{kind:'BEGIN_ALLOCATION',leaseId:randomUUID(),authorization:a,visibilityAuthorization:material.visibilityBinding});
+      assert.equal(decision.kind,'APPLY');if(decision.kind!=='APPLY'||decision.effectAfterCommit?.kind!=='ALLOCATE')throw Error('fixture visible effect');
+      assert.equal(decision.effectAfterCommit.autoPublish,1);assert.equal(decision.effectAfterCommit.wallpost,0);
+      assert.equal((await persistVkVideoStageProjection(tx,snap,{previous:pre,next:decision.next})).kind,'STAGED');return decision.effectAfterCommit;
+    });
+    const journal=(await intents(g))[0],current=await stage(g);assert.equal(journal.scopeDigest,runtime.originalVkVideoMutationForStage(current)?.identity.scopeDigest);assert.equal(journal.nonce,effect.fence.leaseId);
+    await bounded(async tx=>{const lock=await lockVkVideoStageGraph(tx,ref(g),select);assert.equal(lock.kind,'LOCKED');if(lock.kind!=='LOCKED')throw Error('fixture visible lock');
+      assert.equal(await runtime.verifyLockedVkVideoCommittedEffect(tx,lock.snapshot,effect),true);
+      assert.equal(await runtime.verifyLockedVkVideoCommittedEffect(tx,lock.snapshot,{...effect,autoPublish:0}),false);});
+    contractDigest='e'.repeat(64);assert.deepEqual(await bounded(tx=>lockVkVideoStageGraph(tx,ref(g),select)),{kind:'HOLD',code:'GRAPH_CHANGED'});
+    contractDigest='d'.repeat(64);consentDigest='c'.repeat(64);assert.deepEqual(await bounded(tx=>lockVkVideoStageGraph(tx,ref(g),select)),{kind:'HOLD',code:'GRAPH_CHANGED'});
+    assert.equal((await bounded(tx=>runtime.quarantineOriginalVkVideoStage(tx,g.publicationId,'AUTHORIZATION_CHANGED'))).kind,'STAGED');assert.equal((await stage(g)).phase,'AMBIGUOUS_DELIVERY');assert.equal((await intents(g)).length,1);assert.equal((await rowsFor(g)).pub[0].providerRemoteId,null);
+  }finally{await cleanOwnedFixtures();}
+});
+
+test('native synthetic immutable ordinary publication receipt admits only exact locked combined graph, old READY does not consent',async()=>{
+  const runtime=await import('../lib/server/vk-video/stage-repository.ts'),consent=await import('../lib/server/vk-video/action-consent.ts');
+  try{
+    const g=await seed(),contract='a'.repeat(64);const selector:import('../lib/server/vk-video/stage-repository.ts').VkVideoVisibilitySelection=(scope,title,action)=>consent.vkVideoVisibilityConsentFromReceipt(scope,title,action,contract);
+    // Existing legacy key must not acquire visible proof. Build a synthetic
+    // original fixture receipt only inside the disposable native DB test.
+    const key=await bounded(async tx=>{const r=await lockFreshVkVideoStageGraph(tx,ref(g),selector);assert.equal(r.kind,'LOCKED');if(r.kind!=='LOCKED')throw Error('fixture lock');
+      const snap=r.snapshot,material=runtime.readLockedVkVideoRuntimeMaterial(tx,snap);assert.ok(material);assert.equal(material.visibilityBinding,null);const s=snap.scope;
+      const receipt=consent.createVkVideoConsentKey({publicationId:s.publicationId,userId:s.userId,postId:s.postId,targetId:s.targetId,accountId:s.accountId,groupId:s.groupId,bindingRevision:s.bindingRevision,connectionGeneration:s.connectionGeneration,attempt:s.attempt,
+        mediaId:s.mediaId,mediaSha256:s.mediaSha256,mediaBytes:s.mediaBytes,videoTitleSha256:consent.vkVideoConsentSha256(material.videoTitle),captionSha256:consent.vkVideoConsentSha256(material.effectiveText),scheduledEpoch:consent.scheduledEpochForVkConsent(material.dueAt)},contract);assert.ok(receipt);
+      await tx.update(publications).set({idempotencyKey:receipt}).where(eq(publications.id,g.publicationId));return receipt;});
+    const claimed=await bounded(async tx=>{const r=await lockFreshVkVideoStageGraph(tx,ref(g),selector);assert.equal(r.kind,'LOCKED');if(r.kind!=='LOCKED')throw Error('fixture lock');const snap=r.snapshot,material=runtime.readLockedVkVideoRuntimeMaterial(tx,snap),fresh=runtime.readVkVideoFreshClaimContext(tx,snap);assert.ok(material?.visibilityBinding);assert.ok(fresh);assert.equal(material.visibilityBinding.wallContractEvidenceSha256,contract);
+      return runtime.persistFreshVkVideoStageClaim(tx,snap,{scope:snap.scope,checkedAtMs:snap.nowMs,publicationStatus:fresh.publicationStatus,priorAttempt:0,publicationMode:'live',featureEnabled:true,appVideoApproved:true,videoGrantVerified:true,communityControlVerified:true,connectionVerified:true,manualAccessAllowed:true,billingAccessAllowed:true,mediaVerified:true});});
+    assert.deepEqual(claimed,{kind:'STAGED',phase:'PRECHECK',revision:0});assert.equal((await rowsFor(g)).pub[0].idempotencyKey,key);
+    // Any actual caption mutation must fail before any provider lease.
+    await bounded(tx=>tx.execute(sql`UPDATE ${posts} SET base_text='Changed synthetic caption' WHERE id=${g.postId}`));
+    assert.deepEqual(await bounded(tx=>lockVkVideoStageGraph(tx,ref(g),selector)),{kind:'HOLD',code:'GRAPH_CHANGED'});
+    assert.equal((await bounded(tx=>runtime.quarantineOriginalVkVideoStage(tx,g.publicationId,'AUTHORIZATION_CHANGED'))).kind,'STAGED');assert.equal((await intents(g)).length,0);assert.equal((await rowsFor(g)).pub[0].idempotencyKey,key);
+  }finally{await cleanOwnedFixtures();}
+});

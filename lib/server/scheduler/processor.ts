@@ -13,6 +13,7 @@ import { readM2Features } from '../auth/account-config.ts';
 import type { AuthTransaction } from '../auth/admin.ts';
 import { BillingWriteDenied, requireBillingWrite } from '../billing/access.ts';
 import { legacyStagePresent, lockLegacyVkStageFree } from '../vk-video/legacy-stage-guard.ts';
+import { registeredVkVideoRuntime, selectVkVideoRoute, vkVideoRuntimeAvailable } from '../vk-video/runtime-shell.ts';
 
 export type ProcessPublicationResult = {
   status: typeof publications.$inferSelect.status;
@@ -139,6 +140,31 @@ async function readScopedMedia(row: Awaited<ReturnType<typeof readPublication>>,
   return attached.map(({ asset }) => asset!);
 }
 
+// A historical/manually forged unsupported VK video row is known not sent.
+// Re-read exact owned content under the legacy/stage exclusion lock before
+// recording validation refusal, without incrementing attempts or reading S3.
+async function markVkVideoUnavailable(initial:Awaited<ReturnType<typeof readPublication>>,dueBy:Date|undefined):Promise<ProcessPublicationResult>{
+  const id=initial.publication.id;
+  return getDb().transaction(async tx=>{
+    if(!await lockLegacyVkStageFree(tx,initial.publication))return {status:(await readPublication(id,tx)).publication.status,skipped:true};
+    const current=await readPublication(id,tx),media=await readScopedMedia(current,tx);
+    if(!media||!['SCHEDULED','QUEUED'].includes(current.publication.status)||!isDue(current.publication,dueBy)||current.post.status!=='READY')return {status:current.publication.status,skipped:true};
+    const runtime=registeredVkVideoRuntime(),route=selectVkVideoRoute(current.publication.provider,media,vkVideoRuntimeAvailable(),runtime!==null,'worker');
+    if(route!=='DISABLED'&&route!=='UNSUPPORTED')return {status:current.publication.status,skipped:true};
+    const pub=current.publication;
+    // Do not infer non-delivery for any earlier attempt or unexpected receipt.
+    // Preserve all provider identity fields and refuse another handoff.
+    const virgin=pub.attemptCount===0&&[pub.lastAttemptAt,pub.nextRetryAt,pub.normalizedErrorType,pub.providerErrorCode,pub.providerErrorMessage,
+      pub.providerRemoteId,pub.providerUrl,pub.analyticsDestinationId,pub.publishedAt].every(value=>value===null);
+    const errorType=virgin?'VALIDATION':'PERMANENT';
+    const [row]=await tx.update(publications).set({status:'FAILED',normalizedErrorType:errorType,
+      providerErrorCode:!virgin?'AMBIGUOUS_DELIVERY':route==='DISABLED'?'VK_VIDEO_DISABLED':'VK_MEDIA_FORMAT',
+      providerErrorMessage:!virgin?'Предыдущая попытка требует проверки. Повторно не отправлено.':route==='DISABLED'?'Публикация видео VK пока недоступна. Пост не отправлен.':'VK: выберите один поддерживаемый MP4-файл. Пост не отправлен.',
+      nextRetryAt:null,updatedAt:new Date()}).where(and(eq(publications.id,id),eq(publications.status,pub.status),
+        eq(publications.attemptCount,pub.attemptCount),dueConditions(dueBy))).returning({id:publications.id});
+    return row?{status:'FAILED',errorType}:{status:(await readPublication(id,tx)).publication.status,skipped:true};
+  });
+}
 async function markScopeFailure(
   initial: Awaited<ReturnType<typeof readPublication>>,
   claimedAttempt?: number,
@@ -276,6 +302,7 @@ export async function processPublication(
   publicationId: string,
   resolveConnector: ConnectorResolver = resolveRegisteredConnector,
   dueBy?: Date,
+  caller: 'worker'|'tick' = 'tick',
 ): Promise<ProcessPublicationResult> {
   const initial = await readPublication(publicationId);
   if (publicationBlocked()) return { status: initial.publication.status, skipped: true };
@@ -297,7 +324,20 @@ export async function processPublication(
   if (!isDue(initial.publication, dueBy)) {
     return skippedPublication(initial.publication, dueBy);
   }
-  if (await readScopedMedia(initial) === null) return markScopeFailure(initial, undefined, dueBy);
+  const initialMedia=await readScopedMedia(initial);
+  if(initialMedia===null)return markScopeFailure(initial,undefined,dueBy);
+  const vkRuntime=registeredVkVideoRuntime();
+  const vkRoute=selectVkVideoRoute(initial.publication.provider,initialMedia,vkVideoRuntimeAvailable(),vkRuntime!==null,caller);
+  // Dedicated VK video path MUST precede the legacy claim and connector. It
+  // never falls through to generic photo upload or temporary retry. Web tick
+  // leaves initial stage I/O to the existing mirrored worker job.
+  if(vkRoute==='DISABLED'||vkRoute==='UNSUPPORTED')return markVkVideoUnavailable(initial,dueBy);
+  if(vkRoute==='DEFER_TO_WORKER')return {status:initial.publication.status,skipped:true};
+  if(vkRoute==='STAGE'){
+    if(!vkRuntime)return {status:initial.publication.status,skipped:true};
+    return vkRuntime.start({publicationId,userId:initial.publication.userId,postId:initial.publication.postId,
+      targetId:initial.publication.postTargetId,accountId:initial.account.id,attempt:1},dueBy??new Date());
+  }
   const billingEnabled = readM2Features().kind !== 'LEGACY';
   if (billingEnabled) {
     const admitted = await getDb().transaction(async tx => {

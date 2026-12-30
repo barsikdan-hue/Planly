@@ -1,4 +1,5 @@
-import { evidence, legalDocuments } from './legal.ts';
+import { evidence, legalEvidenceInput, legalDocuments } from './legal.ts';
+import { acceptSyntheticRegistrationAllowed, isReservedSyntheticEmail, readAcceptSyntheticScope } from './accept-synthetic-enrollment.ts';
 import { enrollmentDisplayNameSchema } from '../../contracts/account.ts';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -12,7 +13,7 @@ const email = z.string().trim().email().max(320).transform(value => value.toLowe
 const password = z.string().min(12).max(128);
 const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const schemas = {
-  register: z.object({ email, password, legal: evidence, displayName: enrollmentDisplayNameSchema }).strict(),
+  register: z.object({ email, password, legal: legalEvidenceInput, displayName: enrollmentDisplayNameSchema, syntheticTicket: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional() }).strict(),
   resend: z.object({ email, password }).strict(),
   requestReset: z.object({ email }).strict(),
   verify: z.object({ token }).strict(),
@@ -41,14 +42,23 @@ export function createAccountHandler(action: keyof typeof schemas) {
       const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || request.headers.get('x-real-ip') || 'unknown';
       const ipBudget = await budgets('ip', ip);
       if (!ipBudget.allowed) return limited(ipBudget.retryAfterSeconds);
-      if (action === 'register' && !legalDocuments()) return reply({ error: 'Регистрация временно недоступна.' }, 503);
+      const syntheticScope = action === 'register' ? readAcceptSyntheticScope() : null;
+      const fixture = action === 'register' && !!legalDocuments();
+      if (action === 'register' && !fixture && syntheticScope?.method!=='REGISTER') return reply({ error: 'Регистрация временно недоступна.' }, 503);
       const input = schemas[action].parse(await readBoundedJson(request.body, 4096));
+      if (action==='register' && 'email' in input && 'legal' in input) {
+        const suppliedTicket='syntheticTicket' in input ? input.syntheticTicket : undefined;
+        if (fixture) { if (suppliedTicket!==undefined) return reply({ error: 'Проверьте введённые данные.' }, 422); evidence.parse(input.legal); }
+        else if (!acceptSyntheticRegistrationAllowed(syntheticScope,input.email,suppliedTicket)) return reply({ error: 'Регистрация временно недоступна.' }, 503);
+      }
+      // Reserved QA recipients never cause resend/reset mail.
+      if (action!=='register' && 'email' in input && isReservedSyntheticEmail(input.email)) return reply({ accepted: true }, 202);
       const identityBudget = 'email' in input ? await budgets('email', input.email) : await budgets('token', input.token);
       if (!identityBudget.allowed) return limited(identityBudget.retryAfterSeconds);
       const providedPassword = 'password' in input && typeof input.password === 'string' ? input.password : undefined;
       if ('email' in input) {
         const config = readAccountMailConfig();
-        if (action === 'register' && providedPassword) await registerAccount(input.email, providedPassword, config, 'legal' in input ? input.legal : undefined, enrollmentDisplayNameSchema.parse('displayName' in input ? input.displayName : undefined));
+        if (action === 'register' && providedPassword) await registerAccount(input.email, providedPassword, config, 'legal' in input ? input.legal : undefined, enrollmentDisplayNameSchema.parse('displayName' in input ? input.displayName : undefined), 'syntheticTicket' in input ? input.syntheticTicket : undefined);
         else if (action === 'resend') await requestAccountMail(input.email, 'VERIFY_EMAIL', config, providedPassword);
         else await requestAccountMail(input.email, 'RESET_PASSWORD', config);
         return reply({ accepted: true }, 202);
