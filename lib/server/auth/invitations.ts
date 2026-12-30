@@ -13,7 +13,8 @@ import { lockAccountEmail } from './account-email-lock.ts';
 import { queueAccountAction } from './account-actions.ts';
 import { readAccountMailConfig, readM2Features } from './account-config.ts';
 
-import { evidence, enrollmentReceipt, legalDocuments } from './legal.ts';
+import { acceptSyntheticEnrollmentReceipt, evidence, legalEvidenceInput, enrollmentReceipt, legalDocuments, LegalUnavailable } from './legal.ts';
+import { acceptSyntheticInviteAllowed, isReservedSyntheticEmail, readAcceptSyntheticScope } from './accept-synthetic-enrollment.ts';
 import { enrollmentDisplayNameSchema } from '../../contracts/account.ts';
 type Transaction = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 const INVITE_TTL = 24 * 60 * 60 * 1000;
@@ -21,7 +22,7 @@ const PUBLIC_WINDOW = 15 * 60 * 1000;
 const PUBLIC_LIMIT = 20;
 export const invitationCreateSchema = z.object({email:z.string().trim().email().max(320).transform(email=>email.toLowerCase())}).strict();
 export const invitationInspectSchema = z.object({token:z.string().regex(/^[A-Za-z0-9_-]{43}$/)}).strict();
-export const invitationAcceptSchema = invitationInspectSchema.extend({legal:evidence,password:z.string().min(12).max(128),displayName:enrollmentDisplayNameSchema}).strict();
+export const invitationAcceptSchema = invitationInspectSchema.extend({legal:legalEvidenceInput,password:z.string().min(12).max(128),displayName:enrollmentDisplayNameSchema}).strict();
 export class InvitationError extends Error {
   readonly status: number;
   constructor(status:number) { super(status===503?'Регистрация временно недоступна.':status===409?'Этот email уже используется или приглашён.':'Приглашение недействительно.'); this.status=status; }
@@ -32,16 +33,26 @@ async function existingEmail(tx:Transaction,email:string) {
 }
 export async function createInvitation(request:Request) {
   return withAuditedAdmin(request,randomUUID(),async(tx,userId)=>{
-    if (!legalDocuments()) throw new InvitationError(503);
+    const fixture=!!legalDocuments(), scope=readAcceptSyntheticScope();
+    if (!fixture && scope?.method!=='INVITE') throw new InvitationError(503);
     const body:unknown=await request.json();
     rejectIdentityPayload(body);const {email}=invitationCreateSchema.parse(body);
+    const synthetic=isReservedSyntheticEmail(email);
+    if (!fixture || synthetic) {
+      const [actor]=await tx.select({email:users.email,role:users.role}).from(users).where(eq(users.id,userId)).limit(1);
+      if (actor?.role!=='ADMIN' || actor.email!==getOwnerEmail() || !acceptSyntheticInviteAllowed(scope,email,actor.email)) throw new InvitationError(503);
+    }
     await lockAccountEmail(tx,email);
+    if (synthetic && !acceptSyntheticInviteAllowed(readAcceptSyntheticScope(),email,getOwnerEmail())) throw new InvitationError(503);
     if(email===getOwnerEmail() || await existingEmail(tx,email))throw new InvitationError(409);
+    // The pilot may issue exactly one invitation (including revoked/expired).
+    if (synthetic && (await tx.select({id:userInvitations.id}).from(userInvitations).where(eq(userInvitations.email,email)).limit(1)).length) throw new InvitationError(409);
     const now=new Date();
     await tx.update(userInvitations).set({status:'EXPIRED'}).where(and(eq(userInvitations.email,email),eq(userInvitations.status,'PENDING'),lte(userInvitations.expiresAt,now)));
     const [pending]=await tx.select({id:userInvitations.id}).from(userInvitations).where(and(eq(userInvitations.email,email),eq(userInvitations.status,'PENDING'))).limit(1);
     if(pending)throw new InvitationError(409);
-    const token=randomBytes(32).toString('base64url'),id=randomUUID(),expiresAt=new Date(now.getTime()+INVITE_TTL);
+    const token=randomBytes(32).toString('base64url'),id=randomUUID(),expiresAt=new Date(synthetic
+      ? Math.min(now.getTime()+INVITE_TTL,Date.parse(scope!.expiresAt)) : now.getTime()+INVITE_TTL);
     await tx.insert(userInvitations).values({id,email,createdBy:userId,tokenHash:tokenHash(token),expiresAt});
     return {result:{id,email,expiresAt,token},event:{action:'INVITATION_CREATE',subjectId:id,reason:'INVITE_MANAGEMENT',outcome:'DB_COMMITTED'}};
   });
@@ -74,6 +85,15 @@ export async function acceptInvitation(token:string,password:string,legal:unknow
   if (features.kind === 'CONFIG_UNAVAILABLE') throw new InvitationError(503);
   // Validate before the expensive KDF, then revalidate under the consume lock.
   const inspected=await inspectInvitation(token);
+  const synthetic=isReservedSyntheticEmail(inspected.email);
+  // Before KDF, validate immutable TEST editions and the active exact scope;
+  // the owner who created the invitation is rechecked under the consume lock.
+  const validateLegal=(ownerEmail:string) => {
+    try { return synthetic ? acceptSyntheticEnrollmentReceipt(legal,{source:'invitation',email:inspected.email,ownerEmail}) : enrollmentReceipt(legal,'invitation'); }
+    catch (error) { if (error instanceof LegalUnavailable) throw new InvitationError(503); throw error; }
+  };
+  if (!synthetic) evidence.parse(legal);
+  validateLegal(getOwnerEmail());
   const passwordHash=await hashOwnerPassword(password);
   return getDb().transaction(async tx=>{
     // Creation/replacement and acceptance acquire email before invitation.
@@ -82,8 +102,19 @@ export async function acceptInvitation(token:string,password:string,legal:unknow
     const [invitation]=await tx.select().from(userInvitations).where(eq(userInvitations.tokenHash,tokenHash(token))).for('update');
     if(!invitation || invitation.status!=='PENDING' || invitation.expiresAt.getTime()<=Date.now())throw new InvitationError(410);
     if(invitation.email.trim().toLowerCase()===getOwnerEmail() || await existingEmail(tx,invitation.email))throw new InvitationError(410);
+    if (invitation.email!==inspected.email) throw new InvitationError(410);
+    let ownerEmail=getOwnerEmail();
+    if (synthetic) {
+      const [creator]=await tx.select({email:users.email,role:users.role,authInitialized:users.authInitialized,access:users.accessState})
+        .from(users).where(eq(users.id,invitation.createdBy)).limit(1);
+      const scope=readAcceptSyntheticScope();
+      if (!creator || creator.role!=='ADMIN' || creator.email!==ownerEmail || !creator.authInitialized || creator.access!=='ACTIVE' ||
+          features.kind!=='ENFORCED' || !scope || !acceptSyntheticInviteAllowed(scope,invitation.email,creator.email) ||
+          invitation.createdAt.getTime()<Date.parse(scope.issuedAt) || invitation.expiresAt.getTime()>Date.parse(scope.expiresAt)) throw new InvitationError(503);
+      ownerEmail=creator.email;
+    }
     const id=randomUUID();
-    await tx.insert(users).values({id,legalReceipt:enrollmentReceipt(legal,'invitation'),email:invitation.email,displayName:displayName??invitation.email.split('@')[0],role:'USER',accessState:'ACTIVE',authInitialized:true,passwordHash});
+    await tx.insert(users).values({id,legalReceipt:validateLegal(ownerEmail),email:invitation.email,displayName:displayName??invitation.email.split('@')[0],role:'USER',accessState:'ACTIVE',authInitialized:true,passwordHash});
     await tx.update(userInvitations).set({status:'ACCEPTED',acceptedAt:new Date()}).where(eq(userInvitations.id,invitation.id));
     if (features.kind === 'ENFORCED') {
       await queueAccountAction(tx, { id, email: invitation.email }, 'VERIFY_EMAIL', readAccountMailConfig());

@@ -7,6 +7,8 @@ import ts from 'typescript';
 import { z, ZodError } from 'zod';
 import { savePostInputSchema } from '../lib/contracts/planner.ts';
 import {hasTestCalendarMarker,testCalendarReadOnlyReason} from '../lib/test-calendar.ts';
+import * as combinedAdmission from '../lib/server/vk-video/action-admission.ts';
+import * as combinedConsent from '../lib/server/vk-video/action-consent.ts';
 
 // Actual admin route, Post update/projection and reconciliation functions;
 // only an in-memory Drizzle-shaped relational model. No real DB, queue or
@@ -116,7 +118,7 @@ function fixture() {
   // Use the real stage-history query over the fixture join, not a hardcoded
   // permit: copied stage owner fields are not authoritative.
   const stageGuard=loader('lib/server/vk-video/legacy-stage-guard.ts',{'drizzle-orm':orm,'../../../db/schema.ts':schema});
-  const reconciler=loader('lib/server/publications.ts',{'../test-calendar.ts':{hasTestCalendarMarker,testCalendarReadOnlyReason},'./publication-interlock.ts':interlock,'drizzle-orm':orm,'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,'./social-connections/publication-authorization.ts':binding,'./planner-slots.ts':{lockOwnerSchedule:never},'./vk-video/legacy-stage-guard.ts':stageGuard,'./post-editability.ts':editability});
+  const reconciler=loader('lib/server/publications.ts',{'../test-calendar.ts':{hasTestCalendarMarker,testCalendarReadOnlyReason},'./publication-interlock.ts':interlock,'drizzle-orm':orm,'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,'./social-connections/publication-authorization.ts':binding,'./planner-slots.ts':{lockOwnerSchedule:never},'./vk-video/legacy-stage-guard.ts':stageGuard,'./post-editability.ts':editability,'./vk-video/action-admission.ts':combinedAdmission,'./vk-video/action-consent.ts':combinedConsent,'./vk-video/action-receipt.ts':{freshVkCombinedPublicationKey:never}});
   const revisionPath='lib/server/admin-reschedule.ts';
   const revision=existsSync(new URL('../'+revisionPath,import.meta.url))?loader(revisionPath,{'./post-editability.ts':editability}):{};
   const adminAuth={withAdmin:async(_req,work)=>{if(authDenied)throw new ForbiddenError('fixture admin denied');return work(db,admin);}};
@@ -126,14 +128,14 @@ function fixture() {
     '../test-calendar.ts':{hasTestCalendarMarker,testCalendarReadOnlyReason},'./publication-interlock.ts':interlock,'drizzle-orm':orm,'./auth/access.ts':{ForbiddenError},zod:{ZodError},'../../db/index.ts':{getDb:()=>db},'../../db/schema.ts':schema,
     '../contracts/planner.ts':{fromDbProvider,toDbProvider,savePostInputSchema:{parse:v=>structuredClone(v)},createPostSourceSchema:{parse:never}},
     './vk-video/legacy-stage-guard.ts':stageGuard,'./publications.ts':reconciler,'./scheduler/reconcile.ts':{applyPublicationQueueChanges:async changes=>{queue.push(...structuredClone(changes));}},
-    './post-relations.ts':{validatePostRelations:async(_tx,_owner,input)=>new Map(state.socialAccounts.filter(a=>input.targets.some(t=>toDbProvider(t.provider)===a.provider)).map(a=>[a.provider,a.id]))},
+    './post-relations.ts':{VkDestinationChangedError:class extends Error{},validatePostRelations:async(_tx,_owner,input)=>new Map(state.socialAccounts.filter(a=>input.targets.some(t=>toDbProvider(t.provider)===a.provider)).map(a=>[a.provider,a.id]))},
     './post-relations-insert.ts':{insertPostRelations:never},'./post-idempotency.ts':{CreationConflictError:Error,creationInputHash:never,creationKeySchema:{parse:never}},
     './post-editability.ts':editability,'./auth/manual-access.ts':{requireManualWrite:async()=>{if(manualDenied)throw new ForbiddenError('fixture access denied');}},
     './billing/access.ts':{requireBillingWrite:async()=>{if(billingDenied)throw new ForbiddenError('fixture billing denied');}},
     './library-conversion-error.ts':{LibrarySourceConflictError:Error},'./planner-slots.ts':{LibrarySourceStaleError:Error,lockOwnerSchedule:async()=>{},occupiedSlotMinutes:never,PlannerSlotConflictError:Error,requirePlannerAccounts:never,SwipeApprovalValidationError:Error},
     '../planner-slots.ts':{slotMinuteKey:never},'./publication-approval-history.ts':approval,'./read-batches.ts':batches,
     './swipe-feedback.ts':{captureSwipeSource:never,readSwipeReceipt:never,recordSwipeDecision:never,DecisionResultDeletedError:Error},
-    './admin-reschedule.ts':revision,'./social-connections/publication-authorization.ts':binding,'./auth/admin-audit.ts':audit,
+    './admin-reschedule.ts':revision,'./social-connections/publication-authorization.ts':binding,'./auth/admin-audit.ts':audit,'./vk-video/action-admission.ts':combinedAdmission,'./vk-video/action-consent.ts':combinedConsent,
   });
   const managedView=loader('lib/server/managed-post-view.ts',{});
   const http={json:(body,status=200)=>Response.json(body,{status}),readJson:req=>req.json(),apiError:error=>{

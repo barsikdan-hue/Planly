@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readAccountOrigin } from './account-config.ts';
-import { testLegalDocuments } from './legal.ts';
+import { displayedEnrollmentDocuments } from './legal.ts';
 
 // Ported from the independently reviewed OPERATIVE_BUNDLE_V1 admission proposal.
 // This module serves the public READ-ONLY /legal page, never the enrollment API.
@@ -73,5 +73,5 @@ export function legalPageDocuments(): LegalDisplay {
   if (keysAre(PUBLIC_DISPLAY_CONFIG, ['mode', 'bundle', 'approvedPin']) && PUBLIC_DISPLAY_CONFIG.mode === 'READ_ONLY') {
     try { configuredOrigin = readAccountOrigin(); } catch { return hold(); }
   }
-  return selectLegalDisplay(PUBLIC_DISPLAY_CONFIG, { testDocuments: testLegalDocuments(), now: new Date().toISOString(), configuredOrigin });
+  return selectLegalDisplay(PUBLIC_DISPLAY_CONFIG, { testDocuments: displayedEnrollmentDocuments(), now: new Date().toISOString(), configuredOrigin });
 }

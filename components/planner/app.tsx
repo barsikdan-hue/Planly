@@ -32,10 +32,12 @@ import { libraryRecoveryStorage, libraryEditorFields, readLibraryEditorRecovery,
     clearSavedLibraryEditorRecovery, discardLibraryEditorRecovery, restoreLibraryEditorRecovery,
     type LibraryEditorFields, type LibraryEditorSnapshot } from '@/lib/client/library-editor-recovery';
 import { completePendingCreation, readPendingCreation, submitPendingCreation, type CreationIntent } from '@/lib/client/pending-creation';
+import { composerVkVideo, type VkVideoAction } from '@/lib/client/vk-video-editor';
+import { orderedPostMedia } from '@/lib/post-media';
 import { readLibraryCreationAttempt, writeLibraryCreationAttempt, clearLibraryCreationAttempt, type LibraryCreationAttempt } from '@/lib/client/library-creation-attempt';
 import { canonicalLibraryCreateInput } from '@/lib/contracts/library';
 import { SocialIcon, StatusBadge, Action, dateLabel } from './common';
-import { blankPost, validatePost, movePost, hasMixedSchedule, networkNames, publicationLabel, targetLabel, notificationPosts, fromServerPost, toSavePostInput, toPublishNowInput, hasPendingPublications, type ComposerPostInput, type Post, type Media, type Network, type Status } from '@/lib/planner';
+import { blankPost, validatePost, movePost, hasMixedSchedule, networkNames, publicationLabel, isDatedDraft, targetLabel, notificationPosts, fromServerPost, toSavePostInput, toPublishNowInput, hasPendingPublications, type ComposerPostInput, type Post, type Media, type Network, type Status } from '@/lib/planner';
 import {isSocialAccountUsable, type SocialAccountDto, type SocialConnectionAction} from '@/lib/contracts/planner';
 import {beginSocialConnection, changeSocialConnection, validatedSocialConnectionLaunch} from '@/lib/client/planly-api';
 import type { CreateLibraryItemInput, LibraryItemDto } from '@/lib/contracts/library';
@@ -685,14 +687,20 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
         if (draftRef.current.id === id) setDraft(current => ({ ...current, editBlockedReason: error.message }));
     };
 
-    const withDisplayedVkDestination = (input: ComposerPostInput): ComposerPostInput => {
+    const withDisplayedVkDestination = (input: ComposerPostInput, post: Post, vkVideoAction?: VkVideoAction): ComposerPostInput => {
         if (input.status !== 'READY' || !input.targets.some(target => target.provider === 'vk')) return input;
+        const vkAccounts = data.socialAccounts.filter(account => account.provider === 'vk' && isSocialAccountUsable(account));
+        const selected = vkAccounts.length === 1 ? vkAccounts[0] : undefined;
         const destination = data.socialAccounts.find(account => account.provider === 'vk')?.providerAccountId;
         if (!destination) throw new Error('Подключи сообщество VK в разделе «Соцсети».');
-        return { ...input, expectedVkDestinationId: destination };
+        if (vkVideoAction) {
+            const current = composerVkVideo(post, orderedPostMedia(post.mediaIds, data.media), selected);
+            if (current.action !== vkVideoAction || selected?.providerAccountId !== destination) throw new Error('Возможность публикации видео VK изменилась. Проверь медиа и подключение, затем подтверди отправку заново.');
+        }
+        return { ...input, expectedVkDestinationId: destination, ...(vkVideoAction ? { vkVideoAction, ...(post.title!==undefined?{title:post.title}:{}) } : {}) };
     };
 
-    const save = async (post: Post, status: Status) => {
+    const save = async (post: Post, status: Status, vkVideoAction?: VkVideoAction) => {
         const context=ownerContext;
         if (!isOwnerCurrent(ownerContext)) return;
         if (saveLock.current || hasPendingComposerUpload()) return;
@@ -706,7 +714,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
         const revision = editorRevision.current;
         const token = editorToken.current;
         try {
-            const result = await submitEditor(post, () => withDisplayedVkDestination(toSavePostInput(post, status)), status, token);
+            const result = await submitEditor(post, () => withDisplayedVkDestination(toSavePostInput(post, status), post, status === 'scheduled' ? vkVideoAction : undefined), status==='draft'&&post.draftCalendarDate===true?'dated-draft':status, token);
             if(!isOwnerCurrent(context))return;
             const saved = fromServerPost(result.saved);
             setData(current => ({ ...current, posts: current.posts.some(item => item.id === saved.id) ? current.posts.map(item => item.id === saved.id ? saved : item) : [saved, ...current.posts] }));
@@ -714,11 +722,12 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
             await refreshSourceLibrary(post, result);
             if(!isOwnerCurrent(context))return;
             if (result.updateError) throw result.updateError;
+            const savedDatedDraft = isDatedDraft(saved);
             if (cleared && view !== 'dashboard') {
                 setQuery('');
-                navigate('content/publications');
+                if(!savedDatedDraft||view!=='calendar')navigate(savedDatedDraft?'calendar':'content/publications');
             }
-            toast.success(result.belongsToEditor ? (status === 'draft' ? 'Черновик сохранён' : 'Расписание сохранено') : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
+            toast.success(result.belongsToEditor ? (status === 'draft' ? savedDatedDraft ? 'Черновик с датой сохранён в календаре. Автоматической отправки не будет.' : 'Черновик сохранён' : 'Расписание сохранено') : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
         } catch (error) {
             if(!isOwnerCurrent(context))return;
             noteEditConflict(post, error);
@@ -900,6 +909,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
     };
 
     const reschedule = async (post: Post, date: string, time: string) => {
+        if(post.status==='draft'||post.planOnly){toast.error('Измени дату черновика в редакторе и сохрани его без отправки.');return;}
         if (creationPending) { toast.error('Сначала повтори предыдущее сохранение, чтобы восстановить его результат.'); return; }
         const blockedReason = editBlockedReasonFor(post);
         if (blockedReason) { toast.error(blockedReason); return; }
@@ -1089,7 +1099,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
 
     const failedPosts = notificationPosts(data.posts);
     const details = data.posts.find(p => p.id === detailId);
-    const publishNow = async(post:Post)=>{
+    const publishNow = async(post:Post,vkVideoAction?:VkVideoAction)=>{
         const context=ownerContext;
         if (!isOwnerCurrent(ownerContext)) return;
         if (saveLock.current || hasPendingComposerUpload()) return;
@@ -1103,7 +1113,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
         const revision = editorRevision.current;
         const token = editorToken.current;
         try {
-            const result=await submitEditor(post,()=>withDisplayedVkDestination(toPublishNowInput(post)),'now',token);
+            const result=await submitEditor(post,()=>withDisplayedVkDestination(toPublishNowInput(post),post,vkVideoAction),'now',token);
             if(!isOwnerCurrent(context))return;
             const saved=fromServerPost(result.saved);
             setData(current=>({...current,posts:current.posts.some(item=>item.id===saved.id) ? current.posts.map(item=>item.id===saved.id ? saved : item) : [saved,...current.posts]}));
@@ -1112,7 +1122,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
             if(!isOwnerCurrent(context))return;
             if (result.updateError) throw result.updateError;
             if (cleared) navigate('content/publications');
-            toast.success(result.belongsToEditor ? 'Пост передан в очередь. Ждём подтверждения площадки.' : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
+            toast.success(result.belongsToEditor ? (vkVideoAction || result.pending?.input.vkVideoAction ? 'Запрос сохранён. Статус видео и записи на стене смотри в карточке публикации.' : 'Пост передан в очередь. Ждём подтверждения площадки.') : 'Предыдущее сохранение восстановлено. Теперь можно сохранить текущий черновик.');
         } catch(error) {if(isOwnerCurrent(context)){noteEditConflict(post, error); toast.error(errorMessage(error,'Не удалось отправить пост в очередь.'));}}
         finally {if(isOwnerCurrent(context)){saveLock.current=false;setSaveBusy(false);}}
     };
@@ -1136,6 +1146,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
                 return;
             }
             if (pending.intent === 'now') await publishNow(draftRef.current);
+            else if(pending.intent==='dated-draft')await save({...draftRef.current,draftCalendarDate:true},'draft');
             else await save(draftRef.current, pending.intent);
         } catch (error) { if (isOwnerCurrent(context)) toast.error(errorMessage(error, 'Не удалось восстановить сохранение.')); }
     };
@@ -1156,8 +1167,8 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
                 batch.context.generation === composerContext.generation && batch.context.token === composerContext.token),
             addFiles: (files: FileList | File[]) => uploadComposerEditor(files, composerContext),
         },
-        save: (post: Post, status: Status) => { if (isCurrentComposerEditor(composerContext)) return save(post, status); },
-        publishNow: (post: Post) => { if (isCurrentComposerEditor(composerContext)) return publishNow(post); },
+        save: (post: Post, status: Status, vkVideoAction?: VkVideoAction) => { if (isCurrentComposerEditor(composerContext)) return save(post, status, vkVideoAction); },
+        publishNow: (post: Post, vkVideoAction?: VkVideoAction) => { if (isCurrentComposerEditor(composerContext)) return publishNow(post, vkVideoAction); },
         saving: saveBusy, accounts, previewAccounts: data.socialAccounts, vkAccount: data.socialAccounts.find(account => account.provider === 'vk'),
         editBlockedReason: editorBlockedReason, duplicatePost: () => duplicatePost(draftRef.current, true) };
 
@@ -1248,7 +1259,7 @@ export default function PlannerApp({ showAdmin = false, showBilling = false, col
                     <Icon size={20}/>{{ feed: 'Готовые посты', content: 'Материалы', settings: 'Профиль' }[id] ?? label}
                 </button>)}
         </nav>
-        <header className={`topbar ${view === 'dashboard' ? 'dashboard-topbar' : ''}`}><div className="topbar-left"><SidebarTrigger className="mobile-menu"/><div className="global-search"><Search size={18}/><input placeholder="Поиск по постам, медиа, хештегам…" aria-label="Поиск по постам, медиа, хештегам" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { navigate('content/publications'); } }}/><kbd>↵</kbd></div></div><div className="topbar-right"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="notifications" aria-label="Уведомления"><Bell size={19}/>{failedPosts.length > 0 && <i />}</Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="notification-menu"><DropdownMenuLabel>Уведомления</DropdownMenuLabel><DropdownMenuSeparator />{failedPosts.map(post => <DropdownMenuItem key={post.id} onSelect={() => setDetailId(post.id)}>Ошибка: {post.title?.trim() || post.text.trim().split('\n')[0] || 'Публикация без названия'}</DropdownMenuItem>)}<DropdownMenuItem onClick={() => navigate('calendar')}><Clock size={16}/>{data.posts.filter(p => p.status === 'scheduled').length} поста в расписании</DropdownMenuItem></DropdownMenuContent></DropdownMenu><span className="topbar-divider"/><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="profile-button"><span className="user-avatar">{data.name.slice(0, 1).toUpperCase()}</span><span>{data.name}</span><ChevronDown size={14}/></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => navigate('settings')}><SettingsIcon size={16}/>Настройки профиля</DropdownMenuItem><DropdownMenuItem onClick={() => navigate('connections')}><Share2 size={16}/>Мои соцсети</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div></header><main className={`workspace view-${view}`} id="workspace">{ready && ownerContext && <ManualAccessNotice key={ownerContext.id} />}{decisionNotice && <p role="status">{decisionNotice}</p>}{dislikePending && <div className="notice"><p>Проверь результат предыдущего решения.</p><Button disabled={saveBusy} onClick={()=>{void retryDislike();}}>Повторить решение</Button></div>}{creationPending && <div className="notice"><Info size={18}/><p>Проверь результат предыдущего создания поста перед новым сохранением.</p><Button onClick={() => { void retryCreation(); }} disabled={saveBusy || composer.uploadControl.busy}>Повторить сохранение</Button></div>}{recoveryNotice && <div className="notice"><Info size={18}/><p>{recoveryNotice} На сервер он попадёт после сохранения.</p><button className="inline-link" onClick={() => navigate('create')}>Открыть редактор</button></div>}{!ready ? <div className="loading-state"><Loader2 className="animate-spin"/><p>Открываем твоё пространство…</p></div> : <>{view === 'dashboard' && !reviewing && <Dashboard createPost={() => createPost()} posts={data.posts} media={data.media} accounts={data.socialAccounts} navigate={navigate} openPost={post => setDetailId(post.id)}/>} {view === 'feed' && ownerContext && <SharedFeed onWrite={() => createPost()} key={ownerContext.id} ownerContext={ownerContext} isOwnerCurrent={isOwnerCurrent} accounts={data.socialAccounts} onPreview={loadPlannerSlot} onClose={()=>navigate('dashboard')} onOpenPost={setDetailId} onSaved={refreshSharedFeed}/>} {view === 'create' && <><div className="page-heading"><div><div className="eyebrow">ОТ ИДЕИ К ПУБЛИКАЦИИ</div><h1>{editorBlockedReason ? 'Просмотр поста' : draft.id ? 'Редактировать пост' : 'Создать пост'}</h1><p>Текст, медиа и площадки — всё на одном экране.</p></div><span className="pill neutral">Content Core</span></div><Composer key={editorKey} {...composer}/></>}{view === 'calendar' && <Calendar key={ownerContext?.id} media={data.media} posts={data.posts} openPost={p => setDetailId(p.id)}
+        <header className={`topbar ${view === 'dashboard' ? 'dashboard-topbar' : ''}`}><div className="topbar-left"><SidebarTrigger className="mobile-menu"/><div className="global-search"><Search size={18}/><input placeholder="Поиск по постам, медиа, хештегам…" aria-label="Поиск по постам, медиа, хештегам" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { navigate('content/publications'); } }}/><kbd>↵</kbd></div></div><div className="topbar-right"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="notifications" aria-label="Уведомления"><Bell size={19}/>{failedPosts.length > 0 && <i />}</Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="notification-menu"><DropdownMenuLabel>Уведомления</DropdownMenuLabel><DropdownMenuSeparator />{failedPosts.map(post => <DropdownMenuItem key={post.id} onSelect={() => setDetailId(post.id)}>Ошибка: {post.title?.trim() || post.text.trim().split('\n')[0] || 'Публикация без названия'}</DropdownMenuItem>)}<DropdownMenuItem onClick={() => navigate('calendar')}><Clock size={16}/>Постов в расписании: {data.posts.filter(p => p.status === 'scheduled').length}</DropdownMenuItem></DropdownMenuContent></DropdownMenu><span className="topbar-divider"/><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="profile-button"><span className="user-avatar">{data.name.slice(0, 1).toUpperCase()}</span><span>{data.name}</span><ChevronDown size={14}/></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => navigate('settings')}><SettingsIcon size={16}/>Настройки профиля</DropdownMenuItem><DropdownMenuItem onClick={() => navigate('connections')}><Share2 size={16}/>Мои соцсети</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div></header><main className={`workspace view-${view}`} id="workspace">{ready && ownerContext && <ManualAccessNotice key={ownerContext.id} />}{decisionNotice && <p role="status">{decisionNotice}</p>}{dislikePending && <div className="notice"><p>Проверь результат предыдущего решения.</p><Button disabled={saveBusy} onClick={()=>{void retryDislike();}}>Повторить решение</Button></div>}{creationPending && <div className="notice"><Info size={18}/><p>Проверь результат предыдущего создания поста перед новым сохранением.</p><Button onClick={() => { void retryCreation(); }} disabled={saveBusy || composer.uploadControl.busy}>Повторить сохранение</Button></div>}{recoveryNotice && <div className="notice"><Info size={18}/><p>{recoveryNotice} На сервер он попадёт после сохранения.</p><button className="inline-link" onClick={() => navigate('create')}>Открыть редактор</button></div>}{!ready ? <div className="loading-state"><Loader2 className="animate-spin"/><p>Открываем твоё пространство…</p></div> : <>{view === 'dashboard' && !reviewing && <Dashboard createPost={() => createPost()} posts={data.posts} media={data.media} accounts={data.socialAccounts} navigate={navigate} openPost={post => setDetailId(post.id)}/>} {view === 'feed' && ownerContext && <SharedFeed onWrite={() => createPost()} key={ownerContext.id} ownerContext={ownerContext} isOwnerCurrent={isOwnerCurrent} accounts={data.socialAccounts} onPreview={loadPlannerSlot} onClose={()=>navigate('dashboard')} onOpenPost={setDetailId} onSaved={refreshSharedFeed}/>} {view === 'create' && <><div className="page-heading"><div><div className="eyebrow">ОТ ИДЕИ К ПУБЛИКАЦИИ</div><h1>{editorBlockedReason ? 'Просмотр поста' : draft.id ? 'Редактировать пост' : 'Создать пост'}</h1><p>Текст, медиа и площадки — всё на одном экране.</p></div><span className="pill neutral">Content Core</span></div><Composer key={editorKey} {...composer}/></>}{view === 'calendar' && <Calendar key={ownerContext?.id} media={data.media} posts={data.posts} openPost={p => setDetailId(p.id)}
             createPost={createPost} reschedule={reschedule} selected={draft} pane={calendarPane} setPane={setCalendarPane} editorKey={editorKey}>
             <Composer key={editorKey} {...composer} calendar expand={() => navigate('create')}/>
         </Calendar>} {view === 'content' && scheduling && ownerContext && <SchedulingPlan key={ownerContext.id} ownerContext={ownerContext} isOwnerCurrent={isOwnerCurrent} media={[]} onClose={() => setScheduling(false)} onSaved={async () => { const context=ownerContext; const snapshot=await loadPlanner(); if (!isOwnerCurrent(context)) return; if (snapshot.profile.id !== context.id) { transitionOwner(snapshot); return; } setData(current=>({...current,posts:snapshot.posts.map(fromServerPost),socialAccounts:snapshot.socialAccounts})); }}/>} {view === 'content' && reviewing && !scheduling && <SwipePlanner key={ownerContext?.id} origin='content' onAddItem={() => { setReviewing(false); navigate('content'); libraryEditorControl.onChange({ title: '', text: '', mediaIds: [] }); }} items={data.libraryItems} media={data.media} socialAccounts={data.socialAccounts} busy={saveBusy} pending={creationPending || dislikePending} preferences={<SwipePreferences key={ownerContext?.id} isCurrent={()=>isOwnerCurrent(ownerContext)}/>} onPreview={loadPlannerSlot} onApprove={approveQueueItem} onReject={rejectQueueItem} onEdit={createFromLibrary} onClose={() => { setReviewing(false); navigate('content'); }} onOpenPost={setDetailId}/>} {view === 'content' && !reviewing && !scheduling && <ContentLibrary startScheduling={ownerContext ? () => setScheduling(true) : undefined} openMedia={() => navigate('media')} key={ownerContext?.id} batchControl={ownerContext && <LibraryBatch ownerContext={ownerContext} isOwnerCurrent={isOwnerCurrent} items={data.libraryItems} accounts={data.socialAccounts} onSaved={async () => { const context=ownerContext; if (!isOwnerCurrent(context)) return; const libraryVersion=libraryRevision.current, mediaVersion=mediaRevision.current; const snapshot=await loadPlanner(); if (!isOwnerCurrent(context)) return; if (snapshot.profile.id !== context.id) { transitionOwner(snapshot); return; } setData(current=>({...current,posts:snapshot.posts.map(fromServerPost),socialAccounts:snapshot.socialAccounts,...(libraryVersion===libraryRevision.current?{libraryItems:snapshot.libraryItems}:{}),...(mediaVersion===mediaRevision.current?{media:snapshot.media.map(toUiMedia)}:{})})); }}/>} ownerId={ownerContext?.id} onSharedCopied={refreshSharedCopies} editorControl={libraryEditorControl} startReview={() => { if (isOwnerCurrent(ownerContext)) { setReviewing(true); } }} items={data.libraryItems} media={data.media} posts={data.posts} activeTab={contentTab} onTabChange={tab => navigate(tab === 'publications' ? 'content/publications' : 'content')} upload={upload} saveItem={saveLibraryItem} deleteItem={deleteLibraryItem} createPublication={createFromLibrary} openPublication={setDetailId}><Content startScheduling={() => setScheduling(true)} posts={data.posts} media={data.media} query={query} setQuery={setQuery} openPost={p => setDetailId(p.id)} editPost={editPost} create={() => createPost()} deletePost={p => setConfirm({ type: 'post', id: p.id, label: p.text.split('\n')[0] })} duplicatePost={duplicatePost}/></ContentLibrary>}{view === 'media' && <MediaLibrary onMaterialsTabChange={tab => navigate(tab === 'media' ? 'media' : tab === 'publications' ? 'content/publications' : 'content')} media={data.media} upload={upload} remove={m => setConfirm({ type: 'media', id: m.id, label: m.name })} useMedia={m => { replaceEditor({ ...blankPost(), mediaIds: [m.id] }); }}/>}{view === 'analytics' && <Analytics ownerContext={ownerContext} collectionViewerId={collectionViewerId}/>} {view === 'connections' && <SocialAccounts showAdmin={showAdmin} key={ownerContext?.id} accounts={data.socialAccounts} connect={connectSocial} disconnect={disconnectVk} accountBusy={accountBusy} release={id => verifiedConnectionAction(id, 'release')} toggle={updateAccount}/>}

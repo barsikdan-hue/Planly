@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { FileText } from 'lucide-react';
-import { networkNames, targetLabel, publicationLabel, calendarEntries, hasMixedSchedule, type Media, type Post } from '@/lib/planner';
+import { networkNames, targetLabel, publicationLabel, calendarEntries, datedUnsentDraftCount, hasMixedSchedule, type Media, type Post } from '@/lib/planner';
 import { isSocialAccountConnected, isSocialAccountUsable, type SocialAccountDto } from '@/lib/contracts/planner';
 import { orderedPostMedia } from '@/lib/post-media';
 
@@ -25,12 +25,14 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
         const timer = setInterval(() => setNow(Date.now()), 60000);
         return () => clearInterval(timer);
     }, []);
-    const planned = new Set(calendarEntries(posts).filter(post => ['scheduled', 'published'].includes(post.status)).map(post => post.date));
+    const entries = calendarEntries(posts);
+    const planned = new Set(entries.filter(post => ['scheduled', 'published'].includes(post.status)).map(post => post.date));
     const days = Array.from({ length: 7 }, (_, index) => {
         const date = new Date(now + index * 86400000);
         const key = date.toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
         return { date, key, filled: planned.has(key) };
     });
+    const drafts = datedUnsentDraftCount(posts, days.map(day => day.key));
     const covered = days.filter(day => day.filled).length;
 
     return <div className="lentaro-dashboard">
@@ -38,9 +40,9 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
             <h1>План на неделю</h1>
         </header>
         <section className="dashboard-intro week-hero" aria-labelledby="dashboard-intro-title">
-            <span>{formatDate(days[0].date)} — {formatDate(days[6].date)} · МСК</span>
-            <h2 id="dashboard-intro-title">{covered === 7 ? 'Вся неделя заполнена' : covered ? 'Дней с публикациями — ' + covered + ' из 7' : 'Что опубликуем?'}</h2>
-            <p>{firstVisit ? 'Сохрани первый пост в черновиках. Для публикации подключи канал.' : covered === 7 ? 'Можно подобрать посты на следующие дни' : covered === 0 ? 'Выбери первый пост для этой недели' : covered < 4 ? 'Выбери материалы для свободных дней' : 'Без публикаций — ' + days.filter(day => !day.filled).map(day => formatDate(day.date)).join(', ')}</p>
+            <span>Ближайшие 7 дней · {formatDate(days[0].date)} — {formatDate(days[6].date)} · МСК</span>
+            <h2 id="dashboard-intro-title">{covered === 7 ? 'Все 7 дней заполнены' : covered ? 'Дней с публикациями — ' + covered + ' из 7' : 'Что опубликуем?'}</h2>
+            <p>{firstVisit ? 'Сохрани первый пост в черновиках. Для публикации подключи канал.' : covered === 7 ? 'Можно подобрать посты на следующие дни' : covered === 0 ? 'Выбери первый пост на ближайшие дни' : covered < 4 ? 'Выбери материалы для свободных дней' : 'Без публикаций — ' + days.filter(day => !day.filled).map(day => formatDate(day.date)).join(', ')}</p>
             <div className="dashboard-actions">
                 {firstVisit ? <>
                     <button className="dashboard-primary" onClick={createPost}>Написать свой пост</button>
@@ -62,6 +64,7 @@ export function Dashboard({ posts, media, accounts, navigate, openPost, createPo
                 <h2 id="dashboard-upcoming-title">Ближайшие публикации</h2>
                 <button className="dashboard-link" onClick={() => navigate('calendar')}>Открыть календарь</button>
             </div>
+            {drafts > 0 && <p className="draft-notice">Черновики с датой без отправки за эти 7 дней: {drafts}. Они видны в календаре и не будут отправлены автоматически.</p>}
             {upcoming.length ? <ul className="dashboard-posts">{upcoming.map(post => {
                 const asset = orderedPostMedia(post.mediaIds, media)[0];
                 const title = post.title?.trim() || post.text.split('\n')[0] || 'Без названия';

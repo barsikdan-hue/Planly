@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { blankPost, sameTargetSchedule, type Media, type Post } from '../planner.ts';
+import { blankPost, sameTargetSchedule, isDatedDraft, type Media, type Post } from '../planner.ts';
 
 import { targetScheduleSnapshotSchema } from '../contracts/planner.ts';
 
-export type EditorFields = Pick<Post, 'id' | 'text' | 'networks' | 'date' | 'time' | 'mediaIds' | 'overrides' | 'sourceLibraryItemId' | 'scheduleBaseline' | 'scheduleOverride'>;
+export type EditorFields = Pick<Post, 'id' | 'title' | 'text' | 'networks' | 'date' | 'time' | 'mediaIds' | 'overrides' | 'sourceLibraryItemId' | 'scheduleBaseline' | 'scheduleOverride'>;
 export type RecoveryStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const editorUiSchema = z.object({ publishMode: z.enum(['now', 'scheduled']) }).strict();
 export type EditorUiIntent = z.infer<typeof editorUiSchema>;
@@ -12,14 +12,14 @@ export const optionalEditorUiSchema = z.preprocess(value => {
   const parsed = editorUiSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }, editorUiSchema.optional());
-export function initialEditorUi(post: Pick<Post, 'status'|'planOnly'>): EditorUiIntent {
-  return { publishMode: post.status === 'scheduled' || post.planOnly===true ? 'scheduled' : 'now' };
+export function initialEditorUi(post: Pick<Post, 'status'|'planOnly'> & Partial<Pick<Post,'targets'>>): EditorUiIntent {
+  return { publishMode: post.status === 'scheduled' || post.planOnly===true || isDatedDraft({...post,targets:post.targets??[]}) ? 'scheduled' : 'now' };
 }
 const recoverySchema = z.object({
   version: z.literal(1),
   ui: optionalEditorUiSchema,
   editor: z.object({
-    id: z.string().max(200), text: z.string(), date: z.string().max(10), time: z.string().max(5),
+    id: z.string().max(200), title: z.string().max(200).nullable().optional(), text: z.string(), date: z.string().max(10), time: z.string().max(5),
     scheduleBaseline: z.preprocess(value => {
       const parsed = targetScheduleSnapshotSchema.safeParse(value);
       return parsed.success ? parsed.data : undefined;
@@ -40,7 +40,7 @@ export function editorFields(post: EditorFields): EditorFields {
   for (const network of ['telegram', 'max', 'vk'] as const) {
     if (post.overrides[network] !== undefined) overrides[network] = post.overrides[network];
   }
-  return { id: post.id, text: post.text, networks: [...post.networks], date: post.date, time: post.time,
+  return { id: post.id, ...(typeof post.title==='string'?{title:post.title}:{}), text: post.text, networks: [...post.networks], date: post.date, time: post.time,
     ...(post.id && post.scheduleBaseline ? { scheduleBaseline: post.scheduleBaseline.map(target => ({ ...target })) } : {}),
     ...(post.id && post.scheduleOverride ? { scheduleOverride: true } : {}),
     mediaIds: [...post.mediaIds], overrides, sourceLibraryItemId: post.sourceLibraryItemId ?? null };

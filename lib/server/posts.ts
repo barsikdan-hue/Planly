@@ -19,7 +19,9 @@ import { adminRescheduleSnapshot } from './admin-reschedule.ts';
 import { auditedRescheduleInTx, type AdminRescheduleAuditCapability } from './auth/admin-audit.ts';
 import { capturePublicationBinding } from './social-connections/publication-authorization.ts';
 import { applyPublicationQueueChanges } from './scheduler/reconcile.ts';
-import { validatePostRelations } from './post-relations.ts';
+import { validatePostRelations,VkDestinationChangedError } from './post-relations.ts';
+import { combinedVkConsentChanged,combinedVkConsentRequired,issueVkCombinedActionApproval } from './vk-video/action-admission.ts';
+import { isVkVideoConsentKey } from './vk-video/action-consent.ts';
 import { insertPostRelations } from './post-relations-insert.ts';
 import { CreationConflictError, creationInputHash, creationKeySchema } from './post-idempotency.ts';
 import { postEditBlockedReason, PostEditConflictError, samePostInput, isOnlyPostCancellation, assertPostScheduleCurrent } from './post-editability.ts';
@@ -34,6 +36,7 @@ import { groupRows, readBatches } from './read-batches.ts';
 import { captureSwipeSource, readSwipeReceipt, recordSwipeDecision, DecisionResultDeletedError, type SwipeTransaction } from './swipe-feedback.ts';
 
 const providerOrder = { telegram: 0, max: 1, vk: 2 } as const;
+const combinedVkEditReason='Видео VK уже подтверждено к публикации. Чтобы изменить текст, файл, адресата или время, отмени отправку и создай новую копию.';
 
 type PostPersistenceOptions = {
   rescheduleOnly?: { provider: SavePostInput['targets'][number]['provider']; scheduledAt: string; rescheduleRevision: string; audit: AdminRescheduleAuditCapability };
@@ -105,7 +108,12 @@ function projectOwnedPost(
     socialAccountId: account.id,
     publication: (() => {
       const row = latestByTarget.get(target.id);
-      return row ? {status: row.status, remoteId: row.providerRemoteId, remoteUrl: row.providerUrl,
+      const combined=!!row&&isVkVideoConsentKey(row.idempotencyKey);
+      if(row&&combined&&row.status==='PUBLISHED'&&(!row.publishedAt||!row.providerRemoteId||!/^-[1-9]\d*_[1-9]\d*$/.test(row.providerRemoteId)||
+         row.providerUrl!==`https://vk.com/wall${row.providerRemoteId}`||row.analyticsDestinationId!==row.providerRemoteId.split('_')[0]||row.socialBindingDestinationId!==row.analyticsDestinationId)){
+        return {status:'FAILED' as const,remoteId:null,remoteUrl:null,error:'Результат публикации VK требует проверки. Повторно не отправлено.',vkVideoCombined:true as const};
+      }
+      return row ? {status: row.status, remoteId: row.providerRemoteId, remoteUrl: row.providerUrl,...(combined?{vkVideoCombined:true as const}:{}),
         error: row.providerErrorCode === 'VK_BINDING_CHANGED'
           ? 'Отправка в VK остановлена: сообщество изменилось или не было сохранено при планировании. Проверь подключение VK, создай копию в черновиках и выбери только VK для повторной отправки.'
           : row.providerErrorMessage} : null;
@@ -124,7 +132,7 @@ function projectOwnedPost(
   return {
     id: post.id,
     ...(hasTestCalendarMarker(post.creationKey)?{planOnly:true as const}:{}),
-    editBlockedReason: postEditBlockedReason(publicationRows),
+    editBlockedReason: postEditBlockedReason(publicationRows)??(post.status==='READY'&&publicationRows.some(row=>row.userId===userId&&row.postId===postId&&row.status!=='CANCELLED'&&isVkVideoConsentKey(row.idempotencyKey))?combinedVkEditReason:null),
     title: post.title,
     baseText: post.baseText,
     status: post.status,
@@ -194,6 +202,7 @@ export async function createPost(
   const wantsPublication = input.status === 'READY' && input.targets.some(target => target.scheduledAt !== null);
   const postId = randomUUID();
   const creationKey = options.creationKey === undefined ? null : creationKeySchema.parse(options.creationKey);
+  if(input.vkVideoAction!==undefined&&(!creationKey||swipeReview||requireFreeSlot))combinedVkConsentRequired();
   if (swipeReview && !creationKey) throw new SwipeApprovalValidationError([{code:'custom',path:['creationKey'],message:'Swipe approval requires an immutable operation key'}]);
   const inputHash = creationKey ? creationInputHash(input, sourceLibraryItemId, { sourceLibraryUpdatedAt, requireFreeSlot, swipeReview }) : null;
   const db = getDb();
@@ -258,6 +267,7 @@ export async function createPost(
     }
     const accounts = await validatePostRelations(tx, userId, input);
     await requireBillingWrite(tx, userId);
+    const combinedApproval=issueVkCombinedActionApproval(tx,userId,input,accounts);
     const now = new Date();
     if (swipeReview && schedules.some(value => value !== null && Date.parse(value) < now.getTime()+60_000)) throw new PlannerSlotConflictError();
     const inserted = await tx.insert(posts).values({
@@ -282,7 +292,7 @@ export async function createPost(
 
     // Only the fresh insert path can assert rollback. Never classify a replay
     // or a post-commit delivery failure as a rejected creation.
-    const changes = await reconcilePostPublicationsInTx(tx, userId, postId).catch(error => {
+    const changes = await reconcilePostPublicationsInTx(tx, userId, postId,new Set(),combinedApproval).catch(error => {
       if (!swipeReview && error instanceof ForbiddenError) throw new CreationDestinationDenied();
       throw error;
     });
@@ -354,6 +364,7 @@ export async function updatePost(
       const expected = adminRescheduleSnapshot(owned, target, account, history);
       if (!expected || expected.revision !== rescheduleRevision) throw conflict();
       const publication = expected.publication;
+      if(isVkVideoConsentKey(publication.idempotencyKey)&&date.getTime()!==target.scheduledAt?.getTime())combinedVkConsentChanged();
       const binding = await capturePublicationBinding(tx, userId, account.id, account.provider);
       if (binding.socialBindingRevision !== publication.socialBindingRevision ||
           binding.socialBindingDestinationId !== publication.socialBindingDestinationId) throw conflict();
@@ -405,11 +416,21 @@ export async function updatePost(
         reviewedHolds.push(held.id);
       }
     }
-    if (samePostInput(input, current)) return { changed: false, changes: [] as PublicationQueueChange[] };
+    const approvedVkHistory=history.filter(row=>row.provider==='VK'&&isVkVideoConsentKey(row.idempotencyKey));
+    const same=samePostInput(input,current),onlyCancellation=isOnlyPostCancellation(current,input);
+    if(input.vkVideoAction!==undefined){
+      if(input.status!=='READY')combinedVkConsentRequired();
+      if(same&&!approvedVkHistory.length)combinedVkConsentChanged();
+      if(approvedVkHistory.length&&approvedVkHistory.some(row=>row.socialBindingDestinationId!==input.expectedVkDestinationId))throw new VkDestinationChangedError();
+      if(history.some(row=>row.provider==='VK')&&!(same&&approvedVkHistory.some(row=>row.status==='SCHEDULED'||row.status==='QUEUED'||row.status==='PUBLISHING'||row.status==='PUBLISHED')))combinedVkConsentChanged();
+    }
+    if(approvedVkHistory.length&&owned.status==='READY'&&!same&&!onlyCancellation)throw new PostEditConflictError(combinedVkEditReason);
+    if (same) return { changed: false, changes: [] as PublicationQueueChange[] };
     const blockedReason = postEditBlockedReason(history);
     if (blockedReason) throw new PostEditConflictError(blockedReason);
     const accounts = await validatePostRelations(tx, userId, input);
     if (!isOnlyPostCancellation(current, input)) await requireBillingWrite(tx, userId);
+    const combinedApproval=issueVkCombinedActionApproval(tx,userId,input,accounts);
     await tx.update(posts)
       .set({
         title: input.title ?? null,
@@ -499,7 +520,7 @@ export async function updatePost(
           eq(publications.status, 'BILLING_HOLD'), inArray(publications.id, reviewedHolds)));
       for (const publicationId of reviewedHolds) reviewChanges.push({ publicationId, action: 'remove' });
     }
-    return { changed: true, changes: [...reviewChanges, ...await reconcilePostPublicationsInTx(tx, userId, postId, retainFailuresFor)] };
+    return { changed: true, changes: [...reviewChanges, ...await reconcilePostPublicationsInTx(tx, userId, postId, retainFailuresFor,combinedApproval)] };
   });
 
   if (result.changed) await mirrorQueueBestEffort(result.changes, options);

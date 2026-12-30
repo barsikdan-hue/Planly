@@ -14,6 +14,8 @@ export type Media = {
 export type Post = {
   id: string;
   planOnly?: true;
+  // Transient explicit save intent only, never persisted or an approval to send.
+  draftCalendarDate?: true;
   title?: string | null;
   sourceLibraryItemId?: string | null;
   editBlockedReason?: string | null;
@@ -62,8 +64,16 @@ export function targetLabel(target: Post['targets'][number]) {
   return statusNames[target.status];
 }
 
+// A date-only ordinary draft is observed from the actual Post/target state.
+// A stored pending/failed/published receipt may never be relabelled as a safe draft.
+export function isDatedDraft(post: Pick<Post,'targets'|'status'|'planOnly'>): boolean {
+  return post.status==='draft'&&!post.planOnly&&post.targets.every(target=>target.status==='draft'&&(!target.publicationState||target.publicationState==='CANCELLED'))&&
+    post.targets.some(target=>!!moscowParts(target.scheduledAt));
+}
+
 export function publicationLabel(post: Pick<Post,'targets' | 'status' | 'planOnly'>) {
   if(post.planOnly)return post.status==='draft'&&!post.targets.some(target=>target.publicationState)?post.targets.some(target=>!!target.scheduledAt)?'Черновик с датой · без отправки':'Черновик · без отправки':'Черновик: требуется проверка';
+  if(isDatedDraft(post))return 'Черновик с датой · без отправки';
   const {targets,status} = post;
   const delivered = targets.filter(t => t.status === 'published').length;
   const count = delivered > 0 && delivered < targets.length ? ` · опубликовано ${delivered} из ${targets.length}` : '';
@@ -257,11 +267,29 @@ export function fromServerPost(input: PostDto): Post {
   };
 }
 
+// This is an ordinary, editable draft with a local calendar appointment,
+// not the owner-only immutable test marker or a READY publication. Historical
+// dates are valid because there is no dispatch; real scheduling still requires
+// a future date and the separate server admission.
+export function validateDatedDraft(post:Post):string|null {
+  if(post.planOnly || post.id&&post.status!=='draft')return 'Сначала сохрани отдельный черновик. Дата черновика не изменяет существующую отправку.';
+  const content=validatePost(post,'draft');if(content)return content;
+  if(!post.networks.length)return 'Выбери хотя бы одну площадку для даты в календаре.';
+  const mixed=mixedScheduleEditError(post);if(mixed)return mixed;
+  const retained=retainedTimes(post);
+  if(retained)return post.networks.some(network=>!!moscowParts(retained.get(network)))?null:'Назначь единое время для выбранных площадок.';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(post.date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(post.time))return 'Укажи корректные дату и время.';
+  const d=moscowDate(post.date,post.time);
+  if(!Number.isFinite(d.getTime())||d.toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'})!==post.date)return 'Укажи существующую дату.';
+  return null;
+}
+
 export function toSavePostInput(post: Post, status: 'draft' | 'scheduled'): ComposerPostInput {
-  const error = status === 'scheduled' ? mixedScheduleEditError(post) : null;
+  const withDraftDate = status==='draft'&&post.draftCalendarDate===true;
+  const error = status === 'scheduled' ? mixedScheduleEditError(post) : withDraftDate?validateDatedDraft(post):null;
   if (error) throw new Error(error);
-  const retained = status === 'scheduled' ? retainedTimes(post) : post.planOnly===true&&post.id&&post.scheduleBaseline?new Map(post.scheduleBaseline.map(target=>[target.provider,target.scheduledAt])):null;
-  const scheduledAt = status === 'scheduled' && !retained ? moscowDate(post.date, post.time).toISOString() : null;
+  const retained = status === 'scheduled' || withDraftDate ? retainedTimes(post) : post.planOnly===true&&post.id&&post.scheduleBaseline?new Map(post.scheduleBaseline.map(target=>[target.provider,target.scheduledAt])):null;
+  const scheduledAt = (status === 'scheduled' || withDraftDate) && !retained ? moscowDate(post.date, post.time).toISOString() : null;
   return {
     ...(post.id && post.scheduleBaseline ? { expectedSchedule: post.scheduleBaseline.map(target => ({ ...target })) } : {}),
     ...(!post.id && post.sourceLibraryItemId ? { sourceLibraryItemId: post.sourceLibraryItemId } : {}),
@@ -279,7 +307,7 @@ export function toSavePostInput(post: Post, status: 'draft' | 'scheduled'): Comp
 
 /** Calendar slots are grouped by their actual Moscow minute, never by the first target. */
 export function calendarEntries(posts: Post[]): Post[] {
-  return posts.filter(post => post.status !== 'draft'||post.planOnly===true&&post.targets.some(target=>!!target.scheduledAt)).flatMap(post => {
+  return posts.filter(post => post.status !== 'draft'||post.planOnly===true&&post.targets.some(target=>!!target.scheduledAt)||isDatedDraft(post)).flatMap(post => {
     if (!hasMixedSchedule(post)) return [post];
     const groups = new Map<string, Post>();
     for (const target of post.targets) {
@@ -297,6 +325,14 @@ export function calendarEntries(posts: Post[]): Post[] {
         : entry.targets.some(target => target.status === 'scheduled') ? 'scheduled' : 'draft',
     }));
   });
+}
+
+/** Count distinct safe dated drafts in the displayed Moscow-day window, not queue entries. */
+export function datedUnsentDraftCount(posts: Post[], dates: string[]): number {
+  const safe = posts.filter(post => isDatedDraft(post) || (post.planOnly === true && post.status === 'draft' &&
+    post.targets.every(target => !target.publicationState) && post.targets.some(target => !!moscowParts(target.scheduledAt))));
+  const window = new Set(dates);
+  return new Set(calendarEntries(safe).filter(post => window.has(post.date)).map(post => post.id)).size;
 }
 
 export function seedPosts(): Post[] {

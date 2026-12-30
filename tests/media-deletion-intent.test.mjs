@@ -201,6 +201,7 @@ function fixture() {
   };
   const deletionModule = { exports: {} };
   const deletionAllowed = {
+    './accept-synthetic-enrollment.ts': { readAcceptSyntheticScope: () => null },
     'node:crypto': { randomUUID },
     'drizzle-orm': { eq, and, sql: () => ({ key: 'retained' }) },
     '../../../db/index.ts': { getDb: () => db },

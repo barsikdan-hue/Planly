@@ -9,6 +9,7 @@ import { getRedisConnection } from './redis.ts';
 import { processAccountDeletionTasks } from '../auth/account-deletion.ts';
 import { processPendingMediaCleanup } from '../media.ts';
 import { processExpiredCatalog } from '../catalog-expiration.ts';
+import { maintainVkVideoStages } from '../vk-video/runtime-coordinator.ts';
 
 export type PublicationWorkerOptions = {
   retryDelaysMs?: readonly number[];
@@ -27,7 +28,7 @@ export async function processPublicationJob(
   token?: string,
 ): Promise<void> {
   requirePublicationEnabled();
-  const result = await processPublication(job.data.publicationId, resolveConnector, new Date());
+  const result = await processPublication(job.data.publicationId, resolveConnector, new Date(), 'worker');
   if (result.deferUntil !== undefined && token) {
     // Keep ownership of the active job until Redis has recorded the new deadline.
     await job.moveToDelayed(result.deferUntil, token);
@@ -82,7 +83,7 @@ export async function startPublicationWorker(
   );
 
   const reconcileNextBatch = createPeriodicPublicationReconciler();
-  type PeriodicTask = 'publication' | 'account-deletion' | 'media-cleanup' | 'catalog-expiry';
+  type PeriodicTask = 'publication' | 'account-deletion' | 'media-cleanup' | 'catalog-expiry' | 'vk-video-stage';
   const flights = new Map<PeriodicTask, Promise<void>>();
   let stopping = false;
   let closing: Promise<void> | undefined;
@@ -105,6 +106,7 @@ export async function startPublicationWorker(
         if (result.failed) console.warn('Scheduler reconciliation pending');
         return result;
       }, console.info, connection, () => !stopping), () => { console.warn('Scheduler reconciliation failed'); });
+      launch('vk-video-stage', async () => { const result=await maintainVkVideoStages(); if(result.failed)console.warn('VK video stage maintenance pending'); }, () => { console.warn('VK video stage maintenance failed'); });
       launch('account-deletion', processAccountDeletionTasks, () => { console.warn('Account deletion reconciliation pending'); });
       launch('catalog-expiry', processExpiredCatalog, () => { console.warn('Catalog expiration pending'); });
       launch('media-cleanup', processPendingMediaCleanup, () => { console.warn('Media cleanup reconciliation pending'); });

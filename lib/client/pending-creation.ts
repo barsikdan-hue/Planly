@@ -8,8 +8,8 @@ import { PlanlyApiError, savePost } from './planly-api.ts';
 const creationInputSchema = savePostInputSchema.and(createPostSourceSchema);
 const pendingSchema = z.object({ version: z.literal(1), key: z.string().uuid(),
   input: creationInputSchema, editor: editorFieldsSchema, editorUi: optionalEditorUiSchema,
-  intent: z.enum(['draft', 'scheduled', 'now']), editorToken: z.string().uuid(), activeEditorToken: z.string().uuid(),
-  acknowledgedId: z.string().min(1).optional(), origin: z.enum(['composer', 'swipe-planner']).optional() });
+  intent: z.enum(['draft', 'scheduled', 'now','dated-draft']), editorToken: z.string().uuid(), activeEditorToken: z.string().uuid(),
+  acknowledgedId: z.string().min(1).optional(), origin: z.enum(['composer', 'swipe-planner']).optional() }).refine(pending=>pending.intent!=='dated-draft'||pending.origin!=='swipe-planner'&&!pending.input.swipeReview&&pending.input.status==='DRAFT'&&pending.input.targets.some(target=>!!target.scheduledAt),{message:'Invalid dated draft intent'});
 export type PendingCreation = z.infer<typeof pendingSchema>;
 export type CreationIntent = PendingCreation['intent'];
 export const pendingCreationKey = (ownerId: string) => `planly:pending-create:v1:${encodeURIComponent(ownerId)}`;
@@ -58,6 +58,7 @@ export async function submitPendingCreation(storage: RecoveryStorage, ownerId: s
         'code' in error.body && [
           'SWIPE_APPROVAL_INVALID','PLANNER_ACCOUNT_UNAVAILABLE','TELEGRAM_CONTENT_LIMIT','TELEGRAM_MEDIA_FORMAT','TELEGRAM_MEDIA_SIZE','TELEGRAM_PHOTO_DIMENSIONS',
           'MAX_CONTENT','MAX_MEDIA','VK_CONTENT_LIMIT','VK_MEDIA_FORMAT','VK_MEDIA_SIZE',
+          'VK_VIDEO_CONSENT_REQUIRED','VK_VIDEO_DISABLED','VK_VIDEO_CONSENT_CHANGED','VK_VIDEO_CONTENT_LIMIT','VK_VIDEO_MEDIA_COUNT','VK_VIDEO_MEDIA_FORMAT','VK_VIDEO_MEDIA_SIZE',
         ].includes(String(error.body.code)));
       const terminal = error.status===410 && error.body && typeof error.body==='object' && 'code' in error.body && error.body.code==='DECISION_RESULT_DELETED';
       const destinationDenied = error.status === 403 && error.body && typeof error.body === 'object' &&
@@ -76,6 +77,9 @@ export async function submitPendingCreation(storage: RecoveryStorage, ownerId: s
   let updateError: unknown;
   if (belongsToEditor && pending.origin !== 'swipe-planner' && (!options.isCurrent || options.isCurrent())) {
     const currentFields = editorFields(editor);
+    // Legacy pending requests predate title recovery. A newly hydrated server
+    // title is not a user edit and must not change their original timed request.
+    if (!pending.input.vkVideoAction && pending.editor.title === undefined) delete currentFields.title;
     if (currentFields.id === pending.acknowledgedId) {
       currentFields.id = pending.editor.id;
       // Acknowledgement clears transient source together with the unsaved ID.
@@ -90,6 +94,15 @@ export async function submitPendingCreation(storage: RecoveryStorage, ownerId: s
     try {
       const desired = unchanged ? pending.input : input();
       if (canonicalCreationInput(desired) !== canonicalCreationInput(pending.input)) {
+        // Recovery acknowledges exactly the prior combined VK request. Never
+        // turn a changed editor, title, action or destination into an implicit
+        // second send/approval while recovering an unknown outcome.
+        if (pending.input.vkVideoAction || desired.vkVideoAction) throw new Error('Предыдущий запрос восстановлен. Изменения остались в редакторе; проверь статус публикации перед новым подтверждением.');
+        // A date-only save is a distinct, non-dispatching user decision. After
+        // recovering its original request, a newer editor state needs a fresh
+        // explicit save; never silently erase the date or promote to READY.
+        const datedDraft=(value:ComposerPostInput)=>value.status==='DRAFT'&&value.targets.some(target=>!!target.scheduledAt);
+        if(datedDraft(pending.input)||datedDraft(desired))throw new Error('Предыдущее сохранение восстановлено. Изменения остались в редакторе; выбери способ сохранения заново.');
         const originalSchedule = pending.input.targets.map(target => ({ provider: target.provider, scheduledAt: target.scheduledAt }));
         saved = await savePost({ ...desired, expectedSchedule: originalSchedule }, saved.id);
       }

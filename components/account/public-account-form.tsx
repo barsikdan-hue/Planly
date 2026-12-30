@@ -16,6 +16,7 @@ export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [syntheticTicket, setSyntheticTicket] = useState('');
   const [busy, setBusy] = useState(false);
   const legal = useLegal(mode === 'register', busy);
   const [notice, setNotice] = useState('');
@@ -29,11 +30,11 @@ export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
     setBusy(true); setError(''); setNotice('');
     try {
       const response = await fetch(form.action, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(mode === 'register' ? { email, password, legal: legal.proof, ...(displayName.trim() ? { displayName: displayName.trim() } : {}) } : form.password ? { email, password } : { email }) });
+        body: JSON.stringify(mode === 'register' ? { email, password, legal: legal.proof, ...(legal.syntheticOnly ? { syntheticTicket } : {}), ...(displayName.trim() ? { displayName: displayName.trim() } : {}) } : form.password ? { email, password } : { email }) });
       if (response.status === 202) {
-        setPassword(''); setDisplayName('');
+        setPassword(''); setDisplayName(''); setSyntheticTicket('');
         if (mode === 'register') legal.reset();
-        setNotice('Если запрос можно выполнить, письмо со ссылкой придёт на указанный адрес.');
+        setNotice(legal.syntheticOnly ? 'Учебная регистрация принята. Подтверждение выполнит локальная проверка; письмо не отправлено.' : 'Если запрос можно выполнить, письмо со ссылкой придёт на указанный адрес.');
       } else if (response.status === 429) setError('Слишком много попыток. Попробуй позже.');
       else if (response.status === 422) setError('Проверь введённые данные.');
       else setError('Действие временно недоступно.');
@@ -55,6 +56,10 @@ export function PublicAccountForm({ mode }: { mode: keyof typeof forms }) {
         <small id="account-password-rule">От 12 до 128 символов</small>
         <input id="account-password" aria-describedby="account-password-rule" type="password" autoComplete={form.password} required minLength={12}
           maxLength={128} value={password} disabled={busy} onChange={event => setPassword(event.target.value)} />
+      </>}
+      {mode === 'register' && legal.syntheticOnly && <>
+        <label htmlFor="synthetic-ticket">Одноразовый код учебной проверки</label>
+        <input id="synthetic-ticket" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} minLength={43} maxLength={43} required value={syntheticTicket} disabled={busy} onChange={event => setSyntheticTicket(event.target.value)} />
       </>}
       {legal.fields}
       {error && <p role="alert" className="login-error">{error}</p>}

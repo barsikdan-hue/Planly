@@ -36,7 +36,7 @@ function editor({ quick = false, scheduled = false, saving = false, accounts = {
       displayName: 'Fixture Telegram', enabled: accounts.telegram, connectionStatus: 'CONNECTED' }],
     upload(files) { const batch = deferred(); uploads.push({ ...batch, files }); return batch.promise; },
     setDraft(update) { draft = typeof update === 'function' ? update(draft) : update; },
-    save(post, status) { submissions.push({ kind: status, mediaIds: [...post.mediaIds] }); },
+    save(post, status) { submissions.push({ kind: status, mediaIds: [...post.mediaIds], datedDraft: post.draftCalendarDate === true }); },
     publishNow(post) { submissions.push({ kind: 'now', mediaIds: [...post.mediaIds] }); },
   }));
   harness.render();
@@ -91,7 +91,10 @@ for (const [quick, scheduled] of [[false, false], [false, true], [true, false]])
         }
         assert.equal(value.submissions.length, before + 1);
       }
-      assert.equal(value.submissions.length, 2);
+      assert.equal(value.submissions.length, quick || scheduled ? 3 : 2);
+      const datedDrafts = value.submissions.filter(submission => submission.datedDraft === true);
+      assert.equal(datedDrafts.length, quick || scheduled ? 1 : 0);
+      for (const submission of datedDrafts) assert.equal(submission.kind, 'draft', 'dated draft must not schedule delivery');
       for (const submission of value.submissions) assert.deepEqual(submission.mediaIds, value.draft.mediaIds);
     } finally { value.harness.unmount(); }
   });

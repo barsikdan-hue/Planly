@@ -1,6 +1,6 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import type {AnalyticsDto,AnalyticsProvider,AnalyticsRow} from '../../lib/contracts/analytics';
+import type {AnalyticsDto,AnalyticsProvider,AnalyticsRow,RefreshSummary} from '../../lib/contracts/analytics';
 import {loadAnalytics,refreshAnalytics} from '../../lib/client/planly-api';
 import {isAnalyticsSelectionCurrent,type AnalyticsOwnerContext,type AnalyticsSelection} from '../../lib/client/analytics-state';
 import {safeAnalyticsUrl} from '../../lib/analytics';
@@ -14,6 +14,13 @@ function ResultRow({row,provider,asOf}:{row:AnalyticsRow;provider:AnalyticsProvi
     <td>{row.metric.value===null?'нет данных':row.metric.value.toLocaleString('ru-RU')}<small>{row.metric.observedAt?`Наблюдение: ${date(row.metric.observedAt)}`:row.metric.coverage==='UNSUPPORTED'?(provider==='max'?'Метрика доступна только для каналов':'Метрика недоступна на этой площадке'):row.metric.coverage==='IDENTITY_UNPROVEN'?'Не подтверждён адрес этой публикации':'Наблюдений ещё нет'}</small>{row.metric.stale&&<small>Данные старше 24 часов</small>}{row.metric.collectionError&&<small>Обновление недоступно: {collectionErrors[row.metric.collectionError]}. {row.metric.value !== null ? 'Последнее значение сохранено.' : 'Измерений пока нет.'}</small>}</td></tr>;
 }
 type ViewState = AnalyticsSelection & {data:AnalyticsDto|null;loading:boolean;busy:boolean;error:string|null;nextPage:number|null};
+function refreshMessage(result:RefreshSummary):string|null {
+  if(result.agentError==='RATE_LIMITED')return 'Подожди минуту перед повторным обновлением MAX.';
+  if(result.agentError==='CONTROL_UNVERIFIED')return 'Не удалось подтвердить текущие права в MAX. Показаны сохранённые данные.';
+  if(result.agentError==='BINDING_CHANGED')return 'Подключение MAX или публикация изменились. Обновление остановлено.';
+  if(result.agentError==='DEADLINE')return 'MAX не успел ответить. Показаны измеренные данные; повтори позже.';
+  return result.busy?'Статистика уже обновляется. Повтори позже.':null;
+}
 function updatedView(previous:ViewState|null,captured:AnalyticsSelection,patch:Partial<ViewState>):ViewState {
   return {...captured,data:null,loading:false,busy:false,error:null,nextPage:null,...(previous?.revision===captured.revision?previous:{}),...patch};
 }
@@ -23,7 +30,7 @@ export function Analytics({ownerContext,collectionViewerId=null}:{ownerContext:A
   const ownerId=ownerContext?.id;const generation=ownerContext?.generation;
   const canCollect=!!ownerId&&collectionViewerId===ownerId;
   const visible=view?.ownerId===ownerId&&view?.generation===generation&&view?.provider===provider&&view?.period===period&&view?.page===page?view:null;
-  const data=visible?.data??null;const canRefresh=canCollect&&data?.collectionStatus==='OWNER_CAN_REQUEST'&&(provider==='max'||provider==='vk'&&data.collectionEnabled===true);const loading=!!ownerContext&&(visible?.loading??true);const busy=visible?.busy??false;const error=visible?.error??null;const nextPage=visible?.nextPage??null;
+  const data=visible?.data??null;const agentCanRefresh=!!ownerId&&provider==='max'&&data?.provider==='max'&&data.collectionStatus==='AGENT_CAN_REQUEST';const canRefresh=agentCanRefresh||canCollect&&data?.collectionStatus==='OWNER_CAN_REQUEST'&&(provider==='max'||provider==='vk'&&data.collectionEnabled===true);const loading=!!ownerContext&&(visible?.loading??true);const busy=visible?.busy??false;const error=visible?.error??null;const nextPage=visible?.nextPage??null;
   const [retry,setRetry]=useState(0);
   const revision=useRef(0);const selection=useRef<AnalyticsSelection|null>(null);const autoOwner=useRef<object|null>(null);const controllerRef=useRef<AbortController|null>(null);
   useEffect(()=>{
@@ -51,7 +58,7 @@ export function Analytics({ownerContext,collectionViewerId=null}:{ownerContext:A
     if(!canRefresh||!captured||busy||captured.ownerId!==ownerId||captured.generation!==generation||captured.provider!==provider||captured.period!==period||captured.page!==page)return;
     const update=(patch:Partial<ViewState>)=>{if(isAnalyticsSelectionCurrent(captured,selection.current))setView(previous=>updatedView(previous,captured,patch));};
     update({busy:true,error:null});
-    try{const result=await refreshAnalytics({provider,period,page:collectionPage},controllerRef.current?.signal);if(!isAnalyticsSelectionCurrent(captured,selection.current))return;update({nextPage:result.nextPage,error:result.busy?'Статистика уже обновляется. Повтори позже.':null});const updated=await loadAnalytics({provider,period,page},controllerRef.current?.signal);update({data:updated});}
+    try{const result=await refreshAnalytics({provider,period,page:collectionPage},controllerRef.current?.signal,agentCanRefresh?captured.ownerId:undefined);if(!isAnalyticsSelectionCurrent(captured,selection.current))return;update({...(result.agentError?{}:{nextPage:result.nextPage}),error:refreshMessage(result)});const updated=await loadAnalytics({provider,period,page},controllerRef.current?.signal);update({data:updated});}
     catch{update({error:'Обновление не удалось. Показан предыдущий отчёт.'});}
     finally{update({busy:false});}
   }
@@ -59,7 +66,7 @@ export function Analytics({ownerContext,collectionViewerId=null}:{ownerContext:A
     <div className="analytics-controls"><div role="group" aria-label="Площадка">{(['max','telegram','vk'] as const).map(value=><button key={value} aria-pressed={provider===value} onClick={()=>{setProvider(value);setPage(0);}}>{value==='max'?'MAX':value==='vk'?'ВКонтакте':'Telegram'}</button>)}</div><div role="group" aria-label="Период публикаций">{([7,30] as const).map(value=><button key={value} aria-pressed={period===value} onClick={()=>{setPeriod(value);setPage(0);}}>{value===7?'7 дней':'30 дней'}</button>)}</div></div>
     <p className="notice">Посты, опубликованные за {period} дней по Москве. Показаны последние известные значения за всё время жизни поста, а не прирост за период.</p>
     <p>MAX: просмотры постов в каналах. Telegram: реакции на посты. ВКонтакте: просмотры постов. Если сбор выключен, статистика не собирается.</p>
-    {!canCollect&&ownerContext&&<p className="notice">В этом кабинете новые показатели не собираются. Если есть сохранённые значения, они видны здесь. Если измерений нет, вместо нуля показан прочерк. Число 0 означает, что результат измерили.</p>}
+    {!canCollect&&!agentCanRefresh&&ownerContext&&<p className="notice">В этом кабинете новые показатели не собираются. Если есть сохранённые значения, они видны здесь. Если измерений нет, вместо нуля показан прочерк. Число 0 означает, что результат измерили.</p>}
     <AnalyticsSummary provider={provider} data={data} loading={loading} error={error}/>
     {error && !data && !loading && <div className="analytics-controls"><button onClick={()=>setRetry(value=>value+1)}>Повторить загрузку</button></div>}
     {canRefresh&&data&&<div className="analytics-controls"><button disabled={busy||loading||!ownerContext} onClick={()=>{void refresh(0);}}>Обновить просмотры</button>{nextPage!==null&&<button disabled={busy||loading} onClick={()=>{void refresh(nextPage);}}>Обновить следующие 20 постов</button>}{busy&&<span role="status">Обновляем до 20 постов…</span>}</div>}

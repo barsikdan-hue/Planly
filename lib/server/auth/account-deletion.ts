@@ -6,10 +6,16 @@ import { accountDeletionTasks, billingEntitlements, billingInvoices, mediaAssets
 import type { AuthTransaction } from './admin.ts';
 import { getObjectStorage, type ObjectStorage } from '../storage.ts';
 import { removePublicationJobConfirmed } from '../scheduler/queue.ts';
+import { readAcceptSyntheticScope } from './accept-synthetic-enrollment.ts';
 
 export class AccountDeletionConflictError extends Error {}
 // Caller holds ADMIN then eligible target USER locks and has confirmed its email.
 export async function prepareAccountDeletion(tx: AuthTransaction, userId: string, email: string) {
+  // Do not reopen an already consumed one-identity pilot by deleting the
+  // account while its finite capability is active. Normal cleanup follows OFF.
+  if (readAcceptSyntheticScope()?.email===email.trim().toLowerCase()) {
+    throw new AccountDeletionConflictError('Сначала завершите учебную проверку и закройте её разрешение.');
+  }
   // The target USER lock is already held, as it is by the stage writer.
   // Read authoritative publication ownership, not the stage's copied scope.
   // Qualify the nested join's columns literally: Drizzle's single-table

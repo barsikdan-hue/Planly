@@ -359,3 +359,35 @@ test('A4b1 native insert failure after the real open-row CAS rolls back the whol
     assert.equal((await stage(g)).phase,'PRECHECK');
   }finally{await clean(g);}
 });
+
+test('native default-OFF VK MP4 is refused before legacy claim, connector, media IO or retry',async()=>{
+  const g=await seed(),f=fixtureResolver();
+  try{
+    const result=await processPublication(g.publicationId,f.resolve,new Date());
+    assert.equal(result.status,'FAILED');assert.equal(result.errorType,'VALIDATION');assert.equal(f.calls(),0);
+    const [pub]=await history(g);assert.equal(pub.attemptCount,0);assert.equal(pub.lastAttemptAt,null);assert.equal(pub.providerErrorCode,'VK_VIDEO_DISABLED');assert.equal(pub.nextRetryAt,null);
+    assert.equal((await db.select().from(vkVideoPublicationStages).where(eq(vkVideoPublicationStages.publicationId,g.publicationId))).length,0);
+    assert.equal((await prepareTemporaryPublicationRetry(g.publicationId,5,[1000])).scheduled,false);
+  }finally{await clean(g);}
+});
+
+test('native default-OFF historical VK MP4 never asserts non-delivery for earlier attempt',async()=>{
+  const g=await seed(),f=fixtureResolver();
+  try{
+    await patch(g.publicationId,{status:'QUEUED',attemptCount:1,lastAttemptAt:g.due,normalizedErrorType:'TEMPORARY',providerErrorCode:'SYNTHETIC_OLD_ATTEMPT'});
+    const result=await processPublication(g.publicationId,f.resolve,new Date());assert.equal(result.status,'FAILED');assert.equal(result.errorType,'PERMANENT');assert.equal(f.calls(),0);
+    const [pub]=await history(g);assert.equal(pub.attemptCount,1);assert.equal(pub.providerErrorCode,'AMBIGUOUS_DELIVERY');assert.equal(pub.nextRetryAt,null);assert.doesNotMatch(pub.providerErrorMessage??'',/Пост не отправлен/);
+  }finally{await clean(g);}
+});
+
+test('native default-OFF existing worker maintenance quarantines a retained stage without dispatch',async()=>{
+  const {maintainVkVideoStages}=await import('../lib/server/vk-video/runtime-coordinator.ts');const g=await seed();
+  try{
+    assert.equal((await bounded(tx=>insertFixtureStage(tx,ref(g)))).kind,'STAGED');
+    const result=await maintainVkVideoStages();assert.ok(result.scanned<=5);assert.equal(result.processed,1);
+    const ended=hydrateVkVideoStage(await stage(g));assert.ok(ended);assert.equal(ended.phase,'REVIEW_REQUIRED');assert.equal(ended.reason,'FEATURE_DISABLED');
+    const [pub]=await history(g);assert.equal(pub.status,'FAILED');assert.equal(pub.providerRemoteId,null);assert.equal(pub.nextRetryAt,null);
+    assert.equal((await db.select().from(vkVideoMutationIntents).where(eq(vkVideoMutationIntents.publicationId,g.publicationId))).length,0);
+    await maintainVkVideoStages();assert.deepEqual(hydrateVkVideoStage(await stage(g)),ended);
+  }finally{await clean(g);}
+});

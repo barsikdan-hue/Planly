@@ -214,6 +214,6 @@ export function disconnectVkConnection(accountId: string): Promise<SocialAccount
 export function loadAnalytics(query:AnalyticsQuery,signal?:AbortSignal):Promise<AnalyticsDto> {
   return request(`/api/analytics?${new URLSearchParams({provider:query.provider,period:String(query.period),page:String(query.page)})}`,signal?{signal}:undefined);
 }
-export function refreshAnalytics(query:AnalyticsQuery,signal?:AbortSignal):Promise<RefreshSummary> {
-  return request('/api/analytics/refresh',{...jsonRequest('POST',query),headers:{'content-type':'application/json','X-Planly-Analytics':'1'},...(signal?{signal}:{})});
+export function refreshAnalytics(query:AnalyticsQuery,signal?:AbortSignal,expectedAgentId?:string):Promise<RefreshSummary> {
+  return request('/api/analytics/refresh',{...jsonRequest('POST',query),headers:{'content-type':'application/json','X-Planly-Analytics':'1',...(expectedAgentId?{'X-Lentaro-Analytics-Actor':expectedAgentId}:{})},...(signal?{signal}:{})});
 }

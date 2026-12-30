@@ -70,7 +70,7 @@ export default function InvitePage() {
   return <main className="login-shell"><section className="login-card">
     <div className="login-brand">Lentaro</div><h1>Принять приглашение</h1>
     {verificationPending
-      ? <p role="status">Приглашение принято. Подтверди адрес по ссылке из письма, затем войди в Lentaro.</p>
+      ? <p role="status">{legal.syntheticOnly ? 'Учебное приглашение принято. Подтверждение выполнит локальная проверка; письмо не отправлено.' : 'Приглашение принято. Подтверди адрес по ссылке из письма, затем войди в Lentaro.'}</p>
       : <p>{checking ? 'Проверяем приглашение…' : email ? `Личный кабинет для ${email}` : 'Доступ предоставляется администратором.'}</p>}
     {email && <form onSubmit={activate}>
       <label htmlFor="invite-name">Имя (необязательно)</label>
